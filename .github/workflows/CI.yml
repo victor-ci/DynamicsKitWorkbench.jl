@@ -24,8 +24,17 @@ jobs:
         # Lower bound = the declared compat floor; "1" tracks the latest 1.x release.
         version: ['1.11', '1']
         os: [ubuntu-latest]
+    # DynamicsKit is pinned via [sources] to a tag of the PRIVATE victor-ci/DynamicsKit.jl repo, so the
+    # buildpkg/instantiate step has to fetch it. That needs git auth: add a read-only SSH deploy key
+    # for DynamicsKit.jl as the secret DYNAMICSKIT_DEPLOY_KEY, and Pkg shells out to the authenticated
+    # git CLI (JULIA_PKG_USE_CLI_GIT). Without the secret these Julia jobs cannot resolve DynamicsKit.
+    env:
+      JULIA_PKG_USE_CLI_GIT: 'true'
     steps:
       - uses: actions/checkout@v4
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DYNAMICSKIT_DEPLOY_KEY }}
       - uses: julia-actions/setup-julia@v2
         with:
           version: ${{ matrix.version }}
