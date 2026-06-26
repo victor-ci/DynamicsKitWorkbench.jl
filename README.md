@@ -48,15 +48,15 @@ Focused Julia test targets: `quality`, `workbench`, `workbench-catalog`, `workbe
 
 ```
 src/
-├── DynamicsKitWorkbench.jl   # module entry: deps, includes, exports launch_workbench
-├── dynamicskit_api.jl        # the single boundary to DynamicsKit's public API
-├── coercion.jl               # JSON/payload value coercion helpers
-├── workbench_internals.jl    # small presentation/validation + timestamp helpers
-│   # the server, decomposed into focused files (included in definition order):
-├── sessions.jl  progress.jl  schema.jl  catalog.jl  fingerprint.jl  cache.jl
-├── runtime.jl  payload.jl  export_backend.jl  refinement.jl  skeleton_suggest.jl
-├── runner.jl  serialization.jl  server.jl   # server.jl exports launch_workbench
-├── frontend/                 # app.ts (canonical) + extracted, unit-tested helper modules
+├── DynamicsKitWorkbench.jl   # module entry: deps, _WORKBENCH_SRC_DIR, includes, exports launch_workbench
+├── server/                   # the Julia backend, decomposed into focused files (included in
+│   │                         #   definition order — the module is concatenated top-to-bottom):
+│   ├── dynamicskit_api.jl    #   boundary: binds legacy underscore names to DynamicsKit's public API
+│   ├── coercion.jl  workbench_internals.jl          # workbench-owned helper copies
+│   ├── sessions.jl  progress.jl  schema.jl  catalog.jl  fingerprint.jl  cache.jl
+│   ├── runtime.jl  payload.jl  export_backend.jl  refinement.jl  skeleton_suggest.jl
+│   └── runner.jl  serialization.jl  routes.jl       # routes.jl exports launch_workbench
+├── frontend/                 # app.ts (canonical) + extracted, unit-tested helper modules + __tests__/
 └── assets/                   # index.html, style.css, built app.js
 ```
 

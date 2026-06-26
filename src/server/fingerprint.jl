@@ -248,7 +248,7 @@ function _workbench_implementation_fingerprint()
     return lock(_WORKBENCH_IMPLEMENTATION_FINGERPRINT_LOCK) do
         existing = _WORKBENCH_IMPLEMENTATION_FINGERPRINT_REF[]
         !isnothing(existing) && return existing
-        source_root = @__DIR__   # this package's src/ tree (the workbench implementation)
+        source_root = _WORKBENCH_SRC_DIR   # the package src/ tree (entry + server/*.jl backend)
         files = _workbench_source_files(source_root)
         file_entries = Dict{String, String}[
             Dict(

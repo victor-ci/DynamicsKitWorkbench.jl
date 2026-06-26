@@ -27,29 +27,30 @@ using DifferentialEquations # Tsit5 (default ODE solver for previews)
 import BifurcationKit       # runtime-version fingerprint for cache keys
 import ForwardDiff          # runtime-version fingerprint for cache keys
 
-# Boundary to DynamicsKit's public API (binds the legacy underscore names the server uses).
-include("dynamicskit_api.jl")
+# The package src/ dir. Path anchors (served assets, default var dir, the implementation-fingerprint
+# source root) reference this rather than each file's own `@__DIR__`, so the server files are free to
+# live in src/server/ without the directory depth becoming load-bearing.
+const _WORKBENCH_SRC_DIR = @__DIR__
 
-# Workbench-owned helpers (UI/JSON-payload concerns; the library keeps its own private equivalents).
-include("coercion.jl")
-include("workbench_internals.jl")
-
-# The server + session orchestration, decomposed into focused files. Included in original definition
-# order (the module is concatenated top-to-bottom, so order is load-bearing — keep it that way).
-include("sessions.jl")          # session/snapshot/branch-entry types, module state, abort/busy errors
-include("progress.jl")          # log-tail reading + active-progress extraction
-include("schema.jl")            # analysis specs, option docs, run-config schema + defaults
-include("catalog.jl")           # per-system presets + builtin/imported system specs
-include("fingerprint.jl")       # stable repr, file/runtime/impl fingerprints, result-cache keys, paths
-include("cache.jl")             # grid/sample cache engine (alignment/reuse/store/load) + grid_cached_*
-include("runtime.jl")           # run-config coercion, runtime overrides, imported-system instantiation, params
-include("payload.jl")           # branch/point/trace/snapshot/plot payload shaping + decimation
-include("export_backend.jl")    # PNG/heatmap backend export
-include("refinement.jl")        # session payload + atlas preview/apply/discard + selection/discovery
-include("skeleton_suggest.jl")  # skeleton-parameter suggestion
-include("runner.jl")            # cache invalidation, _run_*_analysis dispatch, _run_workbench_analysis, preview
-include("serialization.jl")     # serialize/deserialize result types + session persistence
-include("server.jl")            # HTTP routing, static assets, launch_workbench
+# The Julia backend lives in src/server/, included in original definition order (the module is
+# concatenated top-to-bottom, so include order is load-bearing — keep it behaviour-preserving).
+include("server/dynamicskit_api.jl")     # boundary: bind legacy underscore names to DynamicsKit's public API
+include("server/coercion.jl")            # JSON/payload value coercion (workbench's own copy)
+include("server/workbench_internals.jl") # small presentation/validation + timestamp helpers
+include("server/sessions.jl")            # session/snapshot/branch-entry types, module state, abort/busy errors
+include("server/progress.jl")            # log-tail reading + active-progress extraction
+include("server/schema.jl")              # analysis specs, option docs, run-config schema + defaults
+include("server/catalog.jl")             # per-system presets + builtin/imported system specs
+include("server/fingerprint.jl")         # stable repr, file/runtime/impl fingerprints, result-cache keys, paths
+include("server/cache.jl")               # grid/sample cache engine (alignment/reuse/store/load) + grid_cached_*
+include("server/runtime.jl")             # run-config coercion, runtime overrides, imported-system instantiation, params
+include("server/payload.jl")             # branch/point/trace/snapshot/plot payload shaping + decimation
+include("server/export_backend.jl")      # PNG/heatmap backend export
+include("server/refinement.jl")          # session payload + atlas preview/apply/discard + selection/discovery
+include("server/skeleton_suggest.jl")    # skeleton-parameter suggestion
+include("server/runner.jl")              # cache invalidation, _run_*_analysis dispatch, _run_workbench_analysis, preview
+include("server/serialization.jl")       # serialize/deserialize result types + session persistence
+include("server/routes.jl")              # HTTP routing, static assets, launch_workbench
 
 export launch_workbench
 

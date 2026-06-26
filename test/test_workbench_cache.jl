@@ -1987,8 +1987,8 @@ with_temp_workbench_dirs() do _paths
         @test impl["sourceTreeHash"] isa AbstractString
         @test length(impl["sourceTreeHash"]) == 40
         @test impl["fileCount"] > 0
-        @test any(entry -> entry["path"] == "server.jl", impl["files"])
-        @test any(entry -> entry["path"] == "dynamicskit_api.jl", impl["files"])
+        @test any(entry -> entry["path"] == "server/routes.jl", impl["files"])
+        @test any(entry -> entry["path"] == "server/dynamicskit_api.jl", impl["files"])
 
         # Schema version is bumped to 3 so any pre-existing v1/v2 cache files
         # cannot collide with current keys (one-time hard invalidation).

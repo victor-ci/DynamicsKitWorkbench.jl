@@ -46,7 +46,7 @@ mutable struct WorkbenchSession
     ui_state::Dict{String, Any}
 end
 
-const _WORKBENCH_ASSET_DIR = joinpath(@__DIR__, "assets")
+const _WORKBENCH_ASSET_DIR = joinpath(_WORKBENCH_SRC_DIR, "assets")
 const _WORKBENCH_SESSIONS = Dict{String, WorkbenchSession}()
 const _WORKBENCH_IMPORTED_SPECS = Dict{String, Dict{String, Any}}()
 const _WORKBENCH_LOCK = ReentrantLock()
@@ -56,7 +56,7 @@ const _WORKBENCH_LOG_HANDLES = Dict{String, IOStream}()
 const _WORKBENCH_LOG_HANDLES_GUARD = ReentrantLock()
 const _WORKBENCH_IMPORTED_MODULES = Dict{String, NamedTuple{(:import_mod, :constructor_cache), Tuple{Module, Dict{String, Any}}}}()
 const _WORKBENCH_IMPORTED_MODULES_GUARD = ReentrantLock()
-const _WORKBENCH_DEFAULT_VAR_DIR = normpath(joinpath(@__DIR__, "..", "var"))
+const _WORKBENCH_DEFAULT_VAR_DIR = normpath(joinpath(_WORKBENCH_SRC_DIR, "..", "var"))
 const _WORKBENCH_RESULT_SCHEMA_VERSION = 3
 const _WORKBENCH_GRID_CACHE_SCHEMA = "workbench-grid-cache-v1"
 const _WORKBENCH_GRID_CACHE_ALGORITHM_VERSION = 1
