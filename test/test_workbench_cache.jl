@@ -1,0 +1,2170 @@
+using JSON3
+
+with_temp_workbench_dirs() do _paths
+@testset "Workbench cache and API helpers" begin
+    @testset "Heatmap result grids preserve matrix shape through serialization" begin
+        basins = BasinsResult(
+            [0.0, 0.5],
+            [1.0, 1.5, 2.0],
+            [1 2 0; 3 4 5],
+            0.2,
+            5,
+            "Mock basins",
+            DynamicsKitWorkbench.Dates.now(),
+            2,
+            1,
+            [0.25, -0.25]
+        )
+        restored_basins = DynamicsKitWorkbench._deserialize_basins_result(DynamicsKitWorkbench._serialize_basins_result(basins))
+        @test size(restored_basins.periodicity) == size(basins.periodicity)
+        @test restored_basins.periodicity == basins.periodicity
+        @test restored_basins.x_index == basins.x_index
+        @test restored_basins.y_index == basins.y_index
+        @test restored_basins.ic_template == basins.ic_template
+
+        field = LyapunovFieldResult(
+            [0.1, 0.2, 0.3],
+            [10.0, 20.0],
+            [-0.2 0.0; 0.1 0.3; 0.4 0.6],
+            [1 3; 2 2; 2 2],
+            [1 1; 1 1; 1 1],
+            [12 12; 12 12; 12 12],
+            1e-3,
+            "Mock map",
+            (:a, :b),
+            DynamicsKitWorkbench.Dates.now()
+        )
+
+        bif_map = BifurcationMapResult(
+            [0.1, 0.2, 0.3],
+            [10.0, 20.0],
+            [0 1; 2 3; 4 5],
+            5,
+            "Mock map",
+            (:a, :b),
+            DynamicsKitWorkbench.Dates.now(),
+            field
+        )
+        restored_map = DynamicsKitWorkbench._deserialize_map_result(DynamicsKitWorkbench._serialize_map_result(bif_map))
+        @test size(restored_map.periodicity) == size(bif_map.periodicity)
+        @test restored_map.periodicity == bif_map.periodicity
+        @test !isnothing(restored_map.lyapunov)
+        @test restored_map.lyapunov.exponents == field.exponents
+    end
+
+    @testset "Analysis runtime is recorded and serialized" begin
+        cache_salt = string(time_ns())
+        payload_input = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0),
+                "bifurcationParam" => "a",
+                "paramMin" => 1.0,
+                "paramMax" => 1.02,
+                "bfSteps" => 3,
+                "bfIterations" => 30,
+                "bfTransient" => 20,
+                "cacheSalt" => cache_salt
+            )
+        )
+        session = DynamicsKitWorkbench._run_workbench_analysis(payload_input)
+
+        payload = DynamicsKitWorkbench._session_payload(session)
+        @test haskey(payload, "analysisRuntimeMs")
+        @test payload["analysisRuntimeMs"] >= 0.0
+        @test haskey(payload, "logFile")
+        @test haskey(payload, "resultFile")
+        @test haskey(payload, "cacheHit")
+        @test haskey(payload, "cacheKey")
+        @test !isnothing(session.log_file)
+        @test isfile(session.log_file)
+        @test !isnothing(session.result_file)
+        @test isfile(session.result_file)
+        @test session.cache_hit == false
+        @test payload["logFile"] == session.log_file
+        @test payload["resultFile"] == session.result_file
+        @test payload["cacheHit"] == false
+        @test payload["cacheKey"] == session.cache_key
+
+        session.ui_state = Dict{String, Any}(
+            "plotControls" => Dict{String, Any}("mode" => "diagnostics", "hiddenSources" => Dict("refined" => true)),
+            "selectedPeriods" => [1, 2]
+        )
+        payload = DynamicsKitWorkbench._session_payload(session)
+        @test payload["uiState"]["plotControls"]["mode"] == "diagnostics"
+        @test payload["uiState"]["selectedPeriods"] == [1, 2]
+
+        serialized = DynamicsKitWorkbench._serialize_workbench_session(session)
+        @test serialized["analysis_runtime_ms"] ≈ session.analysis_runtime_ms
+        @test serialized["log_file"] == session.log_file
+        @test serialized["result_file"] == session.result_file
+        @test serialized["cache_key"] == session.cache_key
+        @test serialized["cache_hit"] == session.cache_hit
+        @test serialized["ui_state"]["plotControls"]["hiddenSources"]["refined"] == true
+
+        restored = DynamicsKitWorkbench._deserialize_workbench_session(serialized)
+        @test restored.analysis_runtime_ms ≈ session.analysis_runtime_ms
+        @test restored.log_file == session.log_file
+        @test restored.result_file == session.result_file
+        @test restored.cache_key == session.cache_key
+        @test restored.cache_hit == session.cache_hit
+        @test restored.ui_state["plotControls"]["mode"] == "diagnostics"
+        @test restored.ui_state["selectedPeriods"] == [1, 2]
+
+        cached = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload_input))
+        @test cached.cache_hit == true
+        @test cached.result_file == session.result_file
+        @test cached.cache_key == session.cache_key
+    end
+
+    @testset "Abort endpoint and clean abort response" begin
+        parse_body(resp) = DynamicsKitWorkbench._plain(JSON3.read(String(resp.body)))
+        abort_req = DynamicsKitWorkbench.HTTP.Request("POST", "/api/runs/abort")
+
+        DynamicsKitWorkbench._clear_workbench_active_log()
+        DynamicsKitWorkbench._reset_workbench_abort()
+        @test parse_body(DynamicsKitWorkbench._api_handler(abort_req))["requested"] == false
+
+        active_log = joinpath(_paths.logs, "manual-active.log")
+        mkpath(dirname(active_log))
+        write(active_log, "")
+        @test DynamicsKitWorkbench._begin_workbench_active_log(active_log) == true
+        try
+            @test parse_body(DynamicsKitWorkbench._api_handler(abort_req))["requested"] == true
+            @test DynamicsKitWorkbench._workbench_abort_requested() == true
+        finally
+            DynamicsKitWorkbench._clear_workbench_active_log(active_log)
+            DynamicsKitWorkbench._reset_workbench_abort()
+        end
+
+        run_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.3, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 0.0,
+                "mapAMax" => 1.2,
+                "mapASteps" => 48,
+                "mapBMin" => 0.0,
+                "mapBMax" => 0.35,
+                "mapBSteps" => 48,
+                "mapIterations" => 90,
+                "mapTransient" => 70,
+                "mapMaxPeriod" => 8,
+                "fileCache" => false,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        run_req = DynamicsKitWorkbench.HTTP.Request(
+            "POST",
+            "/api/runs",
+            ["Content-Type" => "application/json"],
+            JSON3.write(run_payload)
+        )
+
+        sessions_before = lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            Set(keys(DynamicsKitWorkbench._WORKBENCH_SESSIONS))
+        end
+        response_task = @async DynamicsKitWorkbench._api_handler(run_req)
+        active_seen = false
+        deadline = time() + 10.0
+        while time() < deadline
+            if !isempty(DynamicsKitWorkbench._get_workbench_active_log())
+                active_seen = true
+                break
+            end
+            istaskdone(response_task) && break
+            sleep(0.01)
+        end
+        @test active_seen
+        @test parse_body(DynamicsKitWorkbench._api_handler(abort_req))["requested"] == true
+
+        run_response = fetch(response_task)
+        run_body = parse_body(run_response)
+        @test run_body["aborted"] == true
+        @test !haskey(run_body, "session")
+        sessions_after = lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            Set(keys(DynamicsKitWorkbench._WORKBENCH_SESSIONS))
+        end
+        @test sessions_after == sessions_before
+        @test isempty(DynamicsKitWorkbench._get_workbench_active_log())
+        @test DynamicsKitWorkbench._workbench_abort_requested() == false
+    end
+
+    @testset "Backend heatmap export route returns PNG and rejects unsupported plots" begin
+        parse_body(resp) = DynamicsKitWorkbench._plain(JSON3.read(String(resp.body)))
+        map_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 1.0,
+                "mapAMax" => 1.02,
+                "mapASteps" => 4,
+                "mapBMin" => 0.28,
+                "mapBMax" => 0.3,
+                "mapBSteps" => 4,
+                "mapIterations" => 40,
+                "mapTransient" => 20,
+                "mapMaxPeriod" => 6,
+                "mapLyapunovEnabled" => true,
+                "mapLyapunovIterations" => 18,
+                "mapLyapunovTransient" => 12,
+                "fileCache" => false,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        map_session = DynamicsKitWorkbench._run_workbench_analysis(map_payload)
+        lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            DynamicsKitWorkbench._WORKBENCH_SESSIONS[map_session.id] = map_session
+        end
+
+        export_payload = Dict(
+            "format" => "png",
+            "theme" => "light",
+            "stylePreset" => "paper_filled",
+            "heatmapView" => "period",
+            "width" => 900,
+            "height" => 600,
+            "scale" => 1.0,
+            "labels" => Dict(
+                "title" => "Exported map",
+                "x" => "a",
+                "y" => "b",
+                "colorbar" => "Period"
+            )
+        )
+        export_req = DynamicsKitWorkbench.HTTP.Request(
+            "POST",
+            "/api/runs/$(map_session.id)/export",
+            ["Content-Type" => "application/json"],
+            JSON3.write(export_payload)
+        )
+        export_resp = DynamicsKitWorkbench._api_handler(export_req)
+        @test export_resp.status == 200
+        @test any(h -> first(h) == "Content-Type" && last(h) == "image/png", export_resp.headers)
+        @test any(h -> first(h) == "Content-Disposition" && occursin(".png", last(h)), export_resp.headers)
+        @test any(h -> first(h) == "Content-Disposition" && occursin("henon_map_bifurcation_map_period.png", last(h)), export_resp.headers)
+        @test length(export_resp.body) > 8
+        @test export_resp.body[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+        @test isempty(DynamicsKitWorkbench._get_workbench_active_log())
+
+        export_controls = DynamicsKitWorkbench._workbench_export_controls(export_payload, map_session)
+        export_plot = DynamicsKitWorkbench._build_backend_heatmap_export_plot(map_session, export_controls)
+        @test haskey(export_plot.subplots[1].attr, :colorbar)
+        @test get(export_plot.subplots[1].attr, :colorbar, false) != false
+
+        brute_force_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0),
+                "bifurcationParam" => "a",
+                "paramMin" => 1.0,
+                "paramMax" => 1.02,
+                "bfSteps" => 3,
+                "bfIterations" => 24,
+                "bfTransient" => 16,
+                "fileCache" => false,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        brute_force_session = DynamicsKitWorkbench._run_workbench_analysis(brute_force_payload)
+        lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            DynamicsKitWorkbench._WORKBENCH_SESSIONS[brute_force_session.id] = brute_force_session
+        end
+        unsupported_req = DynamicsKitWorkbench.HTTP.Request(
+            "POST",
+            "/api/runs/$(brute_force_session.id)/export",
+            ["Content-Type" => "application/json"],
+            JSON3.write(export_payload)
+        )
+        unsupported_resp = DynamicsKitWorkbench._api_handler(unsupported_req)
+        unsupported_body = parse_body(unsupported_resp)
+        @test unsupported_resp.status == 500
+        @test occursin("heatmap", unsupported_body["error"])
+
+        export_abort_session = DynamicsKitWorkbench.WorkbenchSession(
+            "workbench-export-abort",
+            "bifurcation_map",
+            "henon",
+            "Hénon map",
+            henon_map(),
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [1.4, 0.3],
+            Dict{String, Any}(),
+            Dict{String, Any}(
+                "bifurcation_map" => BifurcationMapResult(
+                    collect(range(1.0, 1.2; length=1200)),
+                    collect(range(0.2, 0.4; length=1200)),
+                    reshape(mod.(0:(1200 * 1200 - 1), 6), 1200, 1200),
+                    6,
+                    "Hénon map",
+                    (:a, :b),
+                    DynamicsKitWorkbench.Dates.now()
+                )
+            ),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            joinpath(_paths.logs, "backend-export-abort.log"),
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}()
+        )
+        DynamicsKitWorkbench._clear_workbench_active_log()
+        DynamicsKitWorkbench._reset_workbench_abort()
+        export_abort_seen_active = false
+        export_abort_requested = false
+        export_abort_resp = DynamicsKitWorkbench._run_backend_heatmap_export(
+            export_abort_session,
+            export_payload;
+            on_active=() -> begin
+                export_abort_seen_active = !isempty(DynamicsKitWorkbench._get_workbench_active_log())
+                export_abort_requested = DynamicsKitWorkbench._request_workbench_abort()
+            end
+        )
+        @test export_abort_seen_active
+        @test export_abort_requested
+        @test export_abort_resp.status == 200
+        @test any(h -> first(h) == "Content-Type" && occursin("application/json", last(h)), export_abort_resp.headers)
+        export_abort_body = parse_body(export_abort_resp)
+        @test export_abort_body["aborted"] == true
+        @test isempty(DynamicsKitWorkbench._get_workbench_active_log())
+        @test DynamicsKitWorkbench._workbench_abort_requested() == false
+    end
+
+    @testset "Lyapunov workbench sessions serialize and expose map layers" begin
+        lyapunov_payload = Dict(
+            "analysisType" => "lyapunov_diagram",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a",
+                "paramMin" => 1.0,
+                "paramMax" => 1.02,
+                "lyapunovSteps" => 3,
+                "lyapunovIterations" => 24,
+                "lyapunovTransient" => 16,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        lyapunov_session = DynamicsKitWorkbench._run_workbench_analysis(lyapunov_payload)
+        lyapunov_plot = DynamicsKitWorkbench._session_payload(lyapunov_session)["plot"]
+        @test lyapunov_plot["kind"] == "scatter"
+        @test "exponent" in lyapunov_plot["availableProperties"]
+        @test haskey(lyapunov_plot["pointData"], "classification")
+
+        restored = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(lyapunov_session))
+        @test restored.analysis_type == "lyapunov_diagram"
+        @test restored.data["lyapunov_diagram"].params == lyapunov_session.data["lyapunov_diagram"].params
+
+        map_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 1.0,
+                "mapAMax" => 1.02,
+                "mapASteps" => 2,
+                "mapBMin" => 0.28,
+                "mapBMax" => 0.3,
+                "mapBSteps" => 2,
+                "mapIterations" => 40,
+                "mapMaxPeriod" => 6,
+                "mapLyapunovEnabled" => true,
+                "mapLyapunovIterations" => 20,
+                "mapLyapunovTransient" => 12,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        map_session = DynamicsKitWorkbench._run_workbench_analysis(map_payload)
+        map_plot = DynamicsKitWorkbench._session_payload(map_session)["plot"]
+        @test map_plot["kind"] == "heatmap"
+        @test haskey(map_plot, "lyapunovLayer")
+        @test size(DynamicsKitWorkbench._matrix_from_rows(map_plot["lyapunovLayer"]["z"])) == size(map_session.data["bifurcation_map"].periodicity')
+
+        field_payload = Dict(
+            "analysisType" => "lyapunov_field",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 1.0,
+                "mapAMax" => 1.02,
+                "mapASteps" => 2,
+                "mapBMin" => 0.28,
+                "mapBMax" => 0.3,
+                "mapBSteps" => 2,
+                "mapInitialPoint" => [0.2, 0.2],
+                "mapLyapunovIterations" => 20,
+                "mapLyapunovTransient" => 12,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        field_session = DynamicsKitWorkbench._run_workbench_analysis(field_payload)
+        field_plot = DynamicsKitWorkbench._session_payload(field_session)["plot"]
+        @test field_plot["kind"] == "heatmap"
+        @test haskey(field_plot, "lyapunovLayer")
+        @test DynamicsKitWorkbench._matrix_from_rows(field_plot["z"]) == DynamicsKitWorkbench._matrix_from_rows(field_plot["lyapunovLayer"]["z"])
+
+        restored_field = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(field_session))
+        @test restored_field.analysis_type == "lyapunov_field"
+        @test restored_field.data["lyapunov_field"].a_grid == field_session.data["lyapunov_field"].a_grid
+    end
+
+    @testset "Codim-2 and power-spectrum workbench sessions serialize" begin
+        codim2_payload = Dict(
+            "analysisType" => "codim2_curves",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 0.0,
+                "mapAMax" => 1.2,
+                "mapASteps" => 24,
+                "mapBMin" => 0.0,
+                "mapBMax" => 0.35,
+                "mapBSteps" => 24,
+                "mapIterations" => 50,
+                "mapTransient" => 40,
+                "mapMaxPeriod" => 8,
+                "codim2Periods" => [1],
+                "codim2Kind" => "pd",
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        codim2_session = DynamicsKitWorkbench._run_workbench_analysis(codim2_payload)
+        codim2_plot = DynamicsKitWorkbench._session_payload(codim2_session)["plot"]
+        @test codim2_plot["kind"] == "heatmap"
+        @test haskey(codim2_plot, "curveOverlays")
+        @test codim2_session.analysis_type == "codim2_curves"
+        restored_codim2 = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(codim2_session))
+        @test restored_codim2.analysis_type == "codim2_curves"
+        @test haskey(restored_codim2.data, "codim2_curves")
+
+        spectrum_payload = Dict(
+            "analysisType" => "power_spectrum",
+            "systemKey" => "rossler",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.2, "b" => 0.2, "c" => 5.7),
+                "bifurcationParam" => "c",
+                "spectrumParamValues" => "5.7",
+                "spectrumTimeStart" => 0.0,
+                "spectrumTimeStop" => 10.0,
+                "spectrumDt" => 0.02,
+                "spectrumTailFraction" => 0.5,
+                "spectrumStateIndex" => 1,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+        spectrum_session = DynamicsKitWorkbench._run_workbench_analysis(spectrum_payload)
+        spectrum_plot = DynamicsKitWorkbench._session_payload(spectrum_session)["plot"]
+        @test spectrum_plot["kind"] == "spectrum"
+        @test length(spectrum_plot["runs"]) == 1
+        restored_spectrum = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(spectrum_session))
+        @test restored_spectrum.analysis_type == "power_spectrum"
+        @test haskey(restored_spectrum.data, "power_spectrum")
+    end
+
+    @testset "Active progress tail is bounded and run reservation is exclusive" begin
+        mktemp() do path, io
+            for idx in 1:40
+                println(io, "line $(idx)")
+            end
+            close(io)
+
+            tail = DynamicsKitWorkbench._read_log_tail(path; max_lines=5, chunk_bytes=32)
+            @test tail == ["line 36", "line 37", "line 38", "line 39", "line 40"]
+
+            @test DynamicsKitWorkbench._begin_workbench_active_log(path)
+            try
+                progress = DynamicsKitWorkbench._workbench_active_progress()
+                @test progress["active"] == true
+                @test !haskey(progress, "logFile")
+                @test progress["tail"] == DynamicsKitWorkbench._read_log_tail(path)
+                @test !DynamicsKitWorkbench._begin_workbench_active_log(path * ".other")
+                DynamicsKitWorkbench._clear_workbench_active_log(path * ".other")
+                @test DynamicsKitWorkbench._get_workbench_active_log() == path
+            finally
+                DynamicsKitWorkbench._clear_workbench_active_log(path)
+            end
+
+            @test DynamicsKitWorkbench._workbench_active_progress()["active"] == false
+        end
+    end
+
+    @testset "Disabling file cache avoids result-cache writes" begin
+        payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0),
+                "bifurcationParam" => "a",
+                "paramMin" => 1.0,
+                "paramMax" => 1.02,
+                "bfSteps" => 3,
+                "bfIterations" => 30,
+                "bfTransient" => 20,
+                "fileCache" => false,
+                "cacheSalt" => string(time_ns())
+            )
+        )
+
+        session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        @test session.cache_hit == false
+        @test isnothing(session.result_file)
+        @test isnothing(DynamicsKitWorkbench._session_payload(session)["resultFile"])
+        expected_cache_path = DynamicsKitWorkbench._workbench_result_path(session.cache_key, session.analysis_type, session.system_key)
+        @test !isfile(expected_cache_path)
+
+        rerun = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        @test rerun.cache_hit == false
+        @test isnothing(rerun.result_file)
+        @test rerun.cache_key == session.cache_key
+        @test !isfile(expected_cache_path)
+    end
+
+    @testset "Grid cache alignment helpers" begin
+        coarse = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=4, y_min=-1.0, y_max=1.0, y_steps=4)
+        fine = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=8, y_min=-1.0, y_max=1.0, y_steps=8)
+        finer = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=12, y_min=-1.0, y_max=1.0, y_steps=12)
+        incompatible = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=6, y_min=-1.0, y_max=1.0, y_steps=6)
+        shifted = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.1, x_steps=8, y_min=-1.0, y_max=1.0, y_steps=8)
+        rounded = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0 + eps(), x_steps=8, y_min=-1.0, y_max=1.0 + eps(), y_steps=8)
+
+        refine_alignment = DynamicsKitWorkbench._grid_cache_alignment(fine, coarse)
+        @test !isnothing(refine_alignment)
+        @test refine_alignment.x.relation == :refine
+        @test refine_alignment.x.requested_to_cached == [1, 0, 2, 0, 3, 0, 4, 0, 5]
+        @test refine_alignment.reusable_cells == 25
+
+        coarsen_alignment = DynamicsKitWorkbench._grid_cache_alignment(coarse, fine)
+        @test !isnothing(coarsen_alignment)
+        @test coarsen_alignment.x.relation == :coarsen
+        @test coarsen_alignment.x.subset_indices == [1, 3, 5, 7, 9]
+        @test DynamicsKitWorkbench._grid_cache_subset_indices(4, 8) == [1, 3, 5, 7, 9]
+        @test DynamicsKitWorkbench._grid_cache_can_reuse(coarse, fine)
+        @test DynamicsKitWorkbench._grid_cache_can_reuse(fine, coarse)
+        @test DynamicsKitWorkbench._grid_cache_can_reuse(finer, coarse)
+        @test !DynamicsKitWorkbench._grid_cache_can_reuse(coarse, incompatible)
+        @test isnothing(DynamicsKitWorkbench._grid_cache_alignment(coarse, shifted))
+        @test !isnothing(DynamicsKitWorkbench._grid_cache_alignment(fine, rounded))
+
+        equal_alignment = DynamicsKitWorkbench._grid_cache_alignment(coarse, coarse)
+        @test !isnothing(equal_alignment)
+        @test equal_alignment.x.relation == :equal
+        @test isnothing(equal_alignment.x.subset_indices)
+    end
+
+    @testset "Brute-force sample cache alignment helpers" begin
+        coarse = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=4)
+        fine = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=8)
+        finer = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=12)
+        incompatible = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=6)
+        shifted = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.1, param_steps=8)
+
+        refine_alignment = DynamicsKitWorkbench._sample_cache_alignment(fine, coarse)
+        @test !isnothing(refine_alignment)
+        @test refine_alignment.relation == :refine
+        @test refine_alignment.requested_to_cached == [1, 0, 2, 0, 3, 0, 4, 0, 5]
+        @test refine_alignment.reusable_samples == 5
+
+        coarsen_alignment = DynamicsKitWorkbench._sample_cache_alignment(coarse, fine)
+        @test !isnothing(coarsen_alignment)
+        @test coarsen_alignment.relation == :coarsen
+        @test coarsen_alignment.subset_indices == [1, 3, 5, 7, 9]
+        @test DynamicsKitWorkbench._sample_cache_can_reuse(coarse, fine)
+        @test DynamicsKitWorkbench._sample_cache_can_reuse(fine, coarse)
+        @test DynamicsKitWorkbench._sample_cache_can_reuse(finer, coarse)
+        @test !DynamicsKitWorkbench._sample_cache_can_reuse(coarse, incompatible)
+        @test isnothing(DynamicsKitWorkbench._sample_cache_alignment(coarse, shifted))
+
+        equal_alignment = DynamicsKitWorkbench._sample_cache_alignment(coarse, coarse)
+        @test !isnothing(equal_alignment)
+        @test equal_alignment.relation == :equal
+        @test isnothing(equal_alignment.subset_indices)
+    end
+
+    @testset "Grid/sample cache path and selection helpers" begin
+        requested_grid = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=4, y_min=0.0, y_max=1.0, y_steps=4)
+        fine_grid = DynamicsKitWorkbench._grid_cache_grid(x_min=0.0, x_max=1.0, x_steps=8, y_min=0.0, y_max=1.0, y_steps=8)
+        requested_line = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=4)
+        fine_line = DynamicsKitWorkbench._sample_cache_line(param_min=0.0, param_max=1.0, param_steps=8)
+
+        escaped_path = DynamicsKitWorkbench._workbench_grid_cache_path("family", "bifurcation_map", "../bad:system/name\\segment", requested_grid)
+        @test dirname(escaped_path) == DynamicsKitWorkbench._workbench_grid_cache_dir()
+        @test !startswith(relpath(escaped_path, DynamicsKitWorkbench._workbench_grid_cache_dir()), "..")
+
+        grid_metadata = Dict{String, Any}(
+            "schema" => DynamicsKitWorkbench._WORKBENCH_GRID_CACHE_SCHEMA,
+            "algorithmVersion" => DynamicsKitWorkbench._WORKBENCH_GRID_CACHE_ALGORITHM_VERSION,
+            "cacheType" => "grid",
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "tie-grid",
+            "systemOptions" => Dict{String, Any}(),
+            "importSource" => Dict{String, Any}(),
+            "runtime" => Dict{String, String}(),
+            "baseParams" => Float64[]
+        )
+        family_key = DynamicsKitWorkbench._grid_cache_key(grid_metadata)
+        coarse_grid_path = DynamicsKitWorkbench._workbench_grid_cache_path(family_key, "bifurcation_map", "tie-grid", requested_grid)
+        fine_grid_path = DynamicsKitWorkbench._workbench_grid_cache_path(family_key, "bifurcation_map", "tie-grid", fine_grid)
+        DynamicsKitWorkbench._store_grid_cache(coarse_grid_path, grid_metadata, requested_grid, collect(range(0.0, 1.0, length=5)), collect(range(0.0, 1.0, length=5)), fill(1, 5, 5), trues(5, 5))
+        DynamicsKitWorkbench._store_grid_cache(fine_grid_path, grid_metadata, fine_grid, collect(range(0.0, 1.0, length=9)), collect(range(0.0, 1.0, length=9)), fill(2, 9, 9), trues(9, 9))
+
+        coarse_grid_spec = DynamicsKitWorkbench._grid_cache_spec("bifurcation_map", "tie-grid", grid_metadata, requested_grid; enabled=true)
+        selected_coarse_grid = DynamicsKitWorkbench._select_grid_cache_entry(coarse_grid_spec)
+        @test !isnothing(selected_coarse_grid)
+        @test selected_coarse_grid["file"] == fine_grid_path
+
+        fine_grid_spec = DynamicsKitWorkbench._grid_cache_spec("bifurcation_map", "tie-grid", grid_metadata, fine_grid; enabled=true)
+        selected_fine_grid = DynamicsKitWorkbench._select_grid_cache_entry(fine_grid_spec)
+        @test !isnothing(selected_fine_grid)
+        @test selected_fine_grid["file"] == fine_grid_path
+
+        sample_metadata = Dict{String, Any}(
+            "schema" => DynamicsKitWorkbench._WORKBENCH_GRID_CACHE_SCHEMA,
+            "algorithmVersion" => DynamicsKitWorkbench._WORKBENCH_GRID_CACHE_ALGORITHM_VERSION,
+            "cacheType" => "sample",
+            "analysisType" => "brute_force",
+            "systemKey" => "tie-sample",
+            "systemOptions" => Dict{String, Any}(),
+            "importSource" => Dict{String, Any}(),
+            "runtime" => Dict{String, String}(),
+            "baseParams" => Float64[]
+        )
+        sample_family_key = DynamicsKitWorkbench._grid_cache_key(sample_metadata)
+        coarse_sample_path = DynamicsKitWorkbench._workbench_sample_cache_path(sample_family_key, "brute_force", "tie-sample", requested_line)
+        fine_sample_path = DynamicsKitWorkbench._workbench_sample_cache_path(sample_family_key, "brute_force", "tie-sample", fine_line)
+        DynamicsKitWorkbench._store_bruteforce_sample_cache(coarse_sample_path, sample_metadata, requested_line, collect(range(0.0, 1.0, length=5)), [fill(1.0, 1, 2) for _ in 1:5], trues(5), 2)
+        DynamicsKitWorkbench._store_bruteforce_sample_cache(fine_sample_path, sample_metadata, fine_line, collect(range(0.0, 1.0, length=9)), [fill(2.0, 1, 2) for _ in 1:9], trues(9), 2)
+
+        sample_spec = DynamicsKitWorkbench._sample_cache_spec("brute_force", "tie-sample", sample_metadata, requested_line; enabled=true)
+        selected_sample = DynamicsKitWorkbench._select_sample_cache_entry(sample_spec)
+        @test !isnothing(selected_sample)
+        @test selected_sample["file"] == fine_sample_path
+    end
+
+    @testset "Brute-force sample cache reuses exact parameter samples" begin
+        base_run = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.2, "b" => 0.3),
+            "bifurcationParam" => "a",
+            "linkedBifurcationParams" => String[],
+            "paramMin" => 1.0,
+            "paramMax" => 1.3,
+            "bfIterations" => 40,
+            "bfTransient" => 20,
+            "bruteForceGridCache" => true,
+            "fileCache" => true
+        )
+        coarse_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("bfSteps" => 4, "cacheSalt" => "bf-coarse-$(time_ns())"))
+        )
+        fine_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("bfSteps" => 8, "cacheSalt" => "bf-fine-$(time_ns())"))
+        )
+        fresh_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("bfSteps" => 8, "bruteForceGridCache" => false, "cacheSalt" => "bf-fresh-$(time_ns())"))
+        )
+        disabled_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("bfSteps" => 8, "fileCache" => false, "cacheSalt" => "bf-disabled-$(time_ns())"))
+        )
+        coarsened_payload = Dict(
+            "analysisType" => "brute_force",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("bfSteps" => 4, "cacheSalt" => "bf-coarsen-$(time_ns())"))
+        )
+
+        coarse_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(coarse_payload))
+        fine_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fine_payload))
+        fresh_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fresh_payload))
+        disabled_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(disabled_payload))
+        coarsened_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(coarsened_payload))
+
+        fine_diag = fine_session.data["diagnostics"]["gridCache"]
+        disabled_diag = disabled_session.data["diagnostics"]["gridCache"]
+        coarsened_diag = coarsened_session.data["diagnostics"]["gridCache"]
+        targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(fine_payload))
+
+        @test fine_session.data["brute_force"].params == fresh_session.data["brute_force"].params
+        @test fine_session.data["brute_force"].points == fresh_session.data["brute_force"].points
+        @test fine_diag["eligible"] == true
+        @test fine_diag["hit"] == true
+        @test fine_diag["reusedSamples"] == 5
+        @test fine_diag["computedSamples"] == 4
+        @test disabled_diag["eligible"] == false
+        @test disabled_diag["disabledReason"] == "fileCache=false"
+        @test coarsened_diag["eligible"] == true
+        @test coarsened_diag["hit"] == true
+        @test coarsened_diag["reusedSamples"] == 5
+        @test coarsened_diag["computedSamples"] == 0
+        @test coarse_session.data["brute_force"].params == coarsened_session.data["brute_force"].params
+        @test coarse_session.data["brute_force"].points == coarsened_session.data["brute_force"].points
+        @test !isempty(targets["gridFiles"])
+    end
+
+    @testset "Discrete 2D map grid cache reuses exact cells" begin
+        base_run = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 0.4, "b" => 6.0),
+            "mapAParam" => "u",
+            "mapBParam" => "b",
+            "mapAMin" => 0.85,
+            "mapAMax" => 0.95,
+            "mapBMin" => 5.8,
+            "mapBMax" => 6.2,
+            "mapMaxPeriod" => 4,
+            "mapIterations" => 60,
+            "mapPrecision" => 1e-4,
+            "mapGridCache" => true,
+            "fileCache" => true
+        )
+        coarse_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("mapASteps" => 4, "mapBSteps" => 4, "cacheSalt" => "map-coarse-$(time_ns())"))
+        )
+        fine_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("mapASteps" => 8, "mapBSteps" => 8, "cacheSalt" => "map-fine-$(time_ns())"))
+        )
+        fresh_fine_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("mapASteps" => 8, "mapBSteps" => 8, "mapGridCache" => false, "cacheSalt" => "map-fresh-$(time_ns())"))
+        )
+        coarsened_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("mapASteps" => 4, "mapBSteps" => 4, "cacheSalt" => "map-coarsen-$(time_ns())"))
+        )
+
+        coarse_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(coarse_payload))
+        fine_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fine_payload))
+        fresh_fine_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fresh_fine_payload))
+        coarsened_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(coarsened_payload))
+
+        fine_diag = fine_session.data["diagnostics"]["gridCache"]
+        coarsened_diag = coarsened_session.data["diagnostics"]["gridCache"]
+        fresh_status = fresh_fine_session.data["diagnostics"]["gridCache"]["status"]
+        fine_status = fine_diag["status"]
+        coarsened_status = coarsened_diag["status"]
+        @test fine_session.data["bifurcation_map"].periodicity == fresh_fine_session.data["bifurcation_map"].periodicity
+        @test fine_diag["eligible"] == true
+        @test fine_diag["hit"] == true
+        @test fine_diag["reusedCells"] == 25
+        @test fine_diag["computedCells"] == 56
+        @test fine_status["statusCodes"] == fresh_status["statusCodes"]
+        @test fine_status["closureCandidatePeriods"] == fresh_status["closureCandidatePeriods"]
+        @test haskey(fine_status, "closureErrors")
+        @test haskey(fine_status, "closureConfidence")
+        @test coarsened_diag["eligible"] == true
+        @test coarsened_diag["hit"] == true
+        @test coarsened_diag["reusedCells"] == 25
+        @test coarsened_diag["computedCells"] == 0
+        @test coarse_session.data["bifurcation_map"].periodicity == coarsened_session.data["bifurcation_map"].periodicity
+        @test coarsened_status["statusCodes"] == coarse_session.data["diagnostics"]["gridCache"]["status"]["statusCodes"]
+    end
+
+    @testset "Discrete 2D map grid cache stores Lyapunov diagnostics" begin
+        logistic_map = DiscreteMap(
+            (x, p) -> SVector(p[1] * x[1] * (1.0 - x[1])),
+            1,
+            [:r, :offset],
+            "Workbench logistic Lyapunov map"
+        )
+        cfg = BifurcationMapConfig(
+            a_min=4.0, a_max=4.0, a_steps=1,
+            b_min=0.0, b_max=0.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            max_period=6,
+            precision=1e-9,
+            iterations=160,
+            base_params=[4.0, 0.0],
+            lyapunov_enabled=true,
+            lyapunov_iterations=40,
+            lyapunov_transient=5,
+            lyapunov_neutral_tolerance=1e-2
+        )
+        system_key = "workbench-logistic-lyapunov-$(time_ns())"
+        cache_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            logistic_map,
+            system_key,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true),
+            initial_point=[0.2]
+        )
+        first_result, first_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(logistic_map, cfg, cache_spec; initial_point=[0.2])
+        second_result, second_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(logistic_map, cfg, cache_spec; initial_point=[0.2])
+
+        @test cache_spec["familyMetadata"]["lyapunovEnabled"] == true
+        @test cache_spec["familyMetadata"]["lyapunovIterations"] == 40
+        @test first_result.periodicity == second_result.periodicity
+        @test first_diag["lyapunov"]["statusCodes"][1, 1] == DynamicsKit._map_lyapunov_status_code(:chaotic_candidate)
+        @test first_diag["lyapunov"]["exponents"][1, 1] > 0.3
+        @test second_diag["hit"] == true
+        @test second_diag["reusedCells"] == 4
+        @test second_diag["computedCells"] == 0
+        @test second_diag["lyapunov"]["exponents"] == first_diag["lyapunov"]["exponents"]
+
+        disabled_cfg = BifurcationMapConfig(
+            a_min=4.0, a_max=4.0, a_steps=1,
+            b_min=0.0, b_max=0.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            max_period=6,
+            iterations=160,
+            base_params=[4.0, 0.0]
+        )
+        disabled_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            logistic_map,
+            "workbench-logistic-no-lyapunov-$(time_ns())",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            disabled_cfg.base_params,
+            disabled_cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true),
+            initial_point=[0.2]
+        )
+        @test !haskey(disabled_spec["familyMetadata"], "lyapunovEnabled")
+    end
+
+    @testset "Direct Lyapunov-field grid cache stores exponent cells" begin
+        logistic_map = DiscreteMap(
+            (x, p) -> SVector(p[1] * x[1] * (1.0 - x[1])),
+            1,
+            [:r, :offset],
+            "Workbench logistic direct Lyapunov field"
+        )
+        cfg = BifurcationMapConfig(
+            a_min=4.0, a_max=4.0, a_steps=1,
+            b_min=0.0, b_max=0.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            base_params=[4.0, 0.0],
+            lyapunov_enabled=true,
+            lyapunov_iterations=40,
+            lyapunov_transient=5,
+            lyapunov_neutral_tolerance=1e-2
+        )
+        system_key = "workbench-logistic-direct-lyapunov-$(time_ns())"
+        cache_spec = DynamicsKitWorkbench._lyapunov_field_grid_cache_spec(
+            logistic_map,
+            system_key,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true),
+            initial_point=[0.2]
+        )
+        first_result, first_diag = DynamicsKitWorkbench._grid_cached_lyapunov_field(logistic_map, cfg, cache_spec; initial_point=[0.2])
+        second_result, second_diag = DynamicsKitWorkbench._grid_cached_lyapunov_field(logistic_map, cfg, cache_spec; initial_point=[0.2])
+
+        @test cache_spec["familyMetadata"]["analysisType"] == "lyapunov_field"
+        @test cache_spec["familyMetadata"]["lyapunovEnabled"] == true
+        @test cache_spec["familyMetadata"]["lyapunovIterations"] == 40
+        @test first_result.exponents == second_result.exponents
+        @test first_diag["lyapunov"]["exponents"][1, 1] > 0.3
+        @test second_diag["hit"] == true
+        @test second_diag["reusedCells"] == 4
+        @test second_diag["computedCells"] == 0
+        @test second_diag["lyapunov"]["exponents"] == first_diag["lyapunov"]["exponents"]
+    end
+
+    @testset "Continuous map cache specs fingerprint minimum crossing time" begin
+        function two_param_radial_oscillator()
+            function f!(du, u, p, t)
+                μ = p[1]
+                ω = p[2]
+                r2 = u[1]^2 + u[2]^2
+                du[1] = ω * u[2] + u[1] * (μ - r2)
+                du[2] = -ω * u[1] + u[2] * (μ - r2)
+                nothing
+            end
+
+            section = PoincareSection(
+                (u, t, integrator) -> u[2];
+                direction=:up,
+                projection=[1],
+                template=[0.0, 0.0]
+            )
+
+            ContinuousODE(
+                f!, 2, section, [:μ, :ω], "Two-param radial oscillator";
+                tspan_hint=8.0,
+                default_initial_state=[1.0, 0.1],
+                default_params=[0.25, 1.0]
+            )
+        end
+
+        sys = two_param_radial_oscillator()
+        base_params = copy(sys.default_params)
+        solver = DynamicsKitWorkbench._workbench_solver(sys, "auto", base_params)
+        run_config = Dict("fileCache" => true, "mapGridCache" => true)
+        coarse_cfg = BifurcationMapConfig(
+            a_min=0.22, a_max=0.28, a_steps=1,
+            b_min=0.9, b_max=1.1, b_steps=1,
+            a_index=1, b_index=2,
+            max_period=1,
+            precision=1e-4,
+            iterations=12,
+            base_params=base_params,
+            lyapunov_enabled=true,
+            lyapunov_iterations=16,
+            min_crossing_time=1e-6
+        )
+        shifted_cfg = BifurcationMapConfig(
+            a_min=0.22, a_max=0.28, a_steps=1,
+            b_min=0.9, b_max=1.1, b_steps=1,
+            a_index=1, b_index=2,
+            max_period=1,
+            precision=1e-4,
+            iterations=12,
+            base_params=base_params,
+            lyapunov_enabled=true,
+            lyapunov_iterations=16,
+            min_crossing_time=1e-4
+        )
+
+        map_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            sys,
+            "continuous-map-min-crossing",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            coarse_cfg;
+            run_config=run_config,
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=1e-6,
+            abstol=1e-6
+        )
+        shifted_map_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            sys,
+            "continuous-map-min-crossing",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            shifted_cfg;
+            run_config=run_config,
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=1e-6,
+            abstol=1e-6
+        )
+        @test map_spec["familyMetadata"]["minCrossingTime"] == 1e-6
+        @test shifted_map_spec["familyMetadata"]["minCrossingTime"] == 1e-4
+        @test map_spec["targetFile"] != shifted_map_spec["targetFile"]
+
+        field_spec = DynamicsKitWorkbench._lyapunov_field_grid_cache_spec(
+            sys,
+            "continuous-field-min-crossing",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            coarse_cfg;
+            run_config=run_config,
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=1e-6,
+            abstol=1e-6
+        )
+        shifted_field_spec = DynamicsKitWorkbench._lyapunov_field_grid_cache_spec(
+            sys,
+            "continuous-field-min-crossing",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            shifted_cfg;
+            run_config=run_config,
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=1e-6,
+            abstol=1e-6
+        )
+        @test field_spec["familyMetadata"]["minCrossingTime"] == 1e-6
+        @test shifted_field_spec["familyMetadata"]["minCrossingTime"] == 1e-4
+        @test field_spec["targetFile"] != shifted_field_spec["targetFile"]
+    end
+
+    @testset "Switching-event systems disable the 2D map grid cache" begin
+        # Per-cell switching diagnostics are not persisted in the grid cache, so a
+        # partial hit would undercount the switching summary. Such systems skip the
+        # grid cache entirely; a non-switching system of the same shape still uses it.
+        buck = buck_converter()
+        @test !isempty(DynamicsKitWorkbench.switching_events(buck))
+        cfg = BifurcationMapConfig(
+            a_min=1.0, a_max=2.0, a_steps=2,
+            b_min=20.0, b_max=24.0, b_steps=2,
+            a_index=1, b_index=2,
+            max_period=8, iterations=200,
+            base_params=[1.0, 20.0]
+        )
+        run_config = Dict("fileCache" => true, "mapGridCache" => true)
+        @test DynamicsKitWorkbench._bifurcation_map_grid_cache_disabled_reason(buck, cfg, run_config) == "switching_event_diagnostics"
+
+        no_switch = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1.0 - x[1])), 1, [:r, :offset], "No-switch logistic")
+        @test DynamicsKitWorkbench._bifurcation_map_grid_cache_disabled_reason(no_switch, cfg, run_config) === nothing
+    end
+
+    @testset "Workbench 2D map adaptive refinement payload" begin
+        boundary_map = DiscreteMap(
+            (x, p) -> p[1] < 0.5 ? SVector(0.0) : (x[1] < 0.0 ? SVector(0.5) : SVector(-0.5)),
+            1,
+            [:a, :b],
+            "Workbench adaptive boundary map"
+        )
+        cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=1.0, a_steps=2,
+            b_min=0.0, b_max=1.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            max_period=2,
+            precision=1e-10,
+            iterations=6,
+            base_params=[0.0, 0.0],
+            adaptive_refinement_enabled=true,
+            adaptive_refinement_budget=16,
+            adaptive_refinement_max_depth=1
+        )
+        cache_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            boundary_map,
+            "workbench-adaptive-boundary-map-$(time_ns())",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            cfg;
+            run_config=Dict{String, Any}(
+                "fileCache" => false,
+                "mapGridCache" => true,
+                "mapAdaptiveRefinement" => true,
+                "mapAdaptiveBudget" => 16,
+                "mapAdaptiveMaxDepth" => 1
+            ),
+            initial_point=[1.0]
+        )
+        result, diagnostics = DynamicsKitWorkbench._grid_cached_bifurcation_map(boundary_map, cfg, cache_spec; initial_point=[1.0])
+        adaptive = diagnostics["adaptiveRefinement"]
+
+        @test adaptive["enabled"] == true
+        @test adaptive["flaggedBaseCells"] > 0
+        @test adaptive["sampleCount"] > 0
+        @test length(adaptive["points"]) == adaptive["sampleCount"]
+
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "workbench-adaptive-map-test",
+            "bifurcation_map",
+            "workbench-adaptive-boundary-map",
+            boundary_map.name,
+            boundary_map,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            Dict{String, Any}("mapAdaptiveRefinement" => true),
+            Dict{String, Any}(
+                "bifurcation_map" => result,
+                "diagnostics" => Dict{String, Any}("gridCache" => diagnostics, "adaptiveRefinement" => adaptive)
+            ),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            nothing,
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}()
+        )
+        plot = DynamicsKitWorkbench._plot_payload(session)
+        @test haskey(plot, "adaptiveRefinement")
+        @test plot["adaptiveRefinement"]["sampleCount"] == adaptive["sampleCount"]
+        @test length(plot["adaptiveRefinement"]["points"]) == adaptive["sampleCount"]
+    end
+
+    @testset "Workbench API response sanitizes non-finite map diagnostics" begin
+        sys = henon_map()
+        result = BifurcationMapResult(
+            [0.0, 1.0],
+            [0.0, 1.0],
+            [1 0; 2 3],
+            4,
+            sys.name,
+            (:a, :b),
+            DynamicsKitWorkbench.Dates.now()
+        )
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "workbench-map-json-sanitize",
+            "bifurcation_map",
+            "henon",
+            "Hénon map",
+            sys,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [1.4, 0.3],
+            Dict{String, Any}(),
+            Dict{String, Any}(
+                "bifurcation_map" => result,
+                "diagnostics" => Dict{String, Any}(
+                    "gridCache" => Dict{String, Any}(
+                        "status" => Dict{String, Any}(
+                            "statusCodes" => [1 0; 0 1],
+                            "statusCounts" => Dict("0" => 2, "1" => 2),
+                            "statusLabels" => Dict("0" => "chaotic", "1" => "periodic"),
+                            "closureErrors" => [Inf 0.0; 1.0 2.0],
+                            "closureCandidatePeriods" => [1 0; 0 1],
+                            "observedPoints" => [2 0; 0 2],
+                            "closureConfidence" => [1.0 0.0; 0.5 0.75],
+                            "minClosureError" => 0.0,
+                            "maxClosureError" => 2.0
+                        ),
+                        "adaptiveRefinement" => Dict{String, Any}(
+                            "enabled" => true,
+                            "maxDepth" => 1,
+                            "budget" => 8,
+                            "requestedBudget" => nothing,
+                            "automaticBudget" => true,
+                            "baseCellCount" => 1,
+                            "flaggedBaseCells" => 1,
+                            "refinedCellCount" => 1,
+                            "sampleCount" => 1,
+                            "budgetExhausted" => false,
+                            "points" => Any[
+                                Dict{String, Any}(
+                                    "a" => 0.5,
+                                    "b" => 0.5,
+                                    "period" => 0,
+                                    "statusCode" => 0,
+                                    "status" => "chaotic",
+                                    "closureError" => Inf,
+                                    "closureCandidatePeriod" => 0,
+                                    "observedPoints" => 0,
+                                    "closureConfidence" => 0.0,
+                                    "depth" => 1,
+                                    "source" => "adaptive_refinement"
+                                )
+                            ],
+                            "cells" => Any[]
+                        )
+                    )
+                )
+            ),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            nothing,
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}()
+        )
+
+        response = DynamicsKitWorkbench._api_response(Dict("session" => DynamicsKitWorkbench._session_payload(session)))
+        body = JSON3.read(String(Vector{UInt8}(response.body)))
+
+        @test response.status == 200
+        @test isnothing(body["session"]["diagnostics"]["gridCache"]["status"]["closureErrors"][1][1])
+        @test isnothing(body["session"]["diagnostics"]["gridCache"]["adaptiveRefinement"]["points"][1]["closureError"])
+        @test isnothing(body["session"]["plot"]["adaptiveRefinement"]["points"][1]["closureError"])
+    end
+
+    @testset "2D map neighbor-seed mode bypasses grid cache" begin
+        multistable_map = DiscreteMap(
+            (x, p) -> p[2] < 0.5 ? SVector(1.0) : (x[1] > 0.5 ? SVector(-1.0) : (x[1] < -0.5 ? SVector(1.0) : SVector(0.0))),
+            1,
+            [:a, :b],
+            "Seed-sensitive test map"
+        )
+        cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0,
+            b_min=0.0, b_max=1.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            max_period=2,
+            precision=1e-8,
+            iterations=4,
+            base_params=[0.0, 0.0],
+            reuse_neighbor_seeds=true
+        )
+        cache_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            multistable_map,
+            "seed-sensitive-test-map",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapReuseNeighborSeeds" => true)
+        )
+
+        cached_result, diagnostics = DynamicsKitWorkbench._grid_cached_bifurcation_map(multistable_map, cfg, cache_spec)
+        direct_result = bifurcation_map(multistable_map, cfg)
+
+        @test cached_result.periodicity == direct_result.periodicity
+        @test vec(cached_result.periodicity) == [1, 2]
+        @test diagnostics["eligible"] == false
+        @test diagnostics["disabledReason"] == "mapSeedMode=neighbor_full"
+        @test diagnostics["reusedCells"] == 0
+        @test diagnostics["computedCells"] == 2
+        @test diagnostics["neighborSeed"]["seedMode"] == "neighbor_full"
+        @test isnothing(diagnostics["neighborSeed"]["neighborTransient"])
+        @test isnothing(diagnostics["cacheFile"])
+
+        accelerated_cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0,
+            b_min=0.0, b_max=1.0, b_steps=1,
+            a_index=1,
+            b_index=2,
+            max_period=2,
+            precision=1e-8,
+            iterations=4,
+            base_params=[0.0, 0.0],
+            reuse_neighbor_seeds=true,
+            neighbor_transient=0
+        )
+        accelerated_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            multistable_map,
+            "seed-sensitive-test-map",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            accelerated_cfg.base_params,
+            accelerated_cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapReuseNeighborSeeds" => true, "mapNeighborTransient" => 0)
+        )
+        _, accelerated_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(multistable_map, accelerated_cfg, accelerated_spec)
+        @test accelerated_diag["eligible"] == false
+        @test accelerated_diag["disabledReason"] == "mapSeedMode=neighbor_accelerated"
+        @test accelerated_diag["neighborSeed"]["seedMode"] == "neighbor_accelerated"
+        @test accelerated_diag["neighborSeed"]["neighborTransient"] == 0
+    end
+
+    @testset "2D map multi-seed mode bypasses grid cache" begin
+        multistable_map = DiscreteMap(
+            (x, p) -> x[1] < 0.0 ? SVector(-1.0) : (x[1] < 1.5 ? SVector(2.0) : SVector(1.0)),
+            1,
+            [:a, :b],
+            "Workbench two-attractor map"
+        )
+        cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0,
+            b_min=0.0, b_max=0.0, b_steps=0,
+            a_index=1,
+            b_index=2,
+            max_period=3,
+            precision=1e-10,
+            iterations=6,
+            base_params=[0.0, 0.0],
+            multistability_initial_points=[[-1.0]]
+        )
+        cache_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            multistable_map,
+            "workbench-two-attractor-map",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            cfg.base_params,
+            cfg;
+            run_config=Dict("fileCache" => true, "mapGridCache" => true)
+        )
+        result, diagnostics = DynamicsKitWorkbench._grid_cached_bifurcation_map(multistable_map, cfg, cache_spec)
+
+        @test result.periodicity[1, 1] == 2
+        @test diagnostics["eligible"] == false
+        @test diagnostics["disabledReason"] == "multistability_initial_points"
+        @test diagnostics["computedCells"] == 1
+        @test diagnostics["multistability"]["coexistenceCells"] == 1
+        @test diagnostics["multistability"]["periodSets"][1, 1] == [1, 2]
+
+        data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            multistable_map,
+            [0.0, 0.0],
+            Dict{String, Any}(
+                "fileCache" => true,
+                "mapGridCache" => true,
+                "mapAMin" => 0.0,
+                "mapAMax" => 0.0,
+                "mapASteps" => 0,
+                "mapBMin" => 0.0,
+                "mapBMax" => 0.0,
+                "mapBSteps" => 0,
+                "mapMaxPeriod" => 3,
+                "mapIterations" => 6,
+                "mapPrecision" => 1e-10,
+                "mapMultiSeedInitialPoints" => [[-1.0]]
+            )
+        )
+        @test data["diagnostics"]["multistability"]["seedCount"] == 2
+        @test data["diagnostics"]["gridCache"]["disabledReason"] == "multistability_initial_points"
+    end
+
+    @testset "2D map initial-point override replaces the base seed" begin
+        multistable_map = DiscreteMap(
+            (x, p) -> x[1] < 0.0 ? SVector(-1.0) : (x[1] < 1.5 ? SVector(2.0) : SVector(1.0)),
+            1,
+            [:a, :b],
+            "Workbench two-attractor map"
+        )
+        run_config = Dict{String, Any}(
+            "fileCache" => true,
+            "mapGridCache" => true,
+            "mapAMin" => 0.0,
+            "mapAMax" => 0.0,
+            "mapASteps" => 0,
+            "mapBMin" => 0.0,
+            "mapBMax" => 0.0,
+            "mapBSteps" => 0,
+            "mapMaxPeriod" => 3,
+            "mapIterations" => 6,
+            "mapPrecision" => 1e-10
+        )
+
+        default_data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            multistable_map,
+            "workbench-two-attractor-map-initial-override",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [0.0, 0.0],
+            deepcopy(run_config)
+        )
+        @test default_data["bifurcation_map"].periodicity[1, 1] == 2
+        @test default_data["diagnostics"]["gridCache"]["eligible"] == true
+
+        override_data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            multistable_map,
+            "workbench-two-attractor-map-initial-override",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [0.0, 0.0],
+            merge(deepcopy(run_config), Dict{String, Any}("mapInitialPoint" => [-1.0]))
+        )
+        @test override_data["bifurcation_map"].periodicity[1, 1] == 1
+        @test override_data["diagnostics"]["gridCache"]["eligible"] == true
+
+        override_cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0,
+            b_min=0.0, b_max=0.0, b_steps=0,
+            a_index=1,
+            b_index=2,
+            max_period=3,
+            precision=1e-10,
+            iterations=6,
+            base_params=[0.0, 0.0]
+        )
+        override_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
+            multistable_map,
+            "workbench-two-attractor-map-initial-override",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            override_cfg.base_params,
+            override_cfg;
+            run_config=run_config,
+            initial_point=[-1.0]
+        )
+        @test override_spec["familyMetadata"]["initialPoint"] == [-1.0]
+    end
+
+    @testset "Workbench initial-point override affects brute-force, continuation, and atlas" begin
+        cubic_map = DiscreteMap(
+            (x, p) -> SVector(p[1] * x[1] - x[1]^3),
+            1,
+            [:mu],
+            "Workbench cubic branch map"
+        )
+        base_params = [1.2]
+        empty_spec = Dict{String, Any}()
+        mean_column(values) = sum(values) / length(values)
+        branch_points(snapshot) = first(snapshot.branches).branch.branch.branch
+        mean_branch_x(snapshot) = sum(getproperty(pt, :x1) for pt in branch_points(snapshot)) / length(branch_points(snapshot))
+
+        brute_force_base = Dict{String, Any}(
+            "bifurcationParam" => "mu",
+            "paramMin" => 1.15,
+            "paramMax" => 1.25,
+            "bfSteps" => 6,
+            "bfIterations" => 18,
+            "bfTransient" => 6,
+            "fileCache" => false
+        )
+        brute_force_positive, _ = DynamicsKitWorkbench._run_bruteforce_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(brute_force_base), Dict{String, Any}("initialPoint" => [1.0], "cacheSalt" => "bf-pos-$(time_ns())"))
+        )
+        brute_force_negative, _ = DynamicsKitWorkbench._run_bruteforce_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(brute_force_base), Dict{String, Any}("initialPoint" => [-1.0], "cacheSalt" => "bf-neg-$(time_ns())"))
+        )
+        @test mean_column(brute_force_positive["brute_force"].points[:, 1]) > 0
+        @test mean_column(brute_force_negative["brute_force"].points[:, 1]) < 0
+
+        continuation_base = Dict{String, Any}(
+            "bifurcationParam" => "mu",
+            "paramMin" => 1.1,
+            "paramMax" => 1.3,
+            "periods" => [1],
+            "skeletonParams" => [1.2],
+            "searchMin" => [-1.5],
+            "searchMax" => [1.5],
+            "nInitial" => 6,
+            "tol" => 1e-10,
+            "maxIter" => 50,
+            "maxBranchesPerPeriod" => 1,
+            "threaded" => false,
+            "fileCache" => false
+        )
+        _, continuation_positive = DynamicsKitWorkbench._run_continuation_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            empty_spec,
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(continuation_base), Dict{String, Any}("initialPoint" => [1.0], "cacheSalt" => "cont-pos-$(time_ns())"))
+        )
+        _, continuation_negative = DynamicsKitWorkbench._run_continuation_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            empty_spec,
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(continuation_base), Dict{String, Any}("initialPoint" => [-1.0], "cacheSalt" => "cont-neg-$(time_ns())"))
+        )
+        @test mean_branch_x(continuation_positive) > 0
+        @test mean_branch_x(continuation_negative) < 0
+
+        atlas_base = Dict{String, Any}(
+            "bifurcationParam" => "mu",
+            "paramMin" => 1.1,
+            "paramMax" => 1.3,
+            "periods" => [1],
+            "atlasMaxPeriod" => 1,
+            "bfSteps" => 12,
+            "bfIterations" => 18,
+            "bfTransient" => 6,
+            "atlasReconSteps" => 12,
+            "searchMin" => [-1.5],
+            "searchMax" => [1.5],
+            "nInitial" => 6,
+            "tol" => 1e-10,
+            "maxIter" => 50,
+            "maxBranchesPerPeriod" => 1,
+            "atlasMaxTotalBranches" => 1,
+            "threaded" => false,
+            "fileCache" => false
+        )
+        atlas_positive, _ = DynamicsKitWorkbench._run_atlas_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            empty_spec,
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(atlas_base), Dict{String, Any}("initialPoint" => [1.0], "cacheSalt" => "atlas-pos-$(time_ns())"))
+        )
+        atlas_negative, _ = DynamicsKitWorkbench._run_atlas_analysis(
+            cubic_map,
+            "workbench-cubic-map",
+            Dict{String, Any}(),
+            empty_spec,
+            Dict{String, Any}(),
+            base_params,
+            merge(copy(atlas_base), Dict{String, Any}("initialPoint" => [-1.0], "cacheSalt" => "atlas-neg-$(time_ns())"))
+        )
+        @test mean_column(atlas_positive["brute_force"].points[:, 1]) > 0
+        @test mean_column(atlas_negative["brute_force"].points[:, 1]) < 0
+    end
+
+    @testset "Workbench 2D map tolerates blank neighbor tile sizes" begin
+        payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "mapAParam" => "u",
+                "mapBParam" => "b",
+                "mapAMin" => 0.9,
+                "mapAMax" => 0.91,
+                "mapASteps" => 1,
+                "mapBMin" => 5.9,
+                "mapBMax" => 6.0,
+                "mapBSteps" => 1,
+                "mapIterations" => 24,
+                "mapMaxPeriod" => 4,
+                "mapGridCache" => true,
+                "mapSeedMode" => "neighbor_accelerated",
+                "mapNeighborTransient" => 0,
+                "mapNeighborTileSizeA" => nothing,
+                "mapNeighborTileSizeB" => nothing,
+                "fileCache" => true,
+                "cacheSalt" => "map-neighbor-null-tiles-$(time_ns())"
+            )
+        )
+
+        targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
+        session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        diagnostics = session.data["diagnostics"]
+        grid_diag = diagnostics["gridCache"]
+        neighbor_diag = diagnostics["neighborSeed"]
+
+        @test haskey(targets, "gridFiles")
+        @test grid_diag["eligible"] == false
+        @test grid_diag["disabledReason"] == "mapSeedMode=neighbor_accelerated"
+        @test neighbor_diag["seedMode"] == "neighbor_accelerated"
+        @test neighbor_diag["neighborTransient"] == 0
+        @test neighbor_diag["tileCount"] == 1
+        @test neighbor_diag["tileSizeA"] == 2
+        @test neighbor_diag["tileSizeB"] == 2
+    end
+
+    @testset "Workbench map seed parsing reports actionable validation errors" begin
+        @test DynamicsKitWorkbench._optional_nonnegative_int("", "mapNeighborTransient") === nothing
+
+        missing_transient_error = try
+            DynamicsKitWorkbench._map_seed_settings_from_run_config(Dict{String, Any}(
+                "mapSeedMode" => "neighbor_accelerated",
+                "mapNeighborTransient" => ""
+            ))
+            nothing
+        catch err
+            err
+        end
+        @test missing_transient_error isa ErrorException
+        @test sprint(showerror, missing_transient_error) == "mapSeedMode=neighbor_accelerated requires a non-negative mapNeighborTransient."
+
+        invalid_transient_error = try
+            DynamicsKitWorkbench._map_seed_settings_from_run_config(Dict{String, Any}(
+                "mapSeedMode" => "neighbor_accelerated",
+                "mapNeighborTransient" => -1
+            ))
+            nothing
+        catch err
+            err
+        end
+        @test invalid_transient_error isa ErrorException
+        @test sprint(showerror, invalid_transient_error) == "mapNeighborTransient must be a non-negative integer, got -1."
+
+        invalid_tile_error = try
+            DynamicsKitWorkbench._run_workbench_analysis(Dict{String, Any}(
+                "analysisType" => "bifurcation_map",
+                "systemKey" => "ikeda",
+                "systemOptions" => Dict{String, Any}(),
+                "runConfig" => Dict{String, Any}(
+                    "mapAParam" => "u",
+                    "mapBParam" => "b",
+                    "mapAMin" => 0.9,
+                    "mapAMax" => 0.91,
+                    "mapASteps" => 1,
+                    "mapBMin" => 5.9,
+                    "mapBMax" => 6.0,
+                    "mapBSteps" => 1,
+                    "mapIterations" => 24,
+                    "mapMaxPeriod" => 4,
+                    "mapSeedMode" => "neighbor_full",
+                    "mapNeighborTileSizeA" => -1,
+                    "fileCache" => false
+                )
+            ))
+            nothing
+        catch err
+            err
+        end
+        @test invalid_tile_error isa ErrorException
+        @test occursin("mapNeighborTileSizeA must be a non-negative integer, got -1.", sprint(showerror, invalid_tile_error))
+    end
+
+    @testset "Continuous 2D map grid cache matches fresh computation" begin
+        function two_param_radial_oscillator()
+            function f!(du, u, p, t)
+                μ = p[1]
+                ω = p[2]
+                r2 = u[1]^2 + u[2]^2
+                du[1] = ω * u[2] + u[1] * (μ - r2)
+                du[2] = -ω * u[1] + u[2] * (μ - r2)
+                nothing
+            end
+
+            section = PoincareSection(
+                (u, t, integrator) -> u[2];
+                direction=:up,
+                projection=[1],
+                template=[0.0, 0.0]
+            )
+
+            ContinuousODE(
+                f!, 2, section, [:μ, :ω], "Two-param radial oscillator";
+                tspan_hint=8.0,
+                default_initial_state=[1.0, 0.1],
+                default_params=[0.25, 1.0]
+            )
+        end
+
+        sys = two_param_radial_oscillator()
+        base_params = copy(sys.default_params)
+        coarse_cfg = BifurcationMapConfig(
+            a_min=0.22, a_max=0.28, a_steps=2,
+            b_min=0.9, b_max=1.1, b_steps=2,
+            a_index=1, b_index=2,
+            max_period=1,
+            precision=1e-3,
+            iterations=8,
+            base_params=copy(base_params)
+        )
+        fine_cfg = BifurcationMapConfig(
+            a_min=0.22, a_max=0.28, a_steps=4,
+            b_min=0.9, b_max=1.1, b_steps=4,
+            a_index=1, b_index=2,
+            max_period=1,
+            precision=1e-3,
+            iterations=8,
+            base_params=copy(base_params)
+        )
+        solver = DynamicsKitWorkbench.Tsit5()
+        coarse_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "two-param-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, coarse_cfg; run_config=Dict("fileCache" => true, "mapGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fine_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "two-param-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, fine_cfg; run_config=Dict("fileCache" => true, "mapGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fresh_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "two-param-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, fine_cfg; run_config=Dict("fileCache" => false, "mapGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, coarse_cfg, coarse_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fine_result, fine_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, fine_cfg, fine_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fresh_result, fresh_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, fine_cfg, fresh_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        @test fine_result.periodicity == fresh_result.periodicity
+        @test fine_diag["eligible"] == true
+        @test fine_diag["reusedCells"] == 9
+        @test fine_diag["computedCells"] == 16
+        @test fresh_diag["eligible"] == false
+        @test fresh_diag["disabledReason"] == "fileCache=false"
+    end
+
+    @testset "Continuous 2D map skips classification diagnostics without adaptive refinement" begin
+        function gated_radial_oscillator()
+            f! = function(du, u, p, t)
+                μ, ω = p[1], p[2]
+                r2 = u[1]^2 + u[2]^2
+                du[1] = μ * u[1] - ω * u[2] - u[1] * r2
+                du[2] = ω * u[1] + μ * u[2] - u[2] * r2
+                return nothing
+            end
+            section = PoincareSection(
+                (u, t, integrator) -> u[2];
+                direction=:up,
+                projection=[1],
+                template=[0.0, 0.0]
+            )
+            ContinuousODE(
+                f!, 2, section, [:μ, :ω], "Gated radial oscillator";
+                tspan_hint=8.0,
+                default_initial_state=[1.0, 0.1],
+                default_params=[0.25, 1.0]
+            )
+        end
+
+        sys = gated_radial_oscillator()
+        base_params = copy(sys.default_params)
+        make_cfg(adaptive) = BifurcationMapConfig(
+            a_min=0.22, a_max=0.28, a_steps=2,
+            b_min=0.9, b_max=1.1, b_steps=2,
+            a_index=1, b_index=2,
+            max_period=1, precision=1e-3, iterations=8,
+            base_params=copy(base_params),
+            adaptive_refinement_enabled=adaptive
+        )
+        solver = DynamicsKitWorkbench.Tsit5()
+        lean_cfg = make_cfg(false)
+        rich_cfg = make_cfg(true)
+        run_config = Dict("fileCache" => false, "mapGridCache" => false)
+        lean_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "gated-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, lean_cfg; run_config=run_config, initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        rich_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "gated-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, rich_cfg; run_config=run_config, initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        lean_result, lean_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, lean_cfg, lean_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        rich_result, rich_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, rich_cfg, rich_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        # Adaptive off: per-cell classification + crossing diagnostics are not collected.
+        @test !haskey(lean_diag, "status")
+        @test !haskey(lean_diag, "crossing")
+        # Adaptive on (their sole consumer): the diagnostics are still produced.
+        @test haskey(rich_diag, "status")
+        @test haskey(rich_diag, "crossing")
+        # Gating must not change the actual periodicity classification.
+        @test lean_result.periodicity == rich_result.periodicity
+        # Lean and rich runs occupy distinct cache families (only the rich one is versioned).
+        @test !haskey(lean_spec["familyMetadata"], "classificationDiagnosticsVersion")
+        @test rich_spec["familyMetadata"]["classificationDiagnosticsVersion"] == 1
+    end
+
+    @testset "Continuous brute-force sample cache matches fresh computation" begin
+        sys = radial_oscillator()
+        base_params = copy(sys.default_params)
+        coarse_cfg = BruteForceConfig(
+            param_min=0.22,
+            param_max=0.28,
+            param_steps=2,
+            iterations=8,
+            transient=5,
+            param_index=1,
+            fixed_params=copy(base_params)
+        )
+        fine_cfg = BruteForceConfig(
+            param_min=0.22,
+            param_max=0.28,
+            param_steps=4,
+            iterations=8,
+            transient=5,
+            param_index=1,
+            fixed_params=copy(base_params)
+        )
+        solver = DynamicsKitWorkbench.Tsit5()
+        coarse_spec = DynamicsKitWorkbench._brute_force_grid_cache_spec(sys, "radial-brute-force", Dict{String, Any}(), Dict{String, Any}(), base_params, coarse_cfg; run_config=Dict("fileCache" => true, "bruteForceGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fine_spec = DynamicsKitWorkbench._brute_force_grid_cache_spec(sys, "radial-brute-force", Dict{String, Any}(), Dict{String, Any}(), base_params, fine_cfg; run_config=Dict("fileCache" => true, "bruteForceGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fresh_spec = DynamicsKitWorkbench._brute_force_grid_cache_spec(sys, "radial-brute-force", Dict{String, Any}(), Dict{String, Any}(), base_params, fine_cfg; run_config=Dict("fileCache" => false, "bruteForceGridCache" => true), initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        DynamicsKitWorkbench._cached_brute_force_diagram(sys, coarse_cfg, coarse_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fine_result, fine_diag = DynamicsKitWorkbench._cached_brute_force_diagram(sys, fine_cfg, fine_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+        fresh_result, fresh_diag = DynamicsKitWorkbench._cached_brute_force_diagram(sys, fine_cfg, fresh_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
+
+        @test fine_result.params == fresh_result.params
+        @test fine_result.points == fresh_result.points
+        @test fine_diag["eligible"] == true
+        @test fine_diag["reusedSamples"] == 3
+        @test fine_diag["computedSamples"] == 2
+        @test fresh_diag["eligible"] == false
+        @test fresh_diag["disabledReason"] == "fileCache=false"
+    end
+
+    @testset "Basins grid cache reuses exact cells and fileCache=false disables it" begin
+        base_run = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.2, "b" => 0.3),
+            "bifurcationParam" => "a",
+            "linkedBifurcationParams" => String[],
+            "basinsBifParam" => 1.2,
+            "gridXMin" => -0.4,
+            "gridXMax" => 0.4,
+            "gridYMin" => -0.4,
+            "gridYMax" => 0.4,
+            "basinsMaxPeriod" => 4,
+            "basinsPrecision" => 1e-4,
+            "bfIterations" => 40,
+            "basinsGridCache" => true,
+            "fileCache" => true
+        )
+        coarse_payload = Dict(
+            "analysisType" => "basins",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("gridXSteps" => 4, "gridYSteps" => 4, "cacheSalt" => "basins-coarse-$(time_ns())"))
+        )
+        fine_payload = Dict(
+            "analysisType" => "basins",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("gridXSteps" => 8, "gridYSteps" => 8, "cacheSalt" => "basins-fine-$(time_ns())"))
+        )
+        fresh_payload = Dict(
+            "analysisType" => "basins",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("gridXSteps" => 8, "gridYSteps" => 8, "basinsGridCache" => false, "cacheSalt" => "basins-fresh-$(time_ns())"))
+        )
+        disabled_payload = Dict(
+            "analysisType" => "basins",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(copy(base_run), Dict("gridXSteps" => 8, "gridYSteps" => 8, "fileCache" => false, "cacheSalt" => "basins-disabled-$(time_ns())"))
+        )
+
+        DynamicsKitWorkbench._run_workbench_analysis(deepcopy(coarse_payload))
+        fine_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fine_payload))
+        fresh_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(fresh_payload))
+        disabled_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(disabled_payload))
+
+        fine_diag = fine_session.data["diagnostics"]["gridCache"]
+        disabled_diag = disabled_session.data["diagnostics"]["gridCache"]
+        @test fine_session.data["basins"].periodicity == fresh_session.data["basins"].periodicity
+        @test fine_diag["eligible"] == true
+        @test fine_diag["hit"] == true
+        @test fine_diag["reusedCells"] == 25
+        @test fine_diag["computedCells"] == 56
+        @test disabled_diag["eligible"] == false
+        @test disabled_diag["disabledReason"] == "fileCache=false"
+    end
+
+    @testset "Map grid cache is disabled when neighbouring seed reuse is enabled" begin
+        payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.4, "b" => 6.0),
+                "mapAParam" => "u",
+                "mapBParam" => "b",
+                "mapAMin" => 0.85,
+                "mapAMax" => 0.9,
+                "mapASteps" => 3,
+                "mapBMin" => 5.8,
+                "mapBMax" => 6.0,
+                "mapBSteps" => 3,
+                "mapMaxPeriod" => 3,
+                "mapIterations" => 30,
+                "mapGridCache" => true,
+                "mapSeedMode" => "neighbor_full",
+                "fileCache" => true,
+                "cacheSalt" => "neighbor-$(time_ns())"
+            )
+        )
+
+        session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        diag = session.data["diagnostics"]["gridCache"]
+        neighbor_diag = session.data["diagnostics"]["neighborSeed"]
+        targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
+        @test diag["eligible"] == false
+        @test diag["disabledReason"] == "mapSeedMode=neighbor_full"
+        @test neighbor_diag["seedMode"] == "neighbor_full"
+        @test isnothing(neighbor_diag["neighborTransient"])
+        @test isempty(targets["gridFiles"])
+
+        tiled_full_payload = deepcopy(payload)
+        tiled_full_payload["runConfig"] = merge(copy(payload["runConfig"]), Dict(
+            "mapNeighborTileSizeA" => 2,
+            "mapNeighborTileSizeB" => 2,
+            "cacheSalt" => "neighbor-full-tiled-$(time_ns())"
+        ))
+        tiled_full_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(tiled_full_payload))
+        tiled_full_grid_diag = tiled_full_session.data["diagnostics"]["gridCache"]
+        tiled_full_neighbor_diag = tiled_full_session.data["diagnostics"]["neighborSeed"]
+        @test tiled_full_grid_diag["disabledReason"] == "mapSeedMode=neighbor_full"
+        @test tiled_full_neighbor_diag["seedMode"] == "neighbor_full"
+        @test isnothing(tiled_full_neighbor_diag["neighborTransient"])
+        @test tiled_full_neighbor_diag["tileSizeA"] == 2
+        @test tiled_full_neighbor_diag["tileSizeB"] == 2
+        @test tiled_full_neighbor_diag["tileCount"] == 4
+        @test tiled_full_neighbor_diag["serial"] == false
+
+        accelerated_payload = deepcopy(payload)
+        accelerated_payload["runConfig"] = merge(copy(payload["runConfig"]), Dict(
+            "mapSeedMode" => "neighbor_accelerated",
+            "mapNeighborTransient" => 0,
+            "cacheSalt" => "neighbor-accelerated-$(time_ns())"
+        ))
+        accelerated_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(accelerated_payload))
+        accelerated_grid_diag = accelerated_session.data["diagnostics"]["gridCache"]
+        accelerated_neighbor_diag = accelerated_session.data["diagnostics"]["neighborSeed"]
+        @test accelerated_grid_diag["disabledReason"] == "mapSeedMode=neighbor_accelerated"
+        @test accelerated_neighbor_diag["seedMode"] == "neighbor_accelerated"
+        @test accelerated_neighbor_diag["neighborTransient"] == 0
+
+        tiled_payload = deepcopy(payload)
+        tiled_payload["runConfig"] = merge(copy(payload["runConfig"]), Dict(
+            "mapSeedMode" => "neighbor_accelerated",
+            "mapNeighborTransient" => 0,
+            "mapNeighborTileSizeA" => 2,
+            "mapNeighborTileSizeB" => 2,
+            "cacheSalt" => "neighbor-tiled-$(time_ns())"
+        ))
+        tiled_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(tiled_payload))
+        tiled_grid_diag = tiled_session.data["diagnostics"]["gridCache"]
+        tiled_neighbor_diag = tiled_session.data["diagnostics"]["neighborSeed"]
+        @test tiled_grid_diag["disabledReason"] == "mapSeedMode=neighbor_accelerated"
+        @test tiled_neighbor_diag["seedMode"] == "neighbor_accelerated"
+        @test tiled_neighbor_diag["neighborTransient"] == 0
+        @test tiled_neighbor_diag["tileSizeA"] == 2
+        @test tiled_neighbor_diag["tileSizeB"] == 2
+        @test tiled_neighbor_diag["tileCount"] == 4
+        @test tiled_neighbor_diag["serial"] == false
+    end
+
+    @testset "Workbench solver selection covers stiff systems by default" begin
+        # Regression for a real failure: Colpitts dynamic-β (no ε parameter)
+        # was getting plain Tsit5 from the previous "auto" heuristic, which
+        # ground against maxiters on stiff regions. AutoTsit5(Rosenbrock23())
+        # is the SciML-recommended unknown-stiffness default and handles both
+        # the Vilnius (ε singular perturbation) and Colpitts (exponential BJT)
+        # cases without per-system tuning.
+        ode_systems = [
+            radial_oscillator(),
+            vilnius_oscillator(),
+            colpitts_simple_oscillator(),
+            colpitts_dynamic_beta_oscillator()
+        ]
+        # The bug was: "auto" silently returned plain Tsit5 for any continuous
+        # system without an `ε ≤ 0.1` parameter (so Colpitts, which is stiff
+        # under exponential conduction, got the non-stiff solver). The fix is
+        # that "auto" now returns the AutoSwitch composite algorithm
+        # universally. Behavioural check: the resolved solver must NOT be a
+        # bare Tsit5 — that would mean we're back to the broken default.
+        for sys in ode_systems
+            auto = DynamicsKitWorkbench._workbench_solver(sys, "auto", Float64[])
+            @test !(auto isa DynamicsKitWorkbench.Tsit5)
+            @test !(auto isa DynamicsKitWorkbench.Rosenbrock23)
+            # And the same call must be stable across invocations (no
+            # accidental rebinding inside the function).
+            @test typeof(auto) === typeof(DynamicsKitWorkbench._workbench_solver(sys, "auto", Float64[]))
+        end
+
+        # Explicit override keys still work and pin the algorithm.
+        sys = colpitts_dynamic_beta_oscillator()
+        @test DynamicsKitWorkbench._workbench_solver(sys, "tsit5", Float64[]) isa DynamicsKitWorkbench.Tsit5
+        @test DynamicsKitWorkbench._workbench_solver(sys, "rosenbrock23", Float64[]) isa DynamicsKitWorkbench.Rosenbrock23
+
+        # Strict: unknown keys throw rather than silently falling back to "auto",
+        # so a UI typo or stale config surfaces as a clear error.
+        @test_throws ArgumentError DynamicsKitWorkbench._workbench_solver(sys, "rk4", Float64[])
+        @test_throws ArgumentError DynamicsKitWorkbench._workbench_solver(sys, "", Float64[])
+    end
+
+    @testset "Runtime and implementation fingerprints are included in caches" begin
+        # The runtime fingerprint covers Julia + key analysis deps. Changing
+        # any of those should produce a different cache key so that a behavior
+        # change in BifurcationKit / DifferentialEquations / ForwardDiff doesn't
+        # leave stale cached results live.
+        fp = DynamicsKitWorkbench._workbench_runtime_fingerprint()
+        @test haskey(fp, "julia")
+        @test haskey(fp, "dynamicsKit")
+        @test haskey(fp, "bifurcationKit")
+        @test haskey(fp, "differentialEquations")
+        @test haskey(fp, "forwardDiff")
+        @test fp["julia"] == string(VERSION)
+        @test all(value isa AbstractString && !isempty(value) for value in values(fp))
+
+        impl = DynamicsKitWorkbench._workbench_implementation_fingerprint()
+        @test impl["version"] == DynamicsKitWorkbench._WORKBENCH_IMPLEMENTATION_FINGERPRINT_VERSION
+        @test impl["sourceRoot"] == "src"
+        @test impl["sourceTreeHash"] isa AbstractString
+        @test length(impl["sourceTreeHash"]) == 40
+        @test impl["fileCount"] > 0
+        @test any(entry -> entry["path"] == "workbench.jl", impl["files"])
+        @test any(entry -> entry["path"] == "dynamicskit_api.jl", impl["files"])
+
+        # Schema version is bumped to 3 so any pre-existing v1/v2 cache files
+        # cannot collide with current keys (one-time hard invalidation).
+        @test DynamicsKitWorkbench._WORKBENCH_RESULT_SCHEMA_VERSION == 3
+
+        # The same inputs must produce the same cache key (stability), and
+        # changing only one input must change the key (sensitivity to runtime).
+        args = (
+            "brute_force",
+            "henon",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            Float64[1.0, 0.3],
+            Dict{String, Any}("paramMin" => 0.5, "paramMax" => 1.4)
+        )
+        key1 = DynamicsKitWorkbench._workbench_result_key(args...)
+        key2 = DynamicsKitWorkbench._workbench_result_key(args...)
+        @test key1 == key2
+
+        original_impl_ref = DynamicsKitWorkbench._WORKBENCH_IMPLEMENTATION_FINGERPRINT_REF[]
+        try
+            DynamicsKitWorkbench._WORKBENCH_IMPLEMENTATION_FINGERPRINT_REF[] = Dict{String, Any}(
+                "version" => DynamicsKitWorkbench._WORKBENCH_IMPLEMENTATION_FINGERPRINT_VERSION,
+                "sourceRoot" => "src",
+                "sourceTreeHash" => "changed",
+                "fileCount" => 0,
+                "files" => Any[]
+            )
+            @test DynamicsKitWorkbench._workbench_result_key(args...) != key1
+        finally
+            DynamicsKitWorkbench._WORKBENCH_IMPLEMENTATION_FINGERPRINT_REF[] = original_impl_ref
+        end
+
+        # A different runConfig must change the key — basic stability check.
+        bumped_args = (args[1:5]..., Dict{String, Any}("paramMin" => 0.5, "paramMax" => 1.5))
+        @test DynamicsKitWorkbench._workbench_result_key(bumped_args...) != key1
+
+        # Fingerprint is memoised: repeated calls return the same Dict object
+        # (=== identity), not just an equal value. Cheap to verify and locks in
+        # the contract that callers can treat the result as immutable.
+        @test DynamicsKitWorkbench._workbench_runtime_fingerprint() ===
+              DynamicsKitWorkbench._workbench_runtime_fingerprint()
+        @test DynamicsKitWorkbench._workbench_implementation_fingerprint() ===
+              DynamicsKitWorkbench._workbench_implementation_fingerprint()
+
+        sys = henon_map()
+        bf_cfg = BruteForceConfig(
+            param_min=1.0,
+            param_max=1.1,
+            param_steps=1,
+            iterations=12,
+            transient=6,
+            param_index=1,
+            fixed_params=[1.4, 0.3]
+        )
+        sample_spec = DynamicsKitWorkbench._brute_force_grid_cache_spec(
+            sys,
+            "henon",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [1.4, 0.3],
+            bf_cfg;
+            run_config=Dict("fileCache" => true, "bruteForceGridCache" => true)
+        )
+        @test sample_spec["familyMetadata"]["implementation"] == impl
+
+        skeleton_payload = DynamicsKitWorkbench._workbench_skeleton_cache_payload(
+            "henon",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [1.4, 0.3],
+            Dict{String, Any}("bifurcationParam" => "a"),
+            [1],
+            1.2;
+            analysis_type="skeleton",
+            n_initial=4,
+            tol=1e-8,
+            max_iter=20
+        )
+        @test skeleton_payload["metadata"]["implementation"] == impl
+        skeleton_override_payload = DynamicsKitWorkbench._workbench_skeleton_cache_payload(
+            "henon",
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [1.4, 0.3],
+            Dict{String, Any}("bifurcationParam" => "a", "initialPoint" => [0.25, -0.5]),
+            [1],
+            1.2;
+            analysis_type="continuation",
+            n_initial=4,
+            tol=1e-8,
+            max_iter=20,
+            initial_point=[0.25, -0.5]
+        )
+        @test skeleton_override_payload["metadata"]["initialPoint"] == [0.25, -0.5]
+    end
+
+
+    @testset "Matching cache clear removes result and skeleton cache files" begin
+        payload = Dict(
+            "analysisType" => "skeleton",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}(
+                    "a" => 1.0,
+                    "b" => 0.301234
+                ),
+                "bifurcationParam" => "a",
+                "paramMin" => 0.99,
+                "paramMax" => 1.01,
+                "periods" => [1],
+                "skeletonParam" => 1.0,
+                "nInitial" => 4,
+                "maxIter" => 25,
+                "tol" => 1e-9,
+                "threaded" => false,
+                "searchMin" => [-1.5, -1.5],
+                "searchMax" => [1.5, 1.5],
+                "fileCache" => true
+            )
+        )
+
+        DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
+        session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
+
+        @test isfile(session.result_file)
+        @test session.cache_hit == false
+        @test session.analysis_type == "skeleton"
+        @test length(targets["resultFiles"]) == 1
+        @test isfile(only(targets["resultFiles"]))
+        @test !isempty(targets["skeletonFiles"])
+        @test all(isfile, targets["skeletonFiles"])
+
+        cleared = DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
+        @test cleared["removedResultCount"] >= 1
+        @test cleared["removedSkeletonCount"] >= 1
+        @test !isfile(only(targets["resultFiles"]))
+        @test all(path -> !isfile(path), targets["skeletonFiles"])
+    end
+
+    @testset "Matching cache clear removes grid cache files" begin
+        payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "ikeda",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.4, "b" => 6.0),
+                "mapAParam" => "u",
+                "mapBParam" => "b",
+                "mapAMin" => 0.85,
+                "mapAMax" => 0.95,
+                "mapASteps" => 4,
+                "mapBMin" => 5.8,
+                "mapBMax" => 6.2,
+                "mapBSteps" => 4,
+                "mapMaxPeriod" => 4,
+                "mapIterations" => 40,
+                "mapGridCache" => true,
+                "fileCache" => true,
+                "cacheSalt" => "grid-clear-$(time_ns())"
+            )
+        )
+
+        DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
+        session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
+
+        @test isfile(session.result_file)
+        @test !isempty(targets["gridFiles"])
+        @test all(isfile, targets["gridFiles"])
+
+        cleared = DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
+        @test cleared["removedGridCount"] >= 1
+        @test all(path -> !isfile(path), targets["gridFiles"])
+    end
+end
+end

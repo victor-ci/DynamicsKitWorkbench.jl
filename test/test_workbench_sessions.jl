@@ -1,0 +1,214 @@
+with_temp_workbench_dirs() do _paths
+@testset "Workbench session persistence" begin
+    @testset "Atlas sessions persist through JLD2 session/result files" begin
+        atlas_payload = henon_atlas_payload()
+
+        atlas_session = DynamicsKitWorkbench._run_workbench_analysis(atlas_payload)
+        branch_points = atlas_session.current_snapshot.branches[1].branch.branch.branch
+        pmin = minimum(pt.param for pt in branch_points)
+        pmax = maximum(pt.param for pt in branch_points)
+        atlas_session.preview_snapshot = DynamicsKitWorkbench._create_preview_snapshot(atlas_session, Dict(
+            "selection" => Dict(
+                "xMin" => pmin,
+                "xMax" => min(pmax, pmin + max((pmax - pmin) / 4, 1e-3))
+            ),
+            "periods" => [1],
+            "autoFactor" => true
+        ))
+        atlas_session.ui_state = Dict{String, Any}(
+            "plotControls" => Dict{String, Any}(
+                "showAtlasWindows" => true,
+                "showAtlasGaps" => true,
+                "showAtlasSeedPoints" => true
+            )
+        )
+
+        session_path = joinpath(_paths.root, "atlas-session.jld2")
+        result_path = joinpath(_paths.root, "atlas-result.jld2")
+
+        DynamicsKitWorkbench._save_workbench_session(atlas_session, session_path)
+        @test atlas_session.saved_file == session_path
+        @test isfile(session_path)
+
+        loaded_session = DynamicsKitWorkbench._load_workbench_session(session_path)
+        @test loaded_session.analysis_type == "atlas"
+        @test loaded_session.saved_file == session_path
+        @test !isnothing(loaded_session.preview_snapshot)
+        @test loaded_session.preview_snapshot.label == atlas_session.preview_snapshot.label
+        @test loaded_session.ui_state["plotControls"]["showAtlasWindows"] == true
+        loaded_payload = DynamicsKitWorkbench._session_payload(loaded_session)
+        @test loaded_payload["plot"]["kind"] == "overlay"
+        @test haskey(loaded_payload["plot"], "atlas")
+        @test !isnothing(loaded_payload["previewSnapshot"])
+        @test loaded_payload["atlasCoverageSummary"] == atlas_session.data["coverage_summary"]
+
+        DynamicsKitWorkbench._write_workbench_result(atlas_session, result_path)
+        @test isfile(result_path)
+
+        loaded_result = DynamicsKitWorkbench._load_workbench_result(result_path)
+        @test loaded_result.analysis_type == "atlas"
+        @test isnothing(loaded_result.saved_file)
+        @test isnothing(loaded_result.preview_snapshot)
+        @test loaded_result.result_file == result_path
+        @test loaded_result.cache_hit == true
+        result_payload = DynamicsKitWorkbench._session_payload(loaded_result)
+        @test result_payload["plot"]["kind"] == "overlay"
+        @test haskey(result_payload["plot"], "atlas")
+        @test isnothing(result_payload["previewSnapshot"])
+        @test result_payload["atlasWindowCount"] == length(loaded_result.data["atlas_result"].windows)
+
+        # Regression: result-cache files blank `log_file` on write. After load
+        # the session MUST still have a writable log file — otherwise
+        # subsequent refinements / previews / route-level errors all happen
+        # silently because the preview-route logger short-circuits when
+        # log_file is nothing. We expect `_ensure_session_log_file!` to have
+        # assigned a fresh path and written the provenance line.
+        @test !isnothing(loaded_result.log_file)
+        @test isfile(loaded_result.log_file)
+        log_contents = read(loaded_result.log_file, String)
+        @test occursin("Loaded result cache from", log_contents)
+        @test occursin(result_path, log_contents)
+
+        # Same invariant for `_load_workbench_session`. User-saved sessions
+        # carry their original log_file forward; we still call
+        # `_ensure_session_log_file!` so the load provenance is recorded and
+        # subsequent activity is appended to the same log.
+        @test !isnothing(loaded_session.log_file)
+        @test isfile(loaded_session.log_file)
+        session_log = read(loaded_session.log_file, String)
+        @test occursin("Loaded session from", session_log)
+    end
+
+    @testset "Applying preview persists a refined result artifact" begin
+        mktempdir(_paths.root) do case_dir
+            atlas_session = DynamicsKitWorkbench._run_workbench_analysis(henon_atlas_payload())
+            original_result_path = joinpath(case_dir, "initial-result.notjld2")
+            DynamicsKitWorkbench._write_workbench_result(atlas_session, original_result_path)
+            atlas_session.result_file = original_result_path
+
+            branch_points = DynamicsKitWorkbench._branch_points(atlas_session.current_snapshot.branches[1].branch)
+            pmin = minimum(pt.param for pt in branch_points)
+            pmax = maximum(pt.param for pt in branch_points)
+            atlas_session.preview_snapshot = DynamicsKitWorkbench._create_preview_snapshot(atlas_session, Dict(
+                "selection" => Dict("xMin" => pmin, "xMax" => min(pmax, pmin + max((pmax - pmin) / 4, 1e-3))),
+                "periods" => [1],
+                "autoFactor" => true
+            ))
+            preview_id = atlas_session.preview_snapshot.id
+
+            DynamicsKitWorkbench._apply_preview_snapshot!(atlas_session)
+            persisted_path = DynamicsKitWorkbench._persist_applied_preview_result!(atlas_session)
+
+            @test !isnothing(persisted_path)
+            @test persisted_path != original_result_path
+            @test occursin(".refined.$(atlas_session.id)", persisted_path)
+            @test endswith(persisted_path, ".jld2")
+            @test atlas_session.result_file == persisted_path
+            @test atlas_session.cache_hit == false
+            @test isfile(persisted_path)
+
+            loaded_result = DynamicsKitWorkbench._load_workbench_result(persisted_path)
+            @test loaded_result.current_snapshot.id == preview_id
+            @test isnothing(loaded_result.preview_snapshot)
+            @test length(loaded_result.history) == 1
+
+            initial_result = DynamicsKitWorkbench._load_workbench_result(original_result_path)
+            @test initial_result.current_snapshot.id != preview_id
+        end
+    end
+
+    @testset "History snapshots round-trip through JLD2 sidecar files" begin
+        atlas_payload = henon_atlas_payload()
+
+        session = DynamicsKitWorkbench._run_workbench_analysis(atlas_payload)
+        original_current_id = session.current_snapshot.id
+        original_current_branch_count = length(session.current_snapshot.branches)
+        branch_points = session.current_snapshot.branches[1].branch.branch.branch
+        pmin = minimum(pt.param for pt in branch_points)
+        pmax = maximum(pt.param for pt in branch_points)
+        session.preview_snapshot = DynamicsKitWorkbench._create_preview_snapshot(session, Dict(
+            "selection" => Dict("xMin" => pmin, "xMax" => min(pmax, pmin + max((pmax - pmin) / 4, 1e-3))),
+            "periods" => [1],
+            "autoFactor" => true
+        ))
+        DynamicsKitWorkbench._apply_preview_snapshot!(session)
+        @test length(session.history) == 1
+        history_snapshot_id = first(session.history).id
+        history_branch_count = length(first(session.history).branches)
+
+        session_path = joinpath(_paths.root, "history-sidecars.jld2")
+        DynamicsKitWorkbench._save_workbench_session(session, session_path)
+        sidecar_path = DynamicsKitWorkbench._history_sidecar_path(session_path, history_snapshot_id)
+        @test isfile(sidecar_path)
+
+        loaded = DynamicsKitWorkbench._load_workbench_session(session_path)
+        @test length(loaded.history) == 1
+        lazy_snapshot = first(loaded.history)
+        @test lazy_snapshot.id == history_snapshot_id
+        @test isempty(lazy_snapshot.branches)
+        @test !isnothing(DynamicsKitWorkbench._lazy_history_metadata(lazy_snapshot))
+        loaded_applied_id = loaded.current_snapshot.id
+
+        payload = DynamicsKitWorkbench._session_payload(loaded)
+        @test payload["historyLength"] == 1
+        @test payload["history"][1]["branchCount"] == history_branch_count
+        @test payload["history"][1]["id"] == history_snapshot_id
+
+        DynamicsKitWorkbench._restore_snapshot!(loaded, history_snapshot_id)
+        @test loaded.current_snapshot.id == history_snapshot_id
+        @test loaded.current_snapshot.id == original_current_id
+        @test length(loaded.current_snapshot.branches) == history_branch_count
+        @test length(loaded.current_snapshot.branches) == original_current_branch_count
+        @test isnothing(DynamicsKitWorkbench._lazy_history_metadata(loaded.current_snapshot))
+        @test length(loaded.history) == 1
+        @test first(loaded.history).id == loaded_applied_id
+    end
+
+    @testset "Brute-force point-matrix deserialization edge cases" begin
+        deser = DynamicsKit._deserialize_point_matrix
+
+        # Matrix payloads (the session serializer's format) preserve dimension,
+        # including EMPTY clouds for 1-D / 2-D / 3-D state projections — the case
+        # that previously crashed via reduce(hcat, []).
+        for dim in (1, 2, 3)
+            empty_m = deser(Matrix{Float64}(undef, 0, dim))
+            @test size(empty_m) == (0, dim)
+            @test empty_m isa Matrix{Float64}
+        end
+
+        # Non-empty matrix is returned as-is (Float64-coerced), orientation kept.
+        nonempty = deser([1 2; 3 4; 5 6])  # Int matrix → Float64
+        @test nonempty == [1.0 2.0; 3.0 4.0; 5.0 6.0]
+        @test nonempty isa Matrix{Float64}
+
+        # Vector-of-rows (JSON-style) reconstructs an (n × dim) matrix.
+        rows = deser([[1.0, 2.0], [3.0, 4.0]])
+        @test size(rows) == (2, 2)
+        @test rows == [1.0 2.0; 3.0 4.0]
+
+        # Mixed-type rows coerce element-wise to Float64.
+        coerced = deser(Any[Any[1, 2.5], Any[3, 4]])
+        @test coerced == [1.0 2.5; 3.0 4.0]
+        @test coerced isa Matrix{Float64}
+
+        # An empty vector-of-rows has genuinely unknown dimension → 0×0 (no
+        # fabricated 2-D shape) and must not throw.
+        empty_vec = deser(Vector{Vector{Float64}}())
+        @test size(empty_vec) == (0, 0)
+        @test empty_vec isa Matrix{Float64}
+
+        # Deserializing an empty-cloud payload (the transient >= iterations
+        # scenario that session-load actually passes) reconstructs without error
+        # and preserves the stored 2-D shape.
+        empty_payload = Dict{String, Any}(
+            "params" => Float64[],
+            "points" => Matrix{Float64}(undef, 0, 2),
+            "paramName" => "a",
+        )
+        rebuilt = DynamicsKitWorkbench._deserialize_bruteforce_result(empty_payload)
+        @test size(rebuilt.points) == (0, 2)
+        @test isempty(rebuilt.params)
+        @test rebuilt.param_name == :a
+    end
+end
+end

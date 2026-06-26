@@ -1,0 +1,62 @@
+# DynamicsKitWorkbench.jl
+
+A browser **workbench** for interactive bifurcation analysis, built on
+[`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl). A Julia HTTP server pairs with a
+framework-free TypeScript single-page app to drive the **atlas → select → preview → apply**
+refinement loop over the same analyses DynamicsKit exposes — brute-force sweeps, basins, 2-D
+parameter maps, Lyapunov fields, power spectra, continuation, and the continuation atlas.
+
+This is an **application**, not a library: it depends on `DynamicsKit` for all the science and adds
+session orchestration, result caching, payload assembly, and the UI on top.
+
+## Run it
+
+```sh
+julia --threads auto,2 --project=. examples/workbench.jl
+```
+
+Default bind: `127.0.0.1:9384`. The `--threads auto,2` form keeps an interactive thread free so the
+**Stop** button can abort an in-flight run while the worker pool is saturated.
+
+Runtime artifacts default to `var/` (`var/output/workbench_results/`, `var/output/workbench_logs/`,
+`var/cache/`). Override with `BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR` (and the matching
+`_RESULT_DIR` / `_LOG_DIR` / `_GRID_CACHE_DIR` / `_SKELETON_CACHE_DIR`).
+
+## Develop
+
+The server serves `src/assets/app.js`, but the **source of truth is `src/frontend/app.ts`**. After
+editing TypeScript, rebuild the bundle or the browser keeps running stale code.
+
+```sh
+# Julia
+julia --project=. -e 'using Pkg; Pkg.test()'                    # full suite
+JULIA_NUM_THREADS=4 julia --project=. -e 'using Pkg; Pkg.test(test_args=["workbench"])'
+
+# Frontend (TypeScript)
+npm install
+npm run verify:ui      # tsc + eslint + vitest + esbuild bundle (the gate)
+npm run build:ui       # rebuild src/assets/app.js from src/frontend/app.ts
+```
+
+Focused Julia test targets: `quality`, `workbench`, `workbench-catalog`, `workbench-cache`,
+`workbench-preview`, `workbench-sessions`, `workbench-runner`, `workbench-slow`.
+
+## Layout
+
+```
+src/
+├── DynamicsKitWorkbench.jl   # module entry: deps, includes, exports launch_workbench
+├── dynamicskit_api.jl        # the single boundary to DynamicsKit's public API
+├── coercion.jl               # JSON/payload value coercion helpers
+├── workbench_internals.jl    # small presentation/validation + timestamp helpers
+├── workbench.jl              # HTTP server + session orchestration
+├── frontend/                 # app.ts (canonical) + extracted, unit-tested helper modules
+└── assets/                   # index.html, style.css, built app.js
+```
+
+## Related repositories
+
+- [`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl) — the analysis library this
+  workbench depends on (the only first-party dependency).
+
+Requires Julia 1.11+ and Node 20+.

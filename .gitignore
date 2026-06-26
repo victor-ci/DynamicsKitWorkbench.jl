@@ -1,0 +1,8 @@
+.DS_Store
+.idea/
+node_modules/
+var/
+# Application policy: Manifest.toml IS committed (reproducible app environment).
+# The built bundle src/assets/app.js IS committed (served by the server; CI verifies it is fresh).
+# Stray exported plots (the real export target is var/, already ignored).
+*.png

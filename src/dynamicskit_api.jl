@@ -1,0 +1,71 @@
+# DynamicsKit boundary
+#
+# The workbench server was originally a file `include`d into the analysis library, so it called the
+# library's historical underscore-private helpers directly. As a separate package it depends only on
+# the public DynamicsKit API; this file is the single point of coupling — it binds each legacy
+# underscore name the server still uses to the public symbol that now provides it. If DynamicsKit
+# renames a public symbol, only this file changes.
+
+# Parameter mapping
+const _inject_param = inject_param
+const _build_params = build_sweep_params
+const _basins_ic_template = basins_ic_template
+
+# Analysis kernels
+const _resolve_initial_state = resolve_initial_state
+const _sample_discrete_orbit = sample_discrete_orbit
+const _sample_continuous_poincare_orbit = sample_continuous_poincare_orbit
+const _detect_discrete_map_period = detect_discrete_map_period
+const _detect_continuous_poincare_period = detect_continuous_poincare_period
+# `bifurcation_map_kernel` returns `(result, diagnostics)` and accepts the `cells=` cache hook, both
+# of which the public `bifurcation_map` deliberately drops.
+const _bifurcation_map = bifurcation_map_kernel
+const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
+
+# Result & diagnostics accessors
+const _branch_points = branch_points
+const _trim_branch_to_period = trim_branch_to_period
+const _collect_distinct_period_branches = collect_distinct_period_branches
+const _map_stability = branch_stability
+const _branches_for_skeleton_param = branches_for_skeleton_param
+const _is_duplicate_branch = is_duplicate_branch
+const _poincare_projected = poincare_projected
+const _splice_refined_continuous_branches = splice_refined_continuous_branches
+const _map_lyapunov_diagnostics = map_lyapunov_diagnostics
+const _map_neighbor_seed_diagnostics = map_neighbor_seed_diagnostics
+const _poincare_crossing_diagnostics_summary = poincare_crossing_diagnostics_summary
+const _orbit_geometry_summary = orbit_geometry_summary
+
+# 2D-map effective settings: the library exposes a single `map_effective_settings` accessor; the
+# server's historical per-field helpers are thin projections over it (arities preserved so the
+# explicit-grid / explicit-transient call sites stay behaviour-identical).
+_map_seed_mode(cfg) = map_effective_settings(cfg).seed_mode
+_map_seed_mode(cfg, full_transient) = map_effective_settings(cfg; full_transient=full_transient).seed_mode
+_map_lyapunov_enabled(cfg) = map_effective_settings(cfg).lyapunov_enabled
+_map_lyapunov_iterations(cfg) = map_effective_settings(cfg).lyapunov_iterations
+_map_lyapunov_transient(cfg) = map_effective_settings(cfg).lyapunov_transient
+_map_multistability_enabled(cfg) = map_effective_settings(cfg).multistability_enabled
+_map_transient_budget(cfg) = map_effective_settings(cfg).transient_budget
+_map_effective_neighbor_transient(cfg) = map_effective_settings(cfg).neighbor_transient
+_map_effective_neighbor_transient(cfg, full_transient) = map_effective_settings(cfg; full_transient=full_transient).neighbor_transient
+_map_effective_tile_sizes(cfg, na, nb, seed_mode=nothing) = map_effective_settings(cfg; na=na, nb=nb).tile_sizes
+_map_tile_count(cfg, na, nb, seed_mode=nothing) = map_effective_settings(cfg; na=na, nb=nb).tile_count
+
+# Result serialization — the library owns the JSON-plain wire format for its own result types
+# (single source of truth; the server's session persistence builds on these).
+const _serialize_bruteforce_result = serialize_bruteforce_result
+const _deserialize_bruteforce_result = deserialize_bruteforce_result
+const _serialize_branch_result = serialize_branch_result
+const _deserialize_branch_result = deserialize_branch_result
+const _serialize_atlas_result = serialize_atlas_result
+const _deserialize_atlas_result = deserialize_atlas_result
+
+# Trace-data helpers (data behind the Plots recipes)
+const _branch_plot_traces = branch_plot_traces
+const _resolve_plot_params = resolve_plot_params
+const _branch_point_state = branch_point_state
+const _orbit_phase_alignment_shift = orbit_phase_alignment_shift
+const _phase_jump_break_indices = phase_jump_break_indices
+const _trace_breaks = trace_breaks
+const _codim2_curve_label = codim2_curve_label
+const _codim2_valid_runs = codim2_valid_runs
