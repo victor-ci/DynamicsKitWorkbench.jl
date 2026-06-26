@@ -51,6 +51,7 @@ import { jsPDF } from 'jspdf';
 import 'svg2pdf.js';
 import { renderHeaderContextChips } from './header-context-dom';
 import { normalizeSpecialPointTypeKey, specialPointStyle } from './special-points';
+import { MAX_RENDERED_MARKER_POINTS, decimateIndexedValues, decimatePointRows, forEachSampledIndex } from './decimation';
 import { resolvePhasePortraitSkeletonSeed } from './derived-analysis-utils';
 import {
   buildSliceRunConfig,
@@ -290,7 +291,6 @@ const state: {
   exportPreviewActive: false,
 };
 
-const MAX_RENDERED_MARKER_POINTS = 12000;
 // Dense brute-force bifurcation clouds carry their structure in their point
 // density, so the conservative marker cap above hollows them out (fine inner
 // period-doubling bands vanish while only the outer envelope survives). WebGL
@@ -2666,40 +2666,6 @@ function appendAll<T>(target: T[], items: T[]) {
   items.forEach((item) => target.push(item));
   return target;
 }
-
-function decimateIndexedValues<T>(items: T[], maxPoints = MAX_RENDERED_MARKER_POINTS) {
-  if (!Array.isArray(items) || items.length <= maxPoints) {
-    return { items, decimated: false, originalCount: items.length };
-  }
-  const stride = Math.max(1, Math.ceil(items.length / maxPoints));
-  const sampled = [] as T[];
-  for (let index = 0; index < items.length; index += stride) sampled.push(items[index]);
-  const last = items[items.length - 1];
-  if (sampled[sampled.length - 1] !== last) sampled.push(last);
-  return { items: sampled, decimated: true, originalCount: items.length };
-}
-
-function decimatePointRows(rows: Dictionary[], maxPoints = MAX_RENDERED_MARKER_POINTS) {
-  return decimateIndexedValues(rows, maxPoints);
-}
-
-function forEachSampledIndex(count: number, maxPoints: number, visit: (index: number) => void) {
-  if (count <= 0) return;
-  if (!Number.isFinite(maxPoints) || count <= maxPoints) {
-    for (let index = 0; index < count; index += 1) visit(index);
-    return;
-  }
-  const step = (count - 1) / Math.max(1, maxPoints - 1);
-  let lastIndex = -1;
-  for (let point = 0; point < maxPoints; point += 1) {
-    const index = Math.min(count - 1, Math.round(point * step));
-    if (index === lastIndex) continue;
-    visit(index);
-    lastIndex = index;
-  }
-  if (lastIndex !== count - 1) visit(count - 1);
-}
-
 
 // ── Brute-force cloud level-of-detail (LOD) ────────────────────────────────
 // Dense clouds (a fine bifurcation diagram is 100k–400k+ points) are too heavy

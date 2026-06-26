@@ -37695,6 +37695,39 @@
     return { ...FALLBACK_STYLE, label: key.toUpperCase() };
   }
 
+  // src/frontend/decimation.ts
+  var MAX_RENDERED_MARKER_POINTS = 12e3;
+  function decimateIndexedValues(items, maxPoints = MAX_RENDERED_MARKER_POINTS) {
+    if (!Array.isArray(items) || items.length <= maxPoints) {
+      return { items, decimated: false, originalCount: items.length };
+    }
+    const stride = Math.max(1, Math.ceil(items.length / maxPoints));
+    const sampled = [];
+    for (let index2 = 0; index2 < items.length; index2 += stride) sampled.push(items[index2]);
+    const last = items[items.length - 1];
+    if (sampled[sampled.length - 1] !== last) sampled.push(last);
+    return { items: sampled, decimated: true, originalCount: items.length };
+  }
+  function decimatePointRows(rows, maxPoints = MAX_RENDERED_MARKER_POINTS) {
+    return decimateIndexedValues(rows, maxPoints);
+  }
+  function forEachSampledIndex(count, maxPoints, visit) {
+    if (count <= 0) return;
+    if (!Number.isFinite(maxPoints) || count <= maxPoints) {
+      for (let index2 = 0; index2 < count; index2 += 1) visit(index2);
+      return;
+    }
+    const step = (count - 1) / Math.max(1, maxPoints - 1);
+    let lastIndex = -1;
+    for (let point = 0; point < maxPoints; point += 1) {
+      const index2 = Math.min(count - 1, Math.round(point * step));
+      if (index2 === lastIndex) continue;
+      visit(index2);
+      lastIndex = index2;
+    }
+    if (lastIndex !== count - 1) visit(count - 1);
+  }
+
   // src/frontend/derived-analysis-utils.ts
   function resolvePhasePortraitSkeletonSeed(preferredParam, params) {
     const preferredKey = String(preferredParam ?? "");
@@ -37959,7 +37992,6 @@
     advancedRenderContextKey: null,
     exportPreviewActive: false
   };
-  var MAX_RENDERED_MARKER_POINTS = 12e3;
   var MAX_RENDERED_BRUTE_FORCE_POINTS = 6e5;
   var MAX_EXPORT_VECTOR_CLOUD_POINTS = 8e4;
   var MAX_RENDERED_ATLAS_SEEDS = 2500;
@@ -40071,36 +40103,6 @@
   function appendAll(target, items) {
     items.forEach((item) => target.push(item));
     return target;
-  }
-  function decimateIndexedValues(items, maxPoints = MAX_RENDERED_MARKER_POINTS) {
-    if (!Array.isArray(items) || items.length <= maxPoints) {
-      return { items, decimated: false, originalCount: items.length };
-    }
-    const stride = Math.max(1, Math.ceil(items.length / maxPoints));
-    const sampled = [];
-    for (let index2 = 0; index2 < items.length; index2 += stride) sampled.push(items[index2]);
-    const last = items[items.length - 1];
-    if (sampled[sampled.length - 1] !== last) sampled.push(last);
-    return { items: sampled, decimated: true, originalCount: items.length };
-  }
-  function decimatePointRows(rows, maxPoints = MAX_RENDERED_MARKER_POINTS) {
-    return decimateIndexedValues(rows, maxPoints);
-  }
-  function forEachSampledIndex(count, maxPoints, visit) {
-    if (count <= 0) return;
-    if (!Number.isFinite(maxPoints) || count <= maxPoints) {
-      for (let index2 = 0; index2 < count; index2 += 1) visit(index2);
-      return;
-    }
-    const step = (count - 1) / Math.max(1, maxPoints - 1);
-    let lastIndex = -1;
-    for (let point = 0; point < maxPoints; point += 1) {
-      const index2 = Math.min(count - 1, Math.round(point * step));
-      if (index2 === lastIndex) continue;
-      visit(index2);
-      lastIndex = index2;
-    }
-    if (lastIndex !== count - 1) visit(count - 1);
   }
   var CLOUD_LOD_DEFAULT_TARGET = 5e4;
   var CLOUD_LOD_MIN_TARGET = 1e3;
