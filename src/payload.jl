@@ -1,0 +1,1442 @@
+function _branch_entry(branch::BranchResult; source::String, notes::Vector{String}=String[], metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}())
+    normalized = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
+    WorkbenchBranchEntry(string(uuid4()), branch, source, notes, normalized)
+end
+
+function _branch_diagnostics(branch::BranchResult, config::Union{Nothing, ContinuationConfig}=nothing)
+    points = _branch_points(branch)
+    isempty(points) && return Dict(
+        "warnings" => ["empty branch"],
+        "intervals" => Any[],
+        "maxGap" => 0.0,
+        "span" => 0.0,
+        "pointCount" => 0
+    )
+
+    pars = sort(Float64[pt.param for pt in points])
+    span = maximum(pars) - minimum(pars)
+    gaps = length(pars) >= 2 ? diff(pars) : Float64[]
+    max_gap = isempty(gaps) ? 0.0 : maximum(gaps)
+    warnings = String[]
+    intervals = Dict{String, Any}[]
+
+    if !isnothing(config) && !isempty(gaps)
+        # Threshold gates the "real branch jump" warning + the plot's gap-split rendering.
+        # PALC's adaptive step grows up to `dsmax`, so basing the threshold on `ds` (the
+        # initial step) wrongly classifies every adapted step as a gap. Use `dsmax` and
+        # require the gap to be a meaningful multiple of it before declaring a split.
+        threshold = max(4.0 * abs(config.dsmax), 8.0 * abs(config.ds))
+        for i in eachindex(gaps)
+            if gaps[i] > threshold
+                push!(warnings, "large parameter gap")
+                push!(intervals, Dict("from" => pars[i], "to" => pars[i + 1], "gap" => gaps[i]))
+            end
+        end
+        if span > 0 && span <= 8abs(config.ds) && length(points) <= 160
+            push!(warnings, "short branch span")
+        end
+        if max_gap <= 1.5abs(config.dsmax) && length(points) >= 25
+            push!(warnings, "well resolved")
+        end
+    end
+
+    unique!(warnings)
+    return Dict(
+        "warnings" => warnings,
+        "intervals" => intervals,
+        "maxGap" => max_gap,
+        "span" => span,
+        "pointCount" => length(points)
+    )
+end
+
+function _branch_numerical_diagnostics(sys::DynamicalSystem,
+                                       branch::BranchResult,
+                                       base_params::AbstractVector;
+                                       linked_param_indices::AbstractVector{<:Integer}=Int[],
+                                       diagnostic_max_points::Int=0,
+                                       solver=nothing,
+                                       reltol::Float64=1e-8,
+                                       abstol::Float64=1e-8,
+                                       ode_jacobian_method::Symbol=:finite_difference)
+    kwargs = sys isa ContinuousODE ? (
+        solver=isnothing(solver) ? Tsit5() : solver,
+        reltol=reltol,
+        abstol=abstol,
+        min_crossing_time=1e-6,
+        ode_jacobian_method=ode_jacobian_method
+    ) : (;)
+
+    return continuation_branch_diagnostics(
+        sys,
+        branch,
+        base_params;
+        linked_param_indices=linked_param_indices,
+        max_points=diagnostic_max_points,
+        kwargs...
+    )
+end
+
+function _attach_branch_numerics!(diagnostics::Dict{String, Any},
+                                  sys::Union{Nothing, DynamicalSystem},
+                                  branch::BranchResult,
+                                  base_params::Union{Nothing, AbstractVector};
+                                  linked_param_indices::AbstractVector{<:Integer}=Int[],
+                                   diagnostic_max_points::Int=0,
+                                   solver=nothing,
+                                   reltol::Float64=1e-8,
+                                   abstol::Float64=1e-8,
+                                   ode_jacobian_method::Symbol=:finite_difference)
+    (isnothing(sys) || isnothing(base_params) || haskey(diagnostics, "numerics")) && return diagnostics
+
+    diagnostics["numerics"] = try
+        _branch_numerical_diagnostics(
+            sys,
+            branch,
+            base_params;
+            linked_param_indices=linked_param_indices,
+            diagnostic_max_points=diagnostic_max_points,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            ode_jacobian_method=ode_jacobian_method
+        )
+    catch err
+        Dict{String, Any}(
+            "version" => 1,
+            "status" => "failed",
+            "warnings" => ["branch numerical diagnostics failed: $(_continuation_error_message(err))"],
+            "pointCount" => length(_branch_points(branch)),
+            "evaluatedPointCount" => 0,
+            "sampled" => false,
+            "evaluatedIndices" => Int[],
+            "odeJacobianMethod" => string(ode_jacobian_method)
+        )
+    end
+    return diagnostics
+end
+
+function _branch_diagnostic_max_points(sys::DynamicalSystem, run_config::AbstractDict{<:AbstractString, <:Any})
+    default_limit = sys isa ContinuousODE ? 128 : 0
+    return _as_int(get(run_config, "branchDiagnosticMaxPoints", default_limit), default_limit)
+end
+
+function _branch_metadata_with_defaults(branch::BranchResult;
+                                        source::String,
+                                        parent_branch_id::Union{Nothing, String}=nothing,
+                                        snapshot_id::Union{Nothing, String}=nothing,
+                                        generation::Int=0,
+                                        config::Union{Nothing, ContinuationConfig}=nothing,
+                                        metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                        system::Union{Nothing, DynamicalSystem}=nothing,
+                                        base_params::Union{Nothing, AbstractVector}=nothing,
+                                        linked_param_indices::AbstractVector{<:Integer}=Int[],
+                                         diagnostic_max_points::Int=0,
+                                         solver=nothing,
+                                         reltol::Float64=1e-8,
+                                         abstol::Float64=1e-8)
+    merged = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
+    merged["period"] = branch.period
+    merged["source"] = source
+    merged["parentBranchId"] = parent_branch_id
+    merged["snapshotId"] = snapshot_id
+    merged["generation"] = generation
+    diagnostics = _jsonish_dict(get(merged, "diagnostics", _branch_diagnostics(branch, config)))
+    _attach_branch_numerics!(
+        diagnostics,
+        system,
+        branch,
+        base_params;
+        linked_param_indices=linked_param_indices,
+        diagnostic_max_points=diagnostic_max_points,
+        solver=solver,
+        reltol=reltol,
+        abstol=abstol,
+        ode_jacobian_method=isnothing(config) ? :finite_difference : config.ode_jacobian_method
+    )
+    merged["diagnostics"] = diagnostics
+    return merged
+end
+
+function _stored_branch_stability_flags(branch::BranchResult)
+    [Bool(getproperty(pt, :stable)) for pt in _branch_points(branch)]
+end
+
+function _session_branch_stability_flags(session::WorkbenchSession, branch::BranchResult)
+    points = _branch_points(branch)
+    isempty(points) && return Bool[]
+    param_index = something(findfirst(==(branch.param_name), session.system.param_names), 1)
+    linked_param_indices = _session_linked_param_indices(session, branch)
+    base_params = _resolve_plot_params(session.system, session.base_params)
+    map_dim = state_dim(session.system)
+    flags = Vector{Bool}(undef, length(points))
+    for (idx, pt) in enumerate(points)
+        local_params = _inject_param(base_params, param_index, Float64(pt.param), linked_param_indices)
+        state = _branch_point_state(pt, map_dim)
+        flags[idx] = try
+            stable, _ = if session.system isa ContinuousODE
+                _map_stability(
+                    session.system,
+                    state,
+                    local_params,
+                    max(branch.period, 1);
+                    solver=_session_solver(session),
+                    reltol=_session_reltol(session),
+                    abstol=_session_abstol(session),
+                    min_crossing_time=1e-6
+                )
+            else
+                _map_stability(session.system, state, local_params, max(branch.period, 1))
+            end
+            stable
+        catch
+            # Keep the workbench responsive for imported/non-smooth systems whose
+            # map Jacobian cannot be evaluated, but prefer true multiplier
+            # stability whenever it is available.
+            Bool(getproperty(pt, :stable))
+        end
+    end
+    return flags
+end
+
+function _metadata_branch_stability_flags(metadata::AbstractDict, expected_count::Int)
+    diagnostics = get(metadata, "diagnostics", Dict{String, Any}())
+    diagnostics isa AbstractDict || return nothing
+    numerics = get(diagnostics, "numerics", Dict{String, Any}())
+    numerics isa AbstractDict || return nothing
+    flags = get(numerics, "stabilityFlags", Any[])
+    indices = get(numerics, "evaluatedIndices", Any[])
+    length(flags) == expected_count || return nothing
+    if length(indices) == expected_count
+        Int[_as_int(idx, 0) for idx in indices] == collect(1:expected_count) || return nothing
+    end
+    return Bool[_as_bool(flag, false) for flag in flags]
+end
+
+function _branch_summary(entry::WorkbenchBranchEntry,
+                         stability_flags::Vector{Bool}=_stored_branch_stability_flags(entry.branch);
+                         params_override::Union{Nothing, Vector{Float64}}=nothing,
+                         x_override::Union{Nothing, Vector{Float64}}=nothing)
+    points = _branch_points(entry.branch)
+    pars = isnothing(params_override) ? Float64[pt.param for pt in points] : params_override
+    xs = isnothing(x_override) ? Float64[getproperty(pt, :x1) for pt in points] : x_override
+    point_count = isnothing(params_override) ? length(points) : length(params_override)
+    normalized_stability_flags = if length(stability_flags) == point_count
+        stability_flags
+    elseif length(stability_flags) > point_count
+        stability_flags[1:point_count]
+    else
+        vcat(stability_flags, falses(point_count - length(stability_flags)))
+    end
+    stable_count = count(identity, normalized_stability_flags)
+    diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
+    numerics = diagnostics isa AbstractDict ? get(diagnostics, "numerics", Dict{String, Any}()) : Dict{String, Any}()
+    Dict(
+        "id" => entry.id,
+        "period" => entry.branch.period,
+        "source" => entry.source,
+        "pointCount" => point_count,
+        "paramMin" => isempty(pars) ? NaN : minimum(pars),
+        "paramMax" => isempty(pars) ? NaN : maximum(pars),
+        "paramMid" => isempty(pars) ? NaN : (minimum(pars) + maximum(pars)) / 2,
+        "xMin" => isempty(xs) ? NaN : minimum(xs),
+        "xMax" => isempty(xs) ? NaN : maximum(xs),
+        "stableCount" => stable_count,
+        "unstableCount" => max(point_count - stable_count, 0),
+        "maxResidualNorm" => numerics isa AbstractDict ? get(numerics, "maxResidualNorm", nothing) : nothing,
+        "medianResidualNorm" => numerics isa AbstractDict ? get(numerics, "medianResidualNorm", nothing) : nothing,
+        "maxMultiplierModulus" => numerics isa AbstractDict ? get(numerics, "maxMultiplierModulus", nothing) : nothing,
+        "notes" => copy(entry.notes),
+        "parentBranchId" => get(entry.metadata, "parentBranchId", nothing),
+        "generation" => get(entry.metadata, "generation", 0),
+        "diagnostics" => diagnostics,
+        "snapshotId" => get(entry.metadata, "snapshotId", nothing)
+    )
+end
+
+function _branch_summary(session::WorkbenchSession, entry::WorkbenchBranchEntry)
+    traces = _session_branch_phase_payloads_cached(session, entry)
+    stability_flags = isempty(traces) ? Bool[] : collect(Bool, traces[1].stable)
+    params_override = isempty(traces) ? Float64[] : collect(Float64, traces[1].params)
+    x_override = isempty(traces) ? Float64[] : collect(Float64, traces[1].states[1])
+    return _branch_summary(entry, stability_flags; params_override=params_override, x_override=x_override)
+end
+
+_state_axis_labels(dim::Int) = [String(Symbol(:x, i)) for i in 1:dim]
+
+function _phase_state_symbols(sys::ContinuousODE)
+    if occursin("Colpitts", sys.name) && sys.dim == 3
+        return [Symbol("V_C1"), Symbol("V_C2"), Symbol("I_L")]
+    end
+    return _default_state_names(sys.dim)
+end
+
+_phase_state_labels(sys::ContinuousODE) = String.(_phase_state_symbols(sys))
+
+function _matrix_column_values(mat::AbstractMatrix{<:Real}, idx::Int)
+    1 <= idx <= size(mat, 2) || return Float64[]
+    return Float64[mat[:, idx]...]
+end
+
+_matrix_row_payload(mat::AbstractMatrix{<:Real}) = [collect(row) for row in eachrow(mat)]
+
+function _transposed_matrix_row_payload(value)
+    if value isa AbstractMatrix{<:Real}
+        return _matrix_row_payload(value')
+    elseif value isa AbstractVector
+        rows = [row for row in value if row isa AbstractVector]
+        length(rows) == length(value) || return nothing
+        isempty(rows) && return Any[]
+        width = length(first(rows))
+        all(length(row) == width for row in rows) || return nothing
+        return [[row[j] for row in rows] for j in 1:width]
+    end
+    return nothing
+end
+
+function _map_status_plot_summary(status_diag)
+    status_diag isa AbstractDict || return nothing
+    summary = Dict{String, Any}(
+        "statusCounts" => _plain(get(status_diag, "statusCounts", Dict{String, Any}())),
+        "statusLabels" => _plain(get(status_diag, "statusLabels", Dict{String, Any}())),
+        "minClosureError" => get(status_diag, "minClosureError", nothing),
+        "maxClosureError" => get(status_diag, "maxClosureError", nothing),
+        "minClosureConfidence" => get(status_diag, "minClosureConfidence", nothing),
+        "maxClosureConfidence" => get(status_diag, "maxClosureConfidence", nothing)
+    )
+    status_z = _transposed_matrix_row_payload(get(status_diag, "statusCodes", nothing))
+    isnothing(status_z) || (summary["statusZ"] = status_z)
+    return summary
+end
+
+function _map_lyapunov_plot_summary(lyapunov_diag)
+    lyapunov_diag isa AbstractDict || return nothing
+    summary = Dict{String, Any}(
+        "statusCounts" => _plain(get(lyapunov_diag, "statusCounts", Dict{String, Any}())),
+        "statusLabels" => _plain(get(lyapunov_diag, "statusLabels", Dict{String, Any}())),
+        "estimationStatusCounts" => _plain(get(lyapunov_diag, "estimationStatusCounts", Dict{String, Any}())),
+        "minExponent" => get(lyapunov_diag, "minExponent", nothing),
+        "maxExponent" => get(lyapunov_diag, "maxExponent", nothing),
+        "neutralTolerance" => get(lyapunov_diag, "neutralTolerance", nothing)
+    )
+    exponent_z = _transposed_matrix_row_payload(get(lyapunov_diag, "exponents", nothing))
+    status_z = _transposed_matrix_row_payload(get(lyapunov_diag, "statusCodes", nothing))
+    isnothing(exponent_z) || (summary["exponentZ"] = exponent_z)
+    isnothing(status_z) || (summary["statusZ"] = status_z)
+    return summary
+end
+
+function _map_adaptive_plot_summary(adaptive_diag)
+    adaptive_diag isa AbstractDict || return nothing
+    _as_bool(get(adaptive_diag, "enabled", false), false) || return nothing
+    return Dict{String, Any}(
+        "enabled" => true,
+        "maxDepth" => _as_int(get(adaptive_diag, "maxDepth", 0), 0),
+        "budget" => _as_int(get(adaptive_diag, "budget", 0), 0),
+        "requestedBudget" => get(adaptive_diag, "requestedBudget", nothing),
+        "automaticBudget" => _as_bool(get(adaptive_diag, "automaticBudget", false), false),
+        "baseCellCount" => _as_int(get(adaptive_diag, "baseCellCount", 0), 0),
+        "flaggedBaseCells" => _as_int(get(adaptive_diag, "flaggedBaseCells", 0), 0),
+        "refinedCellCount" => _as_int(get(adaptive_diag, "refinedCellCount", 0), 0),
+        "sampleCount" => _as_int(get(adaptive_diag, "sampleCount", 0), 0),
+        "budgetExhausted" => _as_bool(get(adaptive_diag, "budgetExhausted", false), false),
+        "points" => _plain(get(adaptive_diag, "points", Any[])),
+        "cells" => _plain(get(adaptive_diag, "cells", Any[]))
+    )
+end
+
+function _point_data_payload(params::AbstractVector{<:Real}, points::AbstractMatrix{<:Real})
+    payload = Dict{String, Any}(
+        "param" => Float64[params...],
+        "pointIndex" => collect(1:length(params))
+    )
+    for idx in 1:size(points, 2)
+        payload[String(Symbol(:x, idx))] = Float64[points[:, idx]...]
+    end
+    return payload
+end
+
+function _phase_point_data_payload(result::PhasePortraitResult)
+    n_points = length(result.t)
+    labels = String.(result.state_names)
+    payload = Dict{String, Any}(
+        "t" => copy(result.t),
+        "pointIndex" => collect(1:n_points)
+    )
+    for (idx, label) in enumerate(labels)
+        payload[label] = _matrix_column_values(result.trajectory, idx)
+    end
+    return payload
+end
+
+function _lyapunov_point_data_payload(result::LyapunovDiagramResult)
+    stability_codes = Int[
+        (status == :ok && isfinite(exponent) && exponent > result.neutral_tolerance) ? 0 : 1
+        for (exponent, status) in zip(result.exponents, result.estimation_statuses)
+    ]
+    classification_labels = String[String(item) for item in result.classifications]
+    estimation_labels = String[String(item) for item in result.estimation_statuses]
+    classification_codes = Int[
+        item == :periodic ? 1 :
+        item == :quasiperiodic_neutral_candidate ? 2 :
+        item == :chaotic_candidate ? 3 : 0
+        for item in result.classifications
+    ]
+    estimation_codes = Int[
+        item == :ok ? 1 :
+        item == :collapsed ? 2 :
+        item == :diverged ? 3 :
+        item == :integration_failed ? 4 : 0
+        for item in result.estimation_statuses
+    ]
+    return Dict(
+        "param" => copy(result.params),
+        "exponent" => copy(result.exponents),
+        "sampleCount" => copy(result.sample_counts),
+        "classification" => classification_labels,
+        "classificationCode" => classification_codes,
+        "estimationStatus" => estimation_labels,
+        "estimationStatusCode" => estimation_codes,
+        "stabilityCode" => stability_codes,
+        "pointIndex" => collect(1:length(result.params))
+    )
+end
+
+function _skeleton_point_data_payload(skeleton)
+    isempty(skeleton) && return Dict("period" => Int[], "pointIndex" => Int[], "stabilityCode" => Int[])
+    max_dim = maximum(length(item["point"]) for item in skeleton)
+    payload = Dict{String, Any}(
+        "period" => Int[item["period"] for item in skeleton],
+        "pointIndex" => collect(1:length(skeleton)),
+        "stabilityCode" => Int[item["stable"] ? 1 : 0 for item in skeleton]
+    )
+    for idx in 1:max_dim
+        payload[String(Symbol(:x, idx))] = Float64[idx <= length(item["point"]) ? item["point"][idx] : NaN for item in skeleton]
+    end
+    return payload
+end
+
+function _session_branch_phase_payloads(session::WorkbenchSession, br::BranchResult;
+                                        stability_flags::Union{Nothing, Vector{Bool}}=nothing)
+    branch_points = _branch_points(br)
+    pars = Float64[pt.param for pt in branch_points]
+    stab = !isnothing(stability_flags) && length(stability_flags) == length(branch_points) ?
+        stability_flags :
+        _session_branch_stability_flags(session, br)
+    period = max(br.period, 1)
+
+    if session.system isa ContinuousODE
+        proj_dim = state_dim(session.system)
+        labels = _state_axis_labels(proj_dim)
+        phase_states = [[Float64[] for _ in 1:proj_dim] for _ in 1:period]
+        base_params = session.base_params
+        param_index = something(findfirst(==(br.param_name), session.system.param_names), 1)
+        linked_param_indices = _session_linked_param_indices(session, br)
+        solver = _session_solver(session)
+        reltol = _session_reltol(session)
+        abstol = _session_abstol(session)
+        orbit = [Vector{Float64}(undef, proj_dim) for _ in 1:period]
+        previous_orbit = [Vector{Float64}(undef, proj_dim) for _ in 1:period]
+        has_previous = false
+
+        for pt in branch_points
+            local_params = _inject_param(base_params, param_index, pt.param, linked_param_indices)
+            current = _branch_point_state(pt, proj_dim)
+            valid = true
+            for phase in 1:period
+                if valid
+                    orbit[phase] .= current
+                else
+                    fill!(orbit[phase], NaN)
+                end
+                if phase < br.period && valid
+                    current, valid = _poincare_projected(
+                        session.system,
+                        current,
+                        local_params;
+                        period=1,
+                        solver=solver,
+                        reltol=reltol,
+                        abstol=abstol,
+                        min_crossing_time=1e-6
+                    )
+                end
+            end
+
+            shift = _orbit_phase_alignment_shift(has_previous ? previous_orbit : nothing, orbit)
+            for phase in 1:period
+                aligned_phase = mod1(phase + shift, period)
+                for orbital in 1:proj_dim
+                    push!(phase_states[phase][orbital], orbit[aligned_phase][orbital])
+                end
+                previous_orbit[phase] .= orbit[aligned_phase]
+            end
+            has_previous = true
+        end
+
+        return [(params=pars,
+                 stable=stab,
+                 states=phase_states[phase],
+                 labels=labels,
+                 breaks=_phase_jump_break_indices(phase_states[phase])) for phase in 1:period]
+    end
+
+    dim = session.system.dim
+    labels = _state_axis_labels(dim)
+    phase_states = [[Float64[] for _ in 1:dim] for _ in 1:period]
+    base_params = _resolve_plot_params(session.system, session.base_params)
+    param_index = something(findfirst(==(br.param_name), session.system.param_names), 1)
+    linked_param_indices = _session_linked_param_indices(session, br)
+    orbit = [Vector{Float64}(undef, dim) for _ in 1:period]
+    previous_orbit = [Vector{Float64}(undef, dim) for _ in 1:period]
+    has_previous = false
+
+    for pt in branch_points
+        local_params = _inject_param(base_params, param_index, pt.param, linked_param_indices)
+        current = _branch_point_state(pt, dim)
+        for phase in 1:period
+            orbit[phase] .= current
+            phase < br.period && (current = Array(session.system.f(SVector{dim}(current), local_params)))
+        end
+
+        shift = _orbit_phase_alignment_shift(has_previous ? previous_orbit : nothing, orbit)
+        for phase in 1:period
+            aligned_phase = mod1(phase + shift, period)
+            for orbital in 1:dim
+                push!(phase_states[phase][orbital], orbit[aligned_phase][orbital])
+            end
+            previous_orbit[phase] .= orbit[aligned_phase]
+        end
+        has_previous = true
+    end
+
+    return [(params=pars,
+             stable=stab,
+             states=phase_states[phase],
+             labels=labels,
+             breaks=_phase_jump_break_indices(phase_states[phase])) for phase in 1:period]
+end
+
+_session_plot_max_trace_points(session::WorkbenchSession) = max(0, _as_int(get(session.run_config, "plotMaxTracePoints", 4000), 4000))
+
+function _trace_extrema_indices(values::AbstractVector{<:Real}, indices::AbstractVector{<:Integer})
+    isempty(indices) && return Int[]
+    finite_indices = Int[Int(idx) for idx in indices if isfinite(Float64(values[idx]))]
+    isempty(finite_indices) && return Int[]
+    finite_values = Float64[values[idx] for idx in finite_indices]
+    return unique(Int[finite_indices[argmin(finite_values)], finite_indices[argmax(finite_values)]])
+end
+
+function _trace_special_anchor_indices(entry::WorkbenchBranchEntry,
+                                       indices::AbstractVector{<:Integer},
+                                       params::AbstractVector{<:Real};
+                                       param_tol::Float64=1e-8)
+    isempty(indices) && return Int[]
+    branch_payload = entry.branch.branch
+    hasproperty(branch_payload, :specialpoint) || return Int[]
+    specials = getproperty(branch_payload, :specialpoint)
+    isempty(specials) && return Int[]
+
+    run_min = Inf
+    run_max = -Inf
+    for idx in indices
+        param_value = Float64(params[idx])
+        run_min = min(run_min, param_value)
+        run_max = max(run_max, param_value)
+    end
+
+    anchors = Int[]
+    for point in specials
+        hasproperty(point, :param) || continue
+        special_param = Float64(getproperty(point, :param))
+        run_min - param_tol <= special_param <= run_max + param_tol || continue
+
+        best_idx = Int(first(indices))
+        best_dist = abs(Float64(params[best_idx]) - special_param)
+        for raw_idx in Iterators.drop(indices, 1)
+            idx = Int(raw_idx)
+            dist = abs(Float64(params[idx]) - special_param)
+            if dist < best_dist
+                best_dist = dist
+                best_idx = idx
+            end
+        end
+        push!(anchors, best_idx)
+    end
+    return unique(anchors)
+end
+
+function _trace_preserved_indices(raw_trace, indices::AbstractVector{<:Integer}, entry::WorkbenchBranchEntry)
+    isempty(indices) && return Int[]
+    preserved = Int[Int(first(indices)), Int(last(indices))]
+    append!(preserved, _trace_extrema_indices(raw_trace.params, indices))
+    for values in raw_trace.states
+        append!(preserved, _trace_extrema_indices(values, indices))
+    end
+    append!(preserved, _trace_special_anchor_indices(entry, indices, raw_trace.params))
+    return sort!(unique(preserved))
+end
+
+function _decimated_trace_indices(raw_trace, indices::AbstractVector{<:Integer}, entry::WorkbenchBranchEntry;
+                                  max_points::Int=0)
+    point_count = length(indices)
+    max_points <= 0 && return collect(Int, indices), false, point_count
+    point_count <= max_points && return collect(Int, indices), false, point_count
+
+    preserved = _trace_preserved_indices(raw_trace, indices, entry)
+    length(preserved) >= point_count && return collect(Int, indices), false, point_count
+    length(preserved) >= max_points && return preserved, true, point_count
+
+    selected = Set{Int}(preserved)
+    sample_count = max(max_points - length(preserved), 0)
+    if sample_count > 0
+        sample_positions = sample_count == 1 ? [cld(point_count, 2)] : unique(round.(Int, range(1, point_count; length=sample_count)))
+        for pos in sample_positions
+            push!(selected, indices[pos])
+        end
+    end
+
+    selected_indices = sort!(collect(selected))
+    if length(selected_indices) < max_points
+        for idx in indices
+            idx in selected && continue
+            push!(selected_indices, Int(idx))
+            length(selected_indices) >= max_points && break
+        end
+        sort!(selected_indices)
+    end
+
+    return selected_indices, length(selected_indices) < point_count, point_count
+end
+
+_trace_column_ref(entry::WorkbenchBranchEntry, phase::Int) = "$(entry.id):$(phase)"
+
+function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
+                              gap_threshold::Float64,
+                              max_points::Int,
+                              period::Int,
+                              regime::Int,
+                              phase::Int)
+    primary_values = raw_trace.states[1]
+    stable_idx = [i for i in eachindex(primary_values) if raw_trace.stable[i] && isfinite(primary_values[i])]
+    unstable_idx = [i for i in eachindex(primary_values) if !raw_trace.stable[i] && isfinite(primary_values[i])]
+    breaks = _trace_breaks(raw_trace)
+
+    pieces = Tuple{String, Vector{Int}, Bool, Int}[]
+    for run in _trace_gap_segment_runs(stable_idx, raw_trace.params; gap_threshold=gap_threshold, break_after=breaks)
+        selected, decimated, original_count = _decimated_trace_indices(raw_trace, run, entry; max_points=max_points)
+        push!(pieces, ("stable", selected, decimated, original_count))
+    end
+    for run in _trace_gap_segment_runs(unstable_idx, raw_trace.params; gap_threshold=gap_threshold, break_after=breaks)
+        selected, decimated, original_count = _decimated_trace_indices(raw_trace, run, entry; max_points=max_points)
+        push!(pieces, ("unstable", selected, decimated, original_count))
+    end
+
+    union_set = Set{Int}()
+    for (_, selected, _, _) in pieces
+        for idx in selected
+            push!(union_set, idx)
+        end
+    end
+    union_indices = sort!(collect(union_set))
+
+    column_ref = _trace_column_ref(entry, phase)
+    sliced_column = Dict{String, Any}(
+        "param" => Float64[Float64(raw_trace.params[idx]) for idx in union_indices],
+        "pointIndex" => copy(union_indices)
+    )
+    for (label, values) in zip(raw_trace.labels, raw_trace.states)
+        sliced_column[label] = Float64[Float64(values[idx]) for idx in union_indices]
+    end
+
+    position_of = Dict{Int, Int}()
+    sizehint!(position_of, length(union_indices))
+    for (pos, idx) in enumerate(union_indices)
+        position_of[idx] = pos
+    end
+
+    available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex"]
+    diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
+    run_payloads = Dict{String, Any}[]
+    sizehint!(run_payloads, length(pieces))
+    for (stability, selected, decimated, original_count) in pieces
+        remapped = Int[position_of[idx] for idx in selected]
+        push!(run_payloads, Dict{String, Any}(
+            "branchId" => entry.id,
+            "period" => period,
+            "regime" => regime,
+            "phase" => phase,
+            "stability" => stability,
+            "source" => entry.source,
+            "columnRef" => column_ref,
+            "columnIndices" => remapped,
+            "availableProperties" => available_props,
+            "diagnostics" => diagnostics,
+            "decimated" => decimated,
+            "pointCount" => length(remapped),
+            "originalPointCount" => original_count
+        ))
+    end
+
+    return column_ref, sliced_column, run_payloads
+end
+
+_session_solver_key(session::WorkbenchSession) = _as_string(get(session.run_config, "solver", "auto"), "auto")
+_session_reltol(session::WorkbenchSession) = _as_float(get(session.run_config, "reltol", 1e-8), 1e-8)
+_session_abstol(session::WorkbenchSession) = _as_float(get(session.run_config, "abstol", 1e-8), 1e-8)
+
+function _session_linked_param_indices(session::WorkbenchSession, br::BranchResult)
+    primary_index = something(findfirst(==(br.param_name), session.system.param_names), 1)
+    return _resolve_linked_param_indices(session.system, session.run_config, primary_index)
+end
+
+function _session_solver(session::WorkbenchSession)
+    _workbench_solver(session.system, _session_solver_key(session), session.base_params)
+end
+
+"""
+Drop any stretch of `branch` that has run onto a lower-period orbit (a period-`N`
+continuation is a `Pᴺ` fixed-point curve, which also passes through every
+period-`d | N` orbit; without trimming, an extended/discovered high-period branch
+can span far past its real window and overlay the genuine lower-period branches
+with a mislabelled period). Returns the original branch when nothing needs
+trimming and `nothing` when no genuine period-`N` point survives.
+"""
+function _trim_entry_to_period(session::WorkbenchSession, branch::BranchResult)
+    linked = _session_linked_param_indices(session, branch)
+    if session.system isa ContinuousODE
+        return _trim_branch_to_period(session.system, branch, session.base_params, linked;
+                                      solver=_session_solver(session),
+                                      reltol=_session_reltol(session),
+                                      abstol=_session_abstol(session))
+    end
+    return _trim_branch_to_period(session.system, branch, session.base_params, linked)
+end
+
+function _session_branch_traces(session::WorkbenchSession, br::BranchResult)
+    if session.system isa ContinuousODE
+        return _branch_plot_traces(
+            session.system,
+            br;
+            orbital=1,
+            params=session.base_params,
+            linked_param_indices=_session_linked_param_indices(session, br),
+            solver=_session_solver(session),
+            reltol=_session_reltol(session),
+            abstol=_session_abstol(session),
+            min_crossing_time=1e-6
+        )
+    end
+    return _branch_plot_traces(session.system, br; orbital=1, params=session.base_params, linked_param_indices=_session_linked_param_indices(session, br))
+end
+
+function _session_phase_config_hash(session::WorkbenchSession)
+    # Hash only the inputs that physically change the orbit positions: the
+    # parameter vector and the linked-parameter declaration. Solver choice and
+    # reltol/abstol affect *precision* of the computed orbit, not the orbit
+    # itself, so toggling between Tsit5 / Rosenbrock23 (or relaxing
+    # tolerances) shouldn't invalidate phase-payload caches — earlier
+    # revisions did include them, which forced a full recompute (period ×
+    # n_branch_points ODE solves; tens of seconds on atlas sessions) on
+    # every solver toggle.
+    hash((
+        session.base_params,
+        get(session.run_config, "linkedBifurcationParams", Any[])
+    ))
+end
+
+function _session_branch_phase_payloads_cached(session::WorkbenchSession, entry::WorkbenchBranchEntry)
+    key = (entry.id, _session_phase_config_hash(session))
+    # Double-checked locking: read under the lock once, compute outside the
+    # lock so other sessions/branches don't serialise on a slow ODE solve,
+    # then take the lock again to install. Previously this path acquired
+    # the cache lock three times per call (fetch session dict, read value,
+    # insert on miss).
+    cached = lock(_WORKBENCH_TRACE_CACHE_LOCK) do
+        cache = get!(_WORKBENCH_TRACE_CACHE, session.id) do
+            Dict{Tuple{String, UInt64}, Vector}()
+        end
+        get(cache, key, nothing)
+    end
+    isnothing(cached) || return cached
+    display_branch = try
+        trimmed = _trim_entry_to_period(session, entry.branch)
+        isnothing(trimmed) ? entry.branch : trimmed
+    catch
+        entry.branch
+    end
+    stored_stability = _metadata_branch_stability_flags(entry.metadata, length(_branch_points(display_branch)))
+    result = _session_branch_phase_payloads(
+        session,
+        display_branch;
+        stability_flags=isnothing(stored_stability) ? nothing : stored_stability
+    )
+    return lock(_WORKBENCH_TRACE_CACHE_LOCK) do
+        cache = get!(_WORKBENCH_TRACE_CACHE, session.id) do
+            Dict{Tuple{String, UInt64}, Vector}()
+        end
+        get!(cache, key, result)
+    end
+end
+
+function _prune_session_trace_cache!(session::WorkbenchSession)
+    lock(_WORKBENCH_TRACE_CACHE_LOCK) do
+        cache = get(_WORKBENCH_TRACE_CACHE, session.id, nothing)
+        isnothing(cache) && return
+        active_ids = Set{String}()
+        if !isnothing(session.current_snapshot)
+            for entry in session.current_snapshot.branches
+                push!(active_ids, entry.id)
+            end
+        end
+        if !isnothing(session.preview_snapshot)
+            for entry in session.preview_snapshot.branches
+                push!(active_ids, entry.id)
+            end
+        end
+        for key in collect(keys(cache))
+            key[1] in active_ids || delete!(cache, key)
+        end
+    end
+end
+
+function _discard_session_trace_cache!(session_id::String)
+    lock(_WORKBENCH_TRACE_CACHE_LOCK) do
+        delete!(_WORKBENCH_TRACE_CACHE, session_id)
+    end
+end
+
+"""
+Defensive cap on the number of segment runs produced for a single (phase ×
+stability) trace. When stability flickers point-by-point along a noisy fold
+region — a common pattern in continuation results near saddle-nodes —
+`indices` becomes [1, 3, 5, …], every step is index-non-consecutive, and the
+naive split produces N/2 single-point segments per trace. Multiplied by
+phases × stabilities × snapshots × branches, this explodes the Plotly trace
+count into the tens of thousands and locks up the browser.
+
+If we exceed the cap we keep the `_TRACE_GAP_MAX_SEGMENTS` longest runs and
+drop the rest. Long runs carry the most visible structure; sub-noise tails are
+the part the user can least afford to wait for.
+"""
+const _TRACE_GAP_MAX_SEGMENTS = 64
+
+function _trace_gap_segment_runs(indices::AbstractVector{<:Integer},
+                                 params::AbstractVector{<:Real};
+                                 gap_threshold::Float64=Inf,
+                                 break_after::AbstractSet{<:Integer}=Set{Int}(),
+                                 max_segments::Int=_TRACE_GAP_MAX_SEGMENTS)
+    isempty(indices) && return Vector{Int}[]
+    runs = Vector{Int}[]
+    first_idx = Int(first(indices))
+    current = [first_idx]
+    previous = first_idx
+    for raw_idx in Iterators.drop(indices, 1)
+        idx = Int(raw_idx)
+        gap = abs(Float64(params[idx]) - Float64(params[previous]))
+        # Split on three kinds of boundary, with index-non-consecutivity included.
+        # The non-consecutive split is load-bearing for phase-aligned visualisation:
+        # `_session_branch_phase_payloads` rotates each branch point's orbit into
+        # `phase_states[phase]` via a per-point alignment shift, and that shift can
+        # legitimately change between two stable indices that aren't contiguous in
+        # the source array — the phase-jump detector catches *most* of those, but
+        # not all. Keeping `idx != previous + 1` makes the per-run data
+        # phase-consistent without having to rely on the detector being perfect.
+        # Per-trace explosion (e.g. rapid stability flicker producing 1-point
+        # segments) is now bounded by the frontend coalesce (one Plotly trace per
+        # (layer, branchId, phase, stability)) and the max_segments cap below.
+        if idx != previous + 1 || gap > gap_threshold || previous in break_after
+            push!(runs, current)
+            current = Int[]
+        end
+        push!(current, idx)
+        previous = idx
+    end
+    !isempty(current) && push!(runs, current)
+
+    if length(runs) > max_segments
+        # Keep the longest `max_segments` runs while preserving original order.
+        # Single-point flicker segments (length 1) get dropped first.
+        ordered = sort(collect(enumerate(runs)); by=p -> length(p[2]), rev=true)
+        kept = ordered[1:max_segments]
+        sort!(kept; by=p -> p[1])
+        return [p[2] for p in kept]
+    end
+
+    return runs
+end
+
+function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    period_counters = Dict{Int, Int}()
+    payload = Dict{String, Any}[]
+    trace_columns = Dict{String, Any}()
+    cont_config = get(session.data, "cont_config", nothing)
+    # Match the gap heuristic used by `_branch_diagnostics`: PALC's adaptive step grows
+    # toward `dsmax`, so the threshold must be scaled to `dsmax` (not `ds`) — otherwise
+    # every adapted PALC step gets misclassified as a branch break and the line is
+    # fragmented into a noisy scatter.
+    gap_threshold = cont_config isa ContinuationConfig ?
+        max(4.0 * abs(cont_config.dsmax), 8.0 * abs(cont_config.ds)) : Inf
+    max_trace_points = _session_plot_max_trace_points(session)
+
+    for entry in snapshot.branches
+        br = entry.branch
+        period_counters[br.period] = get(period_counters, br.period, 0) + 1
+        regime = period_counters[br.period]
+        traces = _session_branch_phase_payloads_cached(session, entry)
+        for (phase, trace) in enumerate(traces)
+            column_ref, sliced_column, run_payloads = _trace_phase_payload(
+                trace, entry;
+                gap_threshold=gap_threshold,
+                max_points=max_trace_points,
+                period=br.period,
+                regime=regime,
+                phase=phase
+            )
+            trace_columns[column_ref] = sliced_column
+            append!(payload, run_payloads)
+        end
+    end
+
+    return payload, trace_columns
+end
+
+function _lazy_history_metadata(snapshot::WorkbenchSnapshot)
+    isempty(snapshot.refinement_summary) && return nothing
+    first_entry = snapshot.refinement_summary[1]
+    haskey(first_entry, "__lazy__") || return nothing
+    return first_entry["__lazy__"]
+end
+
+function _snapshot_summary(snapshot::WorkbenchSnapshot)
+    lazy_meta = _lazy_history_metadata(snapshot)
+    branch_count = isnothing(lazy_meta) ? length(snapshot.branches) :
+        _as_int(get(lazy_meta, "branchCount", length(snapshot.branches)), length(snapshot.branches))
+    Dict(
+        "id" => snapshot.id,
+        "label" => snapshot.label,
+        "createdAt" => string(snapshot.created_at),
+        "branchCount" => branch_count
+    )
+end
+
+function _snapshot_metadata_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    Dict{String, Any}(
+        "id" => snapshot.id,
+        "label" => snapshot.label,
+        "createdAt" => string(snapshot.created_at),
+        "branches" => [_branch_summary(session, entry) for entry in snapshot.branches],
+        "refinementSummary" => copy(snapshot.refinement_summary)
+    )
+end
+
+function _omitted_snapshot_payload(snapshot::WorkbenchSnapshot)
+    Dict{String, Any}(
+        "id" => snapshot.id,
+        "label" => snapshot.label,
+        "createdAt" => string(snapshot.created_at),
+        "omitted" => true
+    )
+end
+
+# Bifurcation special points (Hopf, fold, period-doubling, branch points,
+# Neimark–Sacker) detected by BifurcationKit during continuation. Each point is
+# anchored to the nearest sampled branch coordinate by parameter value so the
+# marker lies on the rendered branch. The frontend maps the `type` string to a
+# symbol/label (see special-points.ts). Non-bifurcation tags ("none",
+# non-determined) are skipped.
+function _sorted_param_lookup(params::AbstractVector)
+    isempty(params) && return Float64[], Int[]
+    sorted_order = sortperm(1:length(params); by=i -> (Float64(params[i]), i))
+    return Float64[Float64(params[i]) for i in sorted_order], sorted_order
+end
+
+function _nearest_sorted_param_index(sorted_params::AbstractVector{<:Real}, sorted_order::AbstractVector{<:Integer}, target::Real)
+    isempty(sorted_order) && return 0
+    target_value = Float64(target)
+    upper = searchsortedfirst(sorted_params, target_value)
+    if upper <= 1
+        return Int(sorted_order[1])
+    elseif upper > length(sorted_order)
+        return Int(sorted_order[end])
+    end
+    lower = upper - 1
+    lower_dist = abs(Float64(sorted_params[lower]) - target_value)
+    upper_dist = abs(Float64(sorted_params[upper]) - target_value)
+    if lower_dist < upper_dist
+        return Int(sorted_order[lower])
+    elseif upper_dist < lower_dist
+        return Int(sorted_order[upper])
+    end
+    return min(Int(sorted_order[lower]), Int(sorted_order[upper]))
+end
+
+function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    points = Dict{String, Any}[]
+    for entry in snapshot.branches
+        br = entry.branch
+        bk = br.branch
+        hasproperty(bk, :specialpoint) || continue
+        specials = getproperty(bk, :specialpoint)
+        (isnothing(specials) || isempty(specials)) && continue
+        traces = _session_branch_phase_payloads_cached(session, entry)
+        isempty(traces) && continue
+        raw = traces[1]
+        np = length(raw.params)
+        np == 0 && continue
+        sorted_params, sorted_order = _sorted_param_lookup(raw.params)
+        for sp in specials
+            hasproperty(sp, :param) && hasproperty(sp, :type) || continue
+            sp_type = lowercase(String(getproperty(sp, :type)))
+            # Skip non-bifurcation markers: continuation segment endpoints and
+            # undetermined/none tags would clutter the plot without scientific
+            # meaning. Genuine bifurcations (fold, hopf, bp, pd, ns, …) remain.
+            sp_type in ("none", "nd", "endpoint") && continue
+            sp_param = Float64(getproperty(sp, :param))
+            best = _nearest_sorted_param_index(sorted_params, sorted_order, sp_param)
+            item = Dict{String, Any}(
+                "type" => sp_type,
+                "param" => sp_param,
+                "period" => br.period,
+                "branchId" => entry.id,
+                "pointIndex" => best,
+            )
+            for (label, values) in zip(raw.labels, raw.states)
+                item[label] = Float64(values[best])
+            end
+            push!(points, item)
+        end
+    end
+    return points
+end
+
+function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
+    traces, trace_columns = _snapshot_trace_payload(session, snapshot)
+    Dict(
+        "id" => snapshot.id,
+        "label" => snapshot.label,
+        "createdAt" => string(snapshot.created_at),
+        "stateLabels" => state_labels,
+        "availableProperties" => ["param", state_labels..., "period", "phase", "regime", "stabilityCode", "pointIndex"],
+        "branches" => [_branch_summary(session, entry) for entry in snapshot.branches],
+        "traces" => traces,
+        "traceColumns" => trace_columns,
+        "specialPoints" => _snapshot_special_points_payload(session, snapshot),
+        "refinementSummary" => copy(snapshot.refinement_summary)
+    )
+end
+
+function _plot_layout_payload(session::WorkbenchSession)
+    analysis_type = session.analysis_type
+    if analysis_type == "atlas"
+        bf = session.data["brute_force"]
+        return Dict(
+            "xTitle" => String(bf.param_name),
+            "yTitle" => "x (Poincaré section)",
+            "title" => "$(session.system_label) — Automatic continuation atlas"
+        )
+    elseif analysis_type == "continuation"
+        param_name = isempty(session.system.param_names) ? "param" : _as_string(get(session.run_config, "bifurcationParam", String(first(session.system.param_names))), String(first(session.system.param_names)))
+        return Dict(
+            "xTitle" => param_name,
+            "yTitle" => "x (Poincaré section)",
+            "title" => "$(session.system_label) — Continuation branches"
+        )
+    elseif analysis_type == "brute_force"
+        bf = session.data["brute_force"]
+        return Dict(
+            "xTitle" => String(bf.param_name),
+            "yTitle" => "x₁",
+            "title" => "$(session.system_label) — Brute-force diagram"
+        )
+    elseif analysis_type == "lyapunov_diagram"
+        result = session.data["lyapunov_diagram"]
+        return Dict(
+            "xTitle" => String(result.param_name),
+            "yTitle" => "Largest Lyapunov exponent",
+            "title" => "$(session.system_label) — Lyapunov diagram"
+        )
+    elseif analysis_type == "lyapunov_field"
+        result = session.data["lyapunov_field"]
+        a_index = something(findfirst(==(result.param_names[1]), session.system.param_names), 1)
+        b_index = something(findfirst(==(result.param_names[2]), session.system.param_names), min(length(session.system.param_names), 2))
+        a_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapALinkedParams", a_index, b_index)
+        b_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapBLinkedParams", b_index, a_index)
+        return Dict(
+            "xTitle" => _axis_sweep_label(session.system, a_index, a_linked),
+            "yTitle" => _axis_sweep_label(session.system, b_index, b_linked),
+            "title" => "$(session.system_label) — Lyapunov field"
+        )
+    elseif analysis_type == "codim2_curves"
+        result = session.data["bifurcation_map"]
+        a_index = something(findfirst(==(result.param_names[1]), session.system.param_names), 1)
+        b_index = something(findfirst(==(result.param_names[2]), session.system.param_names), min(length(session.system.param_names), 2))
+        a_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapALinkedParams", a_index, b_index)
+        b_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapBLinkedParams", b_index, a_index)
+        return Dict(
+            "xTitle" => _axis_sweep_label(session.system, a_index, a_linked),
+            "yTitle" => _axis_sweep_label(session.system, b_index, b_linked),
+            "title" => "$(session.system_label) — Codim-2 curves"
+        )
+    elseif analysis_type == "phase_portrait"
+        labels = session.system isa ContinuousODE ? _phase_state_labels(session.system) : _state_axis_labels(state_dim(session.system))
+        return Dict(
+            "xTitle" => get(labels, 1, "x1"),
+            "yTitle" => get(labels, 2, "x2"),
+            "title" => "$(session.system_label) — Phase portrait"
+        )
+    elseif analysis_type == "power_spectrum"
+        spectra = get(session.data, "power_spectrum", PowerSpectrumResult[])
+        state_label = isempty(spectra) ? "Observed state" : "x_$(first(spectra).state_index)"
+        return Dict(
+            "xTitle" => "Time",
+            "yTitle" => state_label,
+            "title" => "$(session.system_label) — Power spectrum"
+        )
+    elseif analysis_type == "skeleton"
+        return Dict(
+            "xTitle" => "Period",
+            "yTitle" => "Representative x₁",
+            "title" => "$(session.system_label) — Periodic skeleton"
+        )
+    elseif analysis_type == "basins"
+        return Dict(
+            "xTitle" => "x₁ initial condition",
+            "yTitle" => "x₂ initial condition",
+            "title" => "$(session.system_label) — Basins of attraction"
+        )
+    elseif analysis_type == "bifurcation_map"
+        result = session.data["bifurcation_map"]
+        a_index = something(findfirst(==(result.param_names[1]), session.system.param_names), 1)
+        b_index = something(findfirst(==(result.param_names[2]), session.system.param_names), min(length(session.system.param_names), 2))
+        a_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapALinkedParams", a_index, b_index)
+        b_linked = _resolve_map_linked_param_indices(session.system, session.run_config, "mapBLinkedParams", b_index, a_index)
+        return Dict(
+            "xTitle" => _axis_sweep_label(session.system, a_index, a_linked),
+            "yTitle" => _axis_sweep_label(session.system, b_index, b_linked),
+            "title" => "$(session.system_label) — 2D bifurcation map"
+        )
+    end
+
+    return Dict(
+        "xTitle" => "x",
+        "yTitle" => "y",
+        "title" => session.system_label
+    )
+end
+
+function _codim2_curve_overlay_payload(curve::Codim2CurveResult, index::Int)
+    palette = ["#111827", "#0f766e", "#ea580c", "#7c3aed"]
+    dashes = ["solid", "dash", "dot", "dashdot"]
+    valid = findall(curve.valid_mask)
+    return Dict(
+        "name" => "$(uppercase(String(curve.bifurcation_kind))) (period $(curve.period))",
+        "x" => copy(curve.primary_values[valid]),
+        "y" => copy(curve.secondary_values[valid]),
+        "period" => curve.period,
+        "bifurcationKind" => String(curve.bifurcation_kind),
+        "engine" => String(curve.engine),
+        "lineColor" => palette[mod1(index, length(palette))],
+        "lineDash" => dashes[mod1(index, length(dashes))]
+    )
+end
+
+function _atlas_window_payload(window::AtlasWindow)
+    Dict(
+        "id" => window.id,
+        "period" => window.period,
+        "paramMin" => window.param_min,
+        "paramMax" => window.param_max,
+        "confidence" => window.mean_confidence,
+        "status" => String(window.status),
+        "support" => window.support,
+        "classification" => String(window.classification),
+        "priorityScore" => window.priority_score,
+        "diagnostics" => _plain(window.diagnostics)
+    )
+end
+
+function _atlas_gap_payload(gap::AtlasGap)
+    Dict(
+        "id" => gap.id,
+        "period" => gap.period,
+        "paramMin" => gap.param_min,
+        "paramMax" => gap.param_max,
+        "confidence" => gap.confidence,
+        "reason" => String(gap.reason),
+        "retryable" => gap.retryable,
+        "depth" => gap.depth,
+        "diagnostics" => _plain(gap.diagnostics)
+    )
+end
+
+function _atlas_seed_point_payload(result::AtlasResult)
+    payload = Dict{String, Any}[]
+    for record in result.branch_records
+        points = _branch_points(record.branch)
+        isempty(points) && continue
+        first_point = first(points)
+        push!(payload, Dict(
+            "id" => record.id,
+            "period" => record.branch.period,
+            "x" => first_point.param,
+            "y" => getproperty(first_point, :x1),
+            "param" => record.seed_param,
+            "source" => _as_string(get(record.diagnostics, "source", "atlas-initial"), "atlas-initial"),
+            "confidence" => _as_float(get(record.diagnostics, "reconConfidence", record.coverage_score), record.coverage_score)
+        ))
+    end
+    return payload
+end
+
+function _plot_payload(session::WorkbenchSession; omit_current_snapshot::Bool=false)
+    current_payload = isnothing(session.current_snapshot) ? nothing :
+        (omit_current_snapshot ? _omitted_snapshot_payload(session.current_snapshot)
+                               : _snapshot_payload(session, session.current_snapshot))
+    preview_payload = isnothing(session.preview_snapshot) ? nothing :
+        _snapshot_payload(session, session.preview_snapshot)
+    analysis_type = session.analysis_type
+    if analysis_type == "atlas"
+        bf = session.data["brute_force"]
+        result = session.data["atlas_result"]
+        brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+        return Dict(
+            "kind" => "overlay",
+            "layout" => _plot_layout_payload(session),
+            "bruteForce" => Dict(
+                "x" => copy(bf.params),
+                "y" => copy(bf.points[:, 1]),
+                "pointData" => _point_data_payload(bf.params, bf.points),
+                "availableProperties" => brute_force_properties,
+                "stateLabels" => _state_axis_labels(size(bf.points, 2))
+            ),
+            "currentSnapshot" => current_payload,
+            "previewSnapshot" => preview_payload,
+            "atlas" => Dict(
+                "windows" => [_atlas_window_payload(window) for window in result.windows],
+                "gaps" => [_atlas_gap_payload(gap) for gap in result.gaps],
+                "seedPoints" => _atlas_seed_point_payload(result),
+                "coverageSummary" => _plain(result.coverage_summary)
+                # `diagnostics` (per-window/per-gap debug info) is deliberately
+                # omitted from the default API payload — it can run 100–500 kB
+                # on large atlas sessions and the frontend never consumes it.
+                # If a future client needs it, expose via a dedicated endpoint
+                # rather than re-inflating every /api/runs/:id response.
+            )
+        )
+    elseif analysis_type == "continuation"
+        return Dict(
+            "kind" => "overlay",
+            "layout" => _plot_layout_payload(session),
+            "bruteForce" => Dict("x" => Float64[], "y" => Float64[], "pointData" => Dict{String, Any}(), "availableProperties" => String[], "stateLabels" => String[]),
+            "currentSnapshot" => current_payload,
+            "previewSnapshot" => nothing
+        )
+    elseif analysis_type == "brute_force"
+        bf = session.data["brute_force"]
+        return Dict(
+            "kind" => "scatter",
+            "layout" => _plot_layout_payload(session),
+            "series" => [Dict("name" => "Brute force", "x" => copy(bf.params), "y" => copy(bf.points[:, 1]), "mode" => "markers")],
+            "pointData" => _point_data_payload(bf.params, bf.points),
+            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+        )
+    elseif analysis_type == "lyapunov_diagram"
+        result = session.data["lyapunov_diagram"]
+        stable_indices = findall(idx -> !(result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance), eachindex(result.params))
+        unstable_indices = findall(idx -> result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance, eachindex(result.params))
+        return Dict(
+            "kind" => "scatter",
+            "layout" => _plot_layout_payload(session),
+            "series" => [
+                Dict(
+                    "name" => "Non-positive / neutral exponent",
+                    "x" => result.params[stable_indices],
+                    "y" => result.exponents[stable_indices],
+                    "mode" => "markers",
+                    "markerColor" => "#60a5fa"
+                ),
+                Dict(
+                    "name" => "Positive exponent",
+                    "x" => result.params[unstable_indices],
+                    "y" => result.exponents[unstable_indices],
+                    "mode" => "markers",
+                    "markerColor" => "#f87171"
+                )
+            ],
+            "pointData" => _lyapunov_point_data_payload(result),
+            "availableProperties" => ["param", "exponent", "sampleCount", "classificationCode", "estimationStatusCode", "stabilityCode", "pointIndex"]
+        )
+    elseif analysis_type == "lyapunov_field"
+        result = session.data["lyapunov_field"]
+        layer = Dict(
+            "z" => _matrix_row_payload(result.exponents'),
+            "neutralTolerance" => result.neutral_tolerance,
+            "colorbarTitle" => "Largest Lyapunov exponent",
+            "zeroContourLabel" => "Zero exponent"
+        )
+        return Dict(
+            "kind" => "heatmap",
+            "layout" => _plot_layout_payload(session),
+            "x" => copy(result.a_grid),
+            "y" => copy(result.b_grid),
+            "z" => _matrix_row_payload(result.exponents'),
+            "colorbarTitle" => "Largest Lyapunov exponent",
+            "maxPeriod" => 1,
+            "zeroLabel" => "0",
+            "lyapunovLayer" => layer
+        )
+    elseif analysis_type == "codim2_curves"
+        result = session.data["bifurcation_map"]
+        payload = Dict(
+            "kind" => "heatmap",
+            "layout" => _plot_layout_payload(session),
+            "x" => copy(result.a_grid),
+            "y" => copy(result.b_grid),
+            "z" => _matrix_row_payload(result.periodicity'),
+            "colorbarTitle" => "Period",
+            "maxPeriod" => result.max_period,
+            "zeroLabel" => "0 / chaotic",
+            "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))]
+        )
+        if !isnothing(result.lyapunov)
+            payload["lyapunovLayer"] = Dict(
+                "z" => _matrix_row_payload(result.lyapunov.exponents'),
+                "neutralTolerance" => result.lyapunov.neutral_tolerance,
+                "colorbarTitle" => "Largest Lyapunov exponent",
+                "zeroContourLabel" => "Zero exponent"
+            )
+        end
+        return payload
+    elseif analysis_type == "phase_portrait"
+        result = session.data["phase_portrait"]
+        traj_dim = size(result.trajectory, 2)
+        labels = isempty(result.state_names) ? _state_axis_labels(traj_dim) : String.(result.state_names)
+        isempty(labels) && traj_dim > 0 && (labels = _state_axis_labels(traj_dim))
+        x_index = traj_dim >= 1 ? 1 : 0
+        y_index = traj_dim >= 2 ? 2 : x_index
+        z_index = traj_dim >= 3 ? 3 : 0
+        available_properties = ["t", labels..., "pointIndex"]
+        trajectory = Dict(
+            "x" => _matrix_column_values(result.trajectory, x_index),
+            "y" => _matrix_column_values(result.trajectory, y_index),
+            "t" => copy(result.t)
+        )
+        poincare = Dict(
+            "x" => _matrix_column_values(result.poincare_points, x_index),
+            "y" => _matrix_column_values(result.poincare_points, y_index)
+        )
+        # Third state coordinate enables the frontend's 3D scene for >=3-state
+        # systems (Rössler, Colpitts, MDB). pointData already carries every
+        # state column; these mirror it on the trajectory/poincare blocks.
+        if z_index > 0
+            trajectory["z"] = _matrix_column_values(result.trajectory, z_index)
+            poincare["z"] = _matrix_column_values(result.poincare_points, z_index)
+        end
+        return Dict(
+            "kind" => "phase_portrait",
+            "layout" => _plot_layout_payload(session),
+            "trajectory" => trajectory,
+            "poincare" => poincare,
+            "stateLabels" => labels,
+            "pointData" => _phase_point_data_payload(result),
+            "availableProperties" => available_properties
+        )
+    elseif analysis_type == "power_spectrum"
+        spectra = get(session.data, "power_spectrum", PowerSpectrumResult[])
+        param_name = String(get(session.data, "spectrum_param_name", Symbol("p")))
+        param_values = get(session.data, "spectrum_param_values", Float64[])
+        return Dict(
+            "kind" => "spectrum",
+            "layout" => _plot_layout_payload(session),
+            "timeTitle" => "Time",
+            "signalTitle" => isempty(spectra) ? "Observed state" : "x_$(first(spectra).state_index)",
+            "spectrumTitle" => "Frequency",
+            "powerTitle" => "Power",
+            "runs" => [
+                Dict(
+                    "name" => length(param_values) > idx ? "$(param_name) = $(round(param_values[idx], sigdigits=6))" : "Spectrum $(idx)",
+                    "paramName" => param_name,
+                    "paramValue" => length(param_values) > idx ? param_values[idx] : nothing,
+                    "stateIndex" => result.state_index,
+                    "t" => copy(result.t),
+                    "signal" => copy(result.signal),
+                    "frequency" => copy(result.frequency),
+                    "power" => copy(result.power)
+                )
+                for (idx, result) in enumerate(spectra)
+            ]
+        )
+    elseif analysis_type == "skeleton"
+        skeleton = session.data["skeleton"]
+        stable_points = [item for item in skeleton if item["stable"]]
+        unstable_points = [item for item in skeleton if !item["stable"]]
+        return Dict(
+            "kind" => "scatter",
+            "layout" => _plot_layout_payload(session),
+            "series" => [
+                Dict(
+                    "name" => "Stable periodic orbits",
+                    "x" => [item["period"] for item in stable_points],
+                    "y" => [item["point"][1] for item in stable_points],
+                    "mode" => "markers",
+                    "markerColor" => "#60a5fa"
+                ),
+                Dict(
+                    "name" => "Unstable periodic orbits",
+                    "x" => [item["period"] for item in unstable_points],
+                    "y" => [item["point"][1] for item in unstable_points],
+                    "mode" => "markers",
+                    "markerColor" => "#f87171"
+                )
+            ],
+            "pointData" => _skeleton_point_data_payload(skeleton),
+            "availableProperties" => ["period", _state_axis_labels(isempty(skeleton) ? 1 : maximum(length(item["point"]) for item in skeleton))..., "stabilityCode", "pointIndex"]
+        )
+    elseif analysis_type == "basins"
+        result = session.data["basins"]
+        return Dict(
+            "kind" => "heatmap",
+            "layout" => _plot_layout_payload(session),
+            "x" => copy(result.x_grid),
+            "y" => copy(result.y_grid),
+            "z" => _matrix_row_payload(result.periodicity'),
+            "colorbarTitle" => "Period",
+            "maxPeriod" => result.max_period,
+            "zeroLabel" => "0 / chaotic"
+        )
+    elseif analysis_type == "bifurcation_map"
+        result = session.data["bifurcation_map"]
+        payload = Dict(
+            "kind" => "heatmap",
+            "layout" => _plot_layout_payload(session),
+            "x" => copy(result.a_grid),
+            "y" => copy(result.b_grid),
+            "z" => _matrix_row_payload(result.periodicity'),
+            "colorbarTitle" => "Period",
+            "maxPeriod" => result.max_period,
+            "zeroLabel" => "0 / chaotic"
+        )
+        if !isnothing(result.lyapunov)
+            payload["lyapunovLayer"] = Dict(
+                "z" => _matrix_row_payload(result.lyapunov.exponents'),
+                "neutralTolerance" => result.lyapunov.neutral_tolerance,
+                "colorbarTitle" => "Largest Lyapunov exponent",
+                "zeroContourLabel" => "Zero exponent"
+            )
+        end
+        diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+        grid_cache_diag = diagnostics isa AbstractDict ? get(diagnostics, "gridCache", Dict{String, Any}()) : Dict{String, Any}()
+        status_summary = _map_status_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "status", nothing) : nothing)
+        isnothing(status_summary) || (payload["classificationStatus"] = status_summary)
+        lyapunov_summary = _map_lyapunov_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "lyapunov", nothing) : nothing)
+        isnothing(lyapunov_summary) || (payload["lyapunovDiagnostics"] = lyapunov_summary)
+        adaptive_summary = _map_adaptive_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "adaptiveRefinement", nothing) : nothing)
+        isnothing(adaptive_summary) || (payload["adaptiveRefinement"] = adaptive_summary)
+        return payload
+    end
+
+    return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+end
+

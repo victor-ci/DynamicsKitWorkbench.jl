@@ -30,7 +30,9 @@ using JSON3
         map_neighbor = only(filter(item -> item["key"] == "mapNeighborTransient", schema))
         @test map_neighbor["dependsOn"]["equals"] == "neighbor_accelerated"
 
-        workbench_source = read(joinpath(@__DIR__, "..", "src", "workbench.jl"), String)
+        # The server is decomposed across src/*.jl; scan them all for run_config key reads.
+        src_dir = joinpath(@__DIR__, "..", "src")
+        workbench_source = join((read(joinpath(src_dir, f), String) for f in readdir(src_dir) if endswith(f, ".jl")), "\n")
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
         @test referenced_keys ⊆ schema_keys
 

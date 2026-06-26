@@ -34,8 +34,22 @@ include("dynamicskit_api.jl")
 include("coercion.jl")
 include("workbench_internals.jl")
 
-# The server + session orchestration.
-include("workbench.jl")
+# The server + session orchestration, decomposed into focused files. Included in original definition
+# order (the module is concatenated top-to-bottom, so order is load-bearing — keep it that way).
+include("sessions.jl")          # session/snapshot/branch-entry types, module state, abort/busy errors
+include("progress.jl")          # log-tail reading + active-progress extraction
+include("schema.jl")            # analysis specs, option docs, run-config schema + defaults
+include("catalog.jl")           # per-system presets + builtin/imported system specs
+include("fingerprint.jl")       # stable repr, file/runtime/impl fingerprints, result-cache keys, paths
+include("cache.jl")             # grid/sample cache engine (alignment/reuse/store/load) + grid_cached_*
+include("runtime.jl")           # run-config coercion, runtime overrides, imported-system instantiation, params
+include("payload.jl")           # branch/point/trace/snapshot/plot payload shaping + decimation
+include("export_backend.jl")    # PNG/heatmap backend export
+include("refinement.jl")        # session payload + atlas preview/apply/discard + selection/discovery
+include("skeleton_suggest.jl")  # skeleton-parameter suggestion
+include("runner.jl")            # cache invalidation, _run_*_analysis dispatch, _run_workbench_analysis, preview
+include("serialization.jl")     # serialize/deserialize result types + session persistence
+include("server.jl")            # HTTP routing, static assets, launch_workbench
 
 export launch_workbench
 

@@ -1,0 +1,2021 @@
+function _matching_workbench_cache_targets(payload::Dict{String, Any})
+    analysis_type = _as_string(get(payload, "analysisType", "atlas"), "atlas")
+    system_key = _as_string(get(payload, "systemKey", "vilnius"), "vilnius")
+    system_options = _plain(get(payload, "systemOptions", Dict{String, Any}()))
+    run_config = _plain(get(payload, "runConfig", Dict{String, Any}()))
+    spec = _workbench_system_spec(system_key)
+    run_config = _sanitize_workbench_run_config(spec, run_config)
+    sys, resolved_options = _instantiate_workbench_system(system_key, system_options)
+    import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
+    default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
+    merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
+    base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
+    result_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, merged_run_config)
+    result_file = _workbench_result_path(result_key, analysis_type, system_key)
+    param_index = _resolve_param_index(sys, merged_run_config)
+    explicit_search_min, explicit_search_max = _explicit_search_bounds(merged_run_config)
+    initial_point_override = _workbench_optional_initial_point_override(merged_run_config)
+    resolved_initial_point = _workbench_initial_point_override(sys, merged_run_config)
+
+    skeleton_expected = Dict(
+        "cacheType" => "skeleton",
+        "analysisType" => analysis_type,
+        "systemKey" => system_key,
+        "systemOptions" => _plain(resolved_options),
+        "importSource" => _workbench_import_fingerprint(import_source),
+        "implementation" => _workbench_implementation_fingerprint(),
+        "baseParams" => collect(Float64, base_params),
+        "runConfigSubset" => Dict(
+            "bifurcationParam" => _as_string(get(merged_run_config, "bifurcationParam", ""), ""),
+            "linkedBifurcationParams" => _plain(get(merged_run_config, "linkedBifurcationParams", String[])),
+            "reuseNeighborSeeds" => _as_bool(get(merged_run_config, "reuseNeighborSeeds", false), false),
+            "threaded" => _as_bool(get(merged_run_config, "threaded", false), false)
+        ),
+        "initialPoint" => isnothing(initial_point_override) ? nothing : collect(Float64, initial_point_override),
+        "nInitial" => _as_int(get(merged_run_config, "nInitial", 0), 0),
+        "tol" => _as_float(get(merged_run_config, "tol", 0.0), 0.0),
+        "maxIter" => _as_int(get(merged_run_config, "maxIter", 0), 0),
+        "threadedSkeleton" => _as_bool(get(merged_run_config, "threaded", false), false)
+    )
+
+    if sys isa ContinuousODE
+        solver_obj = _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params)
+        skeleton_expected["fdStep"] = _as_float(get(merged_run_config, "fdStep", 1e-6), 1e-6)
+        skeleton_expected["solver"] = _workbench_solver_name(solver_obj)
+        skeleton_expected["reltol"] = _as_float(get(merged_run_config, "reltol", 1e-8), 1e-8)
+        skeleton_expected["abstol"] = _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8)
+        skeleton_expected["tmax"] = haskey(merged_run_config, "tmax") && !isnothing(get(merged_run_config, "tmax", nothing)) ? _as_float(get(merged_run_config, "tmax", nothing), 0.0) : nothing
+        skeleton_expected["minCrossingTime"] = _as_float(get(merged_run_config, "minCrossingTime", 1e-6), 1e-6)
+    end
+
+    if analysis_type == "skeleton"
+        search_min = isnothing(explicit_search_min) ? _as_float_vector(get(merged_run_config, "searchMin", fill(-3.0, state_dim(sys))), fill(-3.0, state_dim(sys))) : collect(Float64, explicit_search_min)
+        search_max = isnothing(explicit_search_max) ? _as_float_vector(get(merged_run_config, "searchMax", fill(3.0, state_dim(sys))), fill(3.0, state_dim(sys))) : collect(Float64, explicit_search_max)
+        skeleton_param = _as_float(get(merged_run_config, "skeletonParam", base_params[param_index]), base_params[param_index])
+        skeleton_expected["periods"] = sort(unique(filter(>(0), _as_int_vector(get(merged_run_config, "periods", [1]), [1]))))
+        skeleton_expected["paramValue"] = skeleton_param
+        skeleton_expected["searchMin"] = search_min
+        skeleton_expected["searchMax"] = search_max
+    end
+
+    grid_files = String[]
+    grid_expected = Dict{String, Any}()
+    if analysis_type == "brute_force"
+        bf_config = BruteForceConfig(
+            param_min=_as_float(get(merged_run_config, "paramMin", 0.0), 0.0),
+            param_max=_as_float(get(merged_run_config, "paramMax", 1.0), 1.0),
+            param_steps=_as_int(get(merged_run_config, "bfSteps", 160), 160),
+            iterations=_as_int(get(merged_run_config, "bfIterations", 260), 260),
+            transient=_as_int(get(merged_run_config, "bfTransient", 200), 200),
+            param_index=param_index,
+            fixed_params=copy(base_params),
+            linked_param_indices=_resolve_linked_param_indices(sys, merged_run_config, param_index),
+            min_crossing_time=_workbench_min_crossing_time(merged_run_config)
+        )
+        solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
+        grid_spec = _brute_force_grid_cache_spec(
+            sys,
+            system_key,
+            resolved_options,
+            import_source,
+            base_params,
+            bf_config;
+            run_config=merged_run_config,
+            initial_point=copy(resolved_initial_point),
+            solver=solver,
+            reltol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "reltol", 1e-8), 1e-8) : nothing,
+            abstol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8) : nothing
+        )
+        grid_expected = Dict{String, Any}(grid_spec["familyMetadata"])
+        grid_files = _matching_grid_cache_files(grid_expected; cache_type="sample", analysis_type="brute_force")
+    elseif analysis_type == "bifurcation_map"
+        length(sys.param_names) >= 2 || error("2D bifurcation maps require a system with at least two parameters.")
+        a_param = Symbol(_as_string(get(merged_run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+        b_param = Symbol(_as_string(get(merged_run_config, "mapBParam", length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))), length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))))
+        a_index = something(findfirst(==(a_param), sys.param_names), 1)
+        b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+        a_linked = _resolve_map_linked_param_indices(sys, merged_run_config, "mapALinkedParams", a_index, b_index)
+        b_linked = _resolve_map_linked_param_indices(sys, merged_run_config, "mapBLinkedParams", b_index, a_index)
+        map_bailout_enabled = _as_bool(get(merged_run_config, "mapDivergenceBailout", false), false)
+        raw_cutoff = get(merged_run_config, "mapAmplitudeCutoff", nothing)
+        parsed_cutoff = try
+            isnothing(raw_cutoff) ? 500.0 : _as_float(raw_cutoff, 500.0)
+        catch
+            500.0
+        end
+        map_cutoff_value = isfinite(parsed_cutoff) && parsed_cutoff > 0.0 ? parsed_cutoff : 500.0
+        seed_settings = _map_seed_settings_from_run_config(merged_run_config)
+        neighbor_tile_size_a = haskey(merged_run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
+        neighbor_tile_size_b = haskey(merged_run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
+        map_cfg = BifurcationMapConfig(
+            a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
+            a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
+            a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
+            b_min=_as_float(get(merged_run_config, "mapBMin", 0.0), 0.0),
+            b_max=_as_float(get(merged_run_config, "mapBMax", 1.0), 1.0),
+            b_steps=_as_int(get(merged_run_config, "mapBSteps", 30), 30),
+            a_index=a_index,
+            b_index=b_index,
+            a_linked_param_indices=a_linked,
+            b_linked_param_indices=b_linked,
+            max_period=_as_int(get(merged_run_config, "mapMaxPeriod", 8), 8),
+            precision=_as_float(get(merged_run_config, "mapPrecision", 1e-4), 1e-4),
+            iterations=_as_int(get(merged_run_config, "mapIterations", 240), 240),
+            base_params=copy(base_params),
+            divergence_cutoff=map_bailout_enabled ? map_cutoff_value : Inf,
+            reuse_neighbor_seeds=seed_settings.reuse_neighbor_seeds,
+            neighbor_transient=seed_settings.neighbor_transient,
+            neighbor_tile_size_a=neighbor_tile_size_a,
+            neighbor_tile_size_b=neighbor_tile_size_b,
+            lyapunov_enabled=_as_bool(get(merged_run_config, "mapLyapunovEnabled", false), false),
+            lyapunov_iterations=_as_int(get(merged_run_config, "mapLyapunovIterations", 0), 0),
+            lyapunov_transient=haskey(merged_run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(merged_run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+            lyapunov_perturbation=_as_float(get(merged_run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+            lyapunov_neutral_tolerance=_as_float(get(merged_run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+            min_crossing_time=_workbench_min_crossing_time(merged_run_config),
+            adaptive_refinement_enabled=_as_bool(get(merged_run_config, "mapAdaptiveRefinement", false), false),
+            adaptive_refinement_max_depth=_as_int(get(merged_run_config, "mapAdaptiveMaxDepth", 1), 1),
+            adaptive_refinement_budget=_as_int(get(merged_run_config, "mapAdaptiveBudget", 0), 0),
+            adaptive_refinement_min_confidence=_as_float(get(merged_run_config, "mapAdaptiveMinConfidence", 0.0), 0.0),
+            adaptive_refinement_confidence_delta=_as_float(get(merged_run_config, "mapAdaptiveConfidenceDelta", 0.0), 0.0)
+        )
+        solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
+        grid_spec = _bifurcation_map_grid_cache_spec(
+            sys,
+            system_key,
+            resolved_options,
+            import_source,
+            base_params,
+            map_cfg;
+            run_config=merged_run_config,
+            initial_point=sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing,
+            solver=solver,
+            reltol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "reltol", 1e-8), 1e-8) : nothing,
+            abstol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8) : nothing
+        )
+        grid_expected = Dict{String, Any}(grid_spec["familyMetadata"])
+        grid_files = _matching_grid_cache_files(grid_expected; cache_type="grid", analysis_type="bifurcation_map")
+    elseif analysis_type == "lyapunov_field"
+        length(sys.param_names) >= 2 || error("Lyapunov fields require a system with at least two parameters.")
+        a_param = Symbol(_as_string(get(merged_run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+        b_param = Symbol(_as_string(get(merged_run_config, "mapBParam", length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))), length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))))
+        a_index = something(findfirst(==(a_param), sys.param_names), 1)
+        b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+        a_linked = _resolve_map_linked_param_indices(sys, merged_run_config, "mapALinkedParams", a_index, b_index)
+        b_linked = _resolve_map_linked_param_indices(sys, merged_run_config, "mapBLinkedParams", b_index, a_index)
+        map_bailout_enabled = _as_bool(get(merged_run_config, "mapDivergenceBailout", false), false)
+        raw_cutoff = get(merged_run_config, "mapAmplitudeCutoff", nothing)
+        parsed_cutoff = try
+            isnothing(raw_cutoff) ? 500.0 : _as_float(raw_cutoff, 500.0)
+        catch
+            500.0
+        end
+        map_cutoff_value = isfinite(parsed_cutoff) && parsed_cutoff > 0.0 ? parsed_cutoff : 500.0
+        raw_map_initial_point = get(merged_run_config, "mapInitialPoint", nothing)
+        map_initial_point = if isnothing(raw_map_initial_point)
+            sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing
+        else
+            parsed = _as_float_vector(raw_map_initial_point, Float64[])
+            isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
+        end
+        field_cfg = BifurcationMapConfig(
+            a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
+            a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
+            a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
+            b_min=_as_float(get(merged_run_config, "mapBMin", 0.0), 0.0),
+            b_max=_as_float(get(merged_run_config, "mapBMax", 1.0), 1.0),
+            b_steps=_as_int(get(merged_run_config, "mapBSteps", 30), 30),
+            a_index=a_index,
+            b_index=b_index,
+            a_linked_param_indices=a_linked,
+            b_linked_param_indices=b_linked,
+            max_period=max(_as_int(get(merged_run_config, "mapMaxPeriod", 8), 8), 1),
+            precision=_as_float(get(merged_run_config, "mapPrecision", 1e-4), 1e-4),
+            iterations=max(_as_int(get(merged_run_config, "mapIterations", 240), 240), 2),
+            base_params=copy(base_params),
+            divergence_cutoff=map_bailout_enabled ? map_cutoff_value : Inf,
+            lyapunov_enabled=true,
+            lyapunov_iterations=_as_int(get(merged_run_config, "mapLyapunovIterations", 0), 0),
+            lyapunov_transient=haskey(merged_run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(merged_run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+            lyapunov_perturbation=_as_float(get(merged_run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+            lyapunov_neutral_tolerance=_as_float(get(merged_run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+            min_crossing_time=_workbench_min_crossing_time(merged_run_config)
+        )
+        solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
+        grid_spec = _lyapunov_field_grid_cache_spec(
+            sys,
+            system_key,
+            resolved_options,
+            import_source,
+            base_params,
+            field_cfg;
+            run_config=merged_run_config,
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            solver=solver,
+            reltol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "reltol", 1e-8), 1e-8) : nothing,
+            abstol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8) : nothing
+        )
+        grid_expected = Dict{String, Any}(grid_spec["familyMetadata"])
+        grid_files = _matching_grid_cache_files(grid_expected; cache_type="grid", analysis_type="lyapunov_field")
+    elseif analysis_type == "basins"
+        x_index = sys isa ContinuousODE ? clamp(_as_int(get(merged_run_config, "basinsXIndex", 1), 1), 1, sys.dim) : 1
+        y_index = sys isa ContinuousODE ? clamp(_as_int(get(merged_run_config, "basinsYIndex", 2), 2), 1, sys.dim) : 2
+        basins_cfg = BasinsConfig(
+            bif_param=_as_float(get(merged_run_config, "basinsBifParam", base_params[param_index]), base_params[param_index]),
+            max_period=_as_int(get(merged_run_config, "basinsMaxPeriod", sys isa ContinuousODE ? 6 : 8), sys isa ContinuousODE ? 6 : 8),
+            precision=_as_float(get(merged_run_config, "basinsPrecision", sys isa ContinuousODE ? 1e-3 : 1e-4), sys isa ContinuousODE ? 1e-3 : 1e-4),
+            iterations=_as_int(get(merged_run_config, "bfIterations", sys isa ContinuousODE ? 120 : 260), sys isa ContinuousODE ? 120 : 260),
+            x_min=_as_float(get(merged_run_config, "gridXMin", -2.0), -2.0),
+            x_max=_as_float(get(merged_run_config, "gridXMax", 2.0), 2.0),
+            x_steps=_as_int(get(merged_run_config, "gridXSteps", 40), 40),
+            y_min=_as_float(get(merged_run_config, "gridYMin", -2.0), -2.0),
+            y_max=_as_float(get(merged_run_config, "gridYMax", 2.0), 2.0),
+            y_steps=_as_int(get(merged_run_config, "gridYSteps", 40), 40),
+            fixed_params=copy(base_params),
+            param_index=param_index,
+            min_crossing_time=_workbench_min_crossing_time(merged_run_config),
+            x_index=x_index,
+            y_index=y_index,
+            ic_template=sys isa ContinuousODE ? copy(sys.default_initial_state) : Float64[]
+        )
+        solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
+        grid_spec = _basins_grid_cache_spec(
+            sys,
+            system_key,
+            resolved_options,
+            import_source,
+            base_params,
+            basins_cfg;
+            run_config=merged_run_config,
+            solver=solver,
+            reltol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "reltol", 1e-8), 1e-8) : nothing,
+            abstol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8) : nothing
+        )
+        grid_expected = Dict{String, Any}(grid_spec["familyMetadata"])
+        grid_files = _matching_grid_cache_files(grid_expected; cache_type="grid", analysis_type="basins")
+    end
+
+    return Dict(
+        "resultFiles" => [result_file],
+        "skeletonFiles" => _matching_skeleton_cache_files(skeleton_expected),
+        "skeletonExpected" => skeleton_expected,
+        "gridFiles" => grid_files,
+        "gridExpected" => grid_expected
+    )
+end
+
+function _clear_workbench_cache(payload::Dict{String, Any}; scope::AbstractString="matching")
+    if scope == "all"
+        result_files = _workbench_cache_files(_workbench_result_dir())
+        skeleton_files = _workbench_cache_files(_workbench_skeleton_cache_dir())
+        grid_files = _workbench_cache_files(_workbench_grid_cache_dir())
+    elseif scope == "matching"
+        targets = _matching_workbench_cache_targets(payload)
+        result_files = get(targets, "resultFiles", String[])
+        skeleton_files = get(targets, "skeletonFiles", String[])
+        grid_files = get(targets, "gridFiles", String[])
+    else
+        error("Unknown cache clear scope '$scope'.")
+    end
+
+    removed_results = _remove_files(result_files)
+    removed_skeletons = _remove_files(skeleton_files)
+    removed_grids = _remove_files(grid_files)
+    return Dict(
+        "scope" => String(scope),
+        "removedResultFiles" => removed_results,
+        "removedSkeletonFiles" => removed_skeletons,
+        "removedGridFiles" => removed_grids,
+        "removedResultCount" => length(removed_results),
+        "removedSkeletonCount" => length(removed_skeletons),
+        "removedGridCount" => length(removed_grids),
+        "removedCount" => length(removed_results) + length(removed_skeletons) + length(removed_grids)
+    )
+end
+
+function _branch_entries_for_snapshot(branches::Vector{BranchResult},
+                                      snapshot_id::String,
+                                      source::String,
+                                      config::ContinuationConfig;
+                                      system::Union{Nothing, DynamicalSystem}=nothing,
+                                      base_params::Union{Nothing, AbstractVector}=nothing,
+                                      solver=nothing,
+                                      reltol::Float64=1e-8,
+                                      abstol::Float64=1e-8,
+                                      trim_to_minimal_period::Bool=false,
+                                      diagnostic_max_points::Int=0)
+    entries = WorkbenchBranchEntry[]
+    for branch in branches
+        branch_for_entry = branch
+        trim_diag = nothing
+        # Trimming period-N branches to their minimal period drops lower-period
+        # alias segments (and can drop a whole branch). It is opt-in for plain
+        # continuation so the default render shows the full continued curve; the
+        # atlas path uses its own `_atlas_branch_entries_for_snapshot`. `system`
+        # and `base_params` are still required for branch diagnostics below, so
+        # gate the trim on its own flag rather than on their presence.
+        if trim_to_minimal_period && !isnothing(system) && !isnothing(base_params)
+            diag_ref = Ref{Any}(nothing)
+            trimmed = if system isa ContinuousODE
+                _trim_branch_to_period(
+                    system,
+                    branch,
+                    base_params,
+                    config.linked_param_indices;
+                    solver=isnothing(solver) ? Tsit5() : solver,
+                    reltol=reltol,
+                    abstol=abstol,
+                    trim_diagnostics=diag_ref
+                )
+            else
+                _trim_branch_to_period(
+                    system,
+                    branch,
+                    base_params,
+                    config.linked_param_indices;
+                    trim_diagnostics=diag_ref
+                )
+            end
+            trim_diag = diag_ref[]
+            isnothing(trimmed) && continue
+            branch_for_entry = trimmed
+        end
+        metadata = _branch_metadata_with_defaults(
+            branch_for_entry;
+            source=source,
+            snapshot_id=snapshot_id,
+            generation=source == "initial" ? 0 : 1,
+            config=config,
+            metadata=Dict("period" => branch_for_entry.period, "minimalPeriodTrim" => trim_diag),
+            system=system,
+            base_params=base_params,
+            linked_param_indices=config.linked_param_indices,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            diagnostic_max_points=diagnostic_max_points
+        )
+        push!(entries, _branch_entry(branch_for_entry; source=source, metadata=metadata))
+    end
+    return entries
+end
+
+function _atlas_branch_entries_for_snapshot(result::AtlasResult, snapshot_id::String,
+                                            config::ContinuationConfig,
+                                            sys::DynamicalSystem,
+                                            base_params::Vector{Float64};
+                                            solver=nothing,
+                                            reltol::Float64=1e-8,
+                                            abstol::Float64=1e-8,
+                                            diagnostic_max_points::Int=0)
+    window_lookup = Dict(window.id => window for window in result.windows)
+    entries = WorkbenchBranchEntry[]
+    for record in result.branch_records
+        # Drop the lower-period stretch from every Pᴺ branch: continuation traces a
+        # `Fᴺ(x) = x` curve, which also passes through every Pᵈ orbit (d | N), so a
+        # period-N atlas branch can drift onto a period-1/period-2 curve at the
+        # window edges. Without trimming, the spurious tail renders on top of the
+        # genuine lower-period branch with the wrong color (e.g. blue P2 painting
+        # over the green P1 fixed-point line). `_trim_branch_to_period` returns
+        # `nothing` when the entire branch is a lower-period alias — in which case
+        # we drop it entirely.
+        trim_diag_ref = Ref{Any}(nothing)
+        trimmed = if sys isa ContinuousODE
+            _trim_branch_to_period(sys, record.branch, base_params,
+                                   copy(config.linked_param_indices);
+                                   solver=solver, reltol=reltol, abstol=abstol,
+                                   trim_diagnostics=trim_diag_ref)
+        else
+            _trim_branch_to_period(sys, record.branch, base_params,
+                                   copy(config.linked_param_indices);
+                                   trim_diagnostics=trim_diag_ref)
+        end
+        isnothing(trimmed) && continue
+        branch = trimmed
+        source = _as_string(get(record.diagnostics, "source", "atlas-initial"), "atlas-initial")
+        window = get(window_lookup, record.window_id, nothing)
+        metadata = _branch_metadata_with_defaults(
+            branch;
+            source=source,
+            snapshot_id=snapshot_id,
+            generation=0,
+            config=config,
+            metadata=merge(copy(record.diagnostics), Dict(
+                "period" => branch.period,
+                "windowId" => record.window_id,
+                "coverageScore" => record.coverage_score,
+                "seedParam" => record.seed_param,
+                "reconConfidence" => isnothing(window) ? nothing : window.mean_confidence,
+                "attemptId" => get(record.diagnostics, "attemptIndex", nothing),
+                "minimalPeriodTrim" => trim_diag_ref[]
+            )),
+            system=sys,
+            base_params=base_params,
+            linked_param_indices=config.linked_param_indices,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            diagnostic_max_points=diagnostic_max_points
+        )
+        push!(entries, _branch_entry(branch; source=source, metadata=metadata))
+    end
+    return entries
+end
+
+function _discrete_candidate_branches(sys::DiscreteMap, cont_config::ContinuationConfig, period::Int,
+                                      skeleton_param::Float64,
+                                      base_params::Vector{Float64};
+                                      analysis_type::AbstractString="atlas",
+                                      system_key::AbstractString="",
+                                      system_options::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                      import_source::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                      run_config::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                      search_min::Vector{Float64},
+                                      search_max::Vector{Float64},
+                                      n_initial::Int,
+                                      tol::Float64,
+                                      max_iter::Int,
+                                      initial_point::Union{Nothing, AbstractVector}=nothing,
+                                      threaded_skeleton::Bool=false,
+                                      threaded_branches::Bool=false)
+    local_params = _inject_param(base_params, cont_config.param_index, skeleton_param)
+    seed_points = isnothing(initial_point) ? nothing : [collect(Float64, initial_point)]
+    cache_info = _workbench_skeleton_cache_payload(
+        system_key,
+        system_options,
+        import_source,
+        base_params,
+        Dict{String, Any}(String(k) => _plain(v) for (k, v) in pairs(run_config)),
+        [period],
+        skeleton_param;
+        analysis_type=analysis_type,
+        search_min=search_min,
+        search_max=search_max,
+        seed_points=seed_points,
+        initial_point=initial_point,
+        n_initial=n_initial,
+        tol=tol,
+        max_iter=max_iter,
+        threaded=threaded_skeleton
+    )
+    seeds = find_periodic_skeleton(
+        sys,
+        [period],
+        skeleton_param;
+        n_initial=n_initial,
+        search_min=search_min,
+        search_max=search_max,
+        seed_points=seed_points,
+        params=local_params,
+        param_index=cont_config.param_index,
+        tol=tol,
+        max_iter=max_iter,
+        threaded=threaded_skeleton,
+        cache_file=get(cache_info, "file", nothing),
+        cache_metadata=get(cache_info, "metadata", Dict{String, Any}()),
+        cache_enabled=get(cache_info, "enabled", true)
+    )
+
+    if threaded_branches && Threads.nthreads() > 1 && length(seeds) > 1
+        tasks = map(seeds) do seed
+            Threads.@spawn continuation_branch(sys, cont_config, period; initial_point=seed.point, params=local_params)
+        end
+        return fetch.(tasks)
+    end
+
+    [continuation_branch(sys, cont_config, period; initial_point=seed.point, params=local_params) for seed in seeds]
+end
+
+function _discrete_period_branches(sys::DiscreteMap,
+                                   cont_config::ContinuationConfig,
+                                   period::Int,
+                                   skeleton_params::Vector{Float64},
+                                   base_params::Vector{Float64},
+                                   run_config::Dict{String, Any};
+                                   analysis_type::AbstractString="atlas",
+                                   system_key::AbstractString="",
+                                   system_options::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                   import_source::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
+                                   search_min::Vector{Float64},
+                                   search_max::Vector{Float64},
+                                   n_initial::Int,
+                                   tol::Float64,
+                                   max_iter::Int,
+                                   max_branches_per_period::Int,
+                                   signature_param_tol::Float64,
+                                   signature_state_tol::Float64,
+                                   initial_point::Union{Nothing, AbstractVector}=nothing,
+                                   threaded_skeleton::Bool=false,
+                                   threaded_branches::Bool=false)
+    candidate_sets = Vector{Vector{BranchResult}}()
+
+    for batch in _batch_periods([period], skeleton_params, run_config)
+        for skeleton_param in batch.skeletons
+            push!(candidate_sets, _discrete_candidate_branches(
+                sys,
+                cont_config,
+                period,
+                float(skeleton_param),
+                base_params;
+                analysis_type=analysis_type,
+                system_key=system_key,
+                system_options=system_options,
+                import_source=import_source,
+                run_config=run_config,
+                search_min=search_min,
+                search_max=search_max,
+                n_initial=n_initial,
+                tol=tol,
+                max_iter=max_iter,
+                initial_point=initial_point,
+                threaded_skeleton=threaded_skeleton,
+                threaded_branches=threaded_branches
+            ))
+        end
+    end
+
+    return _collect_distinct_period_branches(
+        candidate_sets,
+        max_branches_per_period,
+        signature_param_tol,
+        signature_state_tol
+    )
+end
+
+function _run_continuation_analysis(sys::DynamicalSystem,
+                                    system_key::AbstractString,
+                                    system_options::AbstractDict{<:AbstractString, <:Any},
+                                    spec::Dict{String, Any},
+                                    import_source::AbstractDict{<:AbstractString, <:Any},
+                                    base_params::Vector{Float64},
+                                    run_config::Dict{String, Any};
+                                    log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    cont_config = ContinuationConfig(
+        p_min=_as_float(get(run_config, "paramMin", 0.0), 0.0),
+        p_max=_as_float(get(run_config, "paramMax", 1.0), 1.0),
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=_as_int(get(run_config, "detectBifurcation", 1), 1),
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    periods = sort(unique(_as_int_vector(get(run_config, "periods", [1, 2]), [1, 2])))
+    skeleton_params = sort(unique(_as_float_vector(get(run_config, "skeletonParams", [base_params[param_index]]), [base_params[param_index]])))
+    isempty(periods) && error("Choose at least one period for continuation.")
+    isempty(skeleton_params) && error("Provide at least one skeleton parameter value.")
+
+    search_min, search_max = if sys isa ContinuousODE
+        explicit_min, explicit_max = _explicit_search_bounds(run_config)
+        if isnothing(explicit_min)
+            _as_float_vector(get(run_config, "searchMin", fill(-3.0, state_dim(sys))), fill(-3.0, state_dim(sys))),
+            _as_float_vector(get(run_config, "searchMax", fill(3.0, state_dim(sys))), fill(3.0, state_dim(sys)))
+        else
+            explicit_min, explicit_max
+        end
+    else
+        _derive_search_bounds(sys, run_config)
+    end
+    solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) : nothing
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+
+    branches = if sys isa ContinuousODE
+        continuation_branches(
+            sys,
+            cont_config,
+            periods;
+            skeleton_params=skeleton_params,
+            params=_inject_param(base_params, cont_config.param_index, first(skeleton_params), cont_config.linked_param_indices),
+            search_min=search_min,
+            search_max=search_max,
+            n_initial=_as_int(get(run_config, "nInitial", 6), 6),
+            tol=_as_float(get(run_config, "tol", 1e-6), 1e-6),
+            max_iter=_as_int(get(run_config, "maxIter", 30), 30),
+            fd_step=_as_float(get(run_config, "fdStep", 1e-6), 1e-6),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            max_branches_per_period=_as_int(get(run_config, "maxBranchesPerPeriod", 4), 4),
+            reuse_neighbor_seeds=_as_bool(get(run_config, "reuseNeighborSeeds", true), true),
+            signature_param_tol=_as_float(get(run_config, "signatureParamTol", 1e-2), 1e-2),
+            signature_state_tol=_as_float(get(run_config, "signatureStateTol", 0.75), 0.75),
+            initial_point=copy(initial_point),
+            threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+            skeleton_cache_resolver=_workbench_skeleton_cache_resolver("continuation", system_key, system_options, import_source, base_params, run_config),
+            on_error=isnothing(log) ? nothing : (msg -> log("WARNING: $(msg)"))
+        )
+    else
+        reduce(vcat, [
+            _discrete_period_branches(
+                sys,
+                cont_config,
+                period,
+                skeleton_params,
+                base_params,
+                run_config;
+                analysis_type="continuation",
+                system_key=system_key,
+                system_options=system_options,
+                import_source=import_source,
+                search_min=search_min,
+                search_max=search_max,
+                n_initial=_as_int(get(run_config, "nInitial", 10), 10),
+                tol=_as_float(get(run_config, "tol", 1e-10), 1e-10),
+                max_iter=_as_int(get(run_config, "maxIter", 50), 50),
+                max_branches_per_period=_as_int(get(run_config, "maxBranchesPerPeriod", 4), 4),
+                signature_param_tol=_as_float(get(run_config, "signatureParamTol", 1e-2), 1e-2),
+                signature_state_tol=_as_float(get(run_config, "signatureStateTol", 0.5), 0.5),
+                initial_point=copy(initial_point),
+                threaded_skeleton=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+                threaded_branches=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1)
+            )
+            for period in periods
+        ]; init=BranchResult[])
+    end
+
+    snapshot_id = string(uuid4())
+    entries = _branch_entries_for_snapshot(
+        branches,
+        snapshot_id,
+        "initial",
+        cont_config;
+        system=sys,
+        base_params=base_params,
+        solver=solver,
+        reltol=reltol,
+        abstol=abstol,
+        trim_to_minimal_period=_as_bool(get(run_config, "trimToMinimalPeriod", false), false),
+        diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config)
+    )
+    snapshot = WorkbenchSnapshot(snapshot_id, "Initial continuation", entries, now(), Dict{String, Any}[])
+    return Dict(
+        "cont_config" => cont_config,
+        "search_min" => search_min,
+        "search_max" => search_max,
+        "periods" => periods,
+        "skeleton_params" => skeleton_params
+    ), snapshot
+end
+
+function _run_atlas_analysis(sys::DynamicalSystem,
+                             system_key::AbstractString,
+                             system_options::AbstractDict{<:AbstractString, <:Any},
+                             spec::Dict{String, Any},
+                             import_source::AbstractDict{<:AbstractString, <:Any},
+                             base_params::Vector{Float64},
+                             run_config::Dict{String, Any};
+                             log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    !isnothing(log) && log("Atlas analysis started: bifurcation parameter index=$(param_index), parameter window=[$(_as_float(get(run_config, "paramMin", 0.0), 0.0)), $(_as_float(get(run_config, "paramMax", 1.0), 1.0))]")
+
+    # Auto-scale brute-force resolution to the highest requested period.
+    # Hénon's period-N stable windows shrink ~1/N² along the cascade, so we need
+    # roughly 30 × max_period samples to resolve narrow windows like P16. Users
+    # who explicitly request more keep their value; users who'd otherwise miss the
+    # high-period windows get a friendly auto-bump and a log notice.
+    user_bf_steps = _as_int(get(run_config, "bfSteps", 160), 160)
+    requested_periods = sort(unique(_as_int_vector(get(run_config, "periods", [1, 2]), [1, 2])))
+    max_requested_period = isempty(requested_periods) ?
+        _as_int(get(run_config, "atlasMaxPeriod", 4), 4) : maximum(requested_periods)
+    recommended_bf_steps = max(160, 30 * max_requested_period)
+    auto_bf_steps = max(user_bf_steps, recommended_bf_steps)
+    if !isnothing(log) && auto_bf_steps > user_bf_steps
+        log("Atlas auto-scaled brute-force steps $(user_bf_steps) → $(auto_bf_steps) for max requested period $(max_requested_period) (high-period windows can be narrower than the brute-force step).")
+    end
+
+    bf_config = BruteForceConfig(
+        param_min=_as_float(get(run_config, "paramMin", 0.0), 0.0),
+        param_max=_as_float(get(run_config, "paramMax", 1.0), 1.0),
+        param_steps=auto_bf_steps,
+        iterations=_as_int(get(run_config, "bfIterations", 260), 260),
+        transient=_as_int(get(run_config, "bfTransient", 200), 200),
+        param_index=param_index,
+        fixed_params=copy(base_params),
+        linked_param_indices=linked_param_indices
+    )
+    cont_config = ContinuationConfig(
+        p_min=bf_config.param_min,
+        p_max=bf_config.param_max,
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=_as_int(get(run_config, "detectBifurcation", 1), 1),
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    periods = sort(unique(_as_int_vector(get(run_config, "periods", [1, 2]), [1, 2])))
+    isempty(periods) && error("Choose at least one period for atlas recovery.")
+
+    atlas_config = AtlasConfig(
+        max_period=_as_int(get(run_config, "atlasMaxPeriod", maximum(periods)), maximum(periods)),
+        periods=copy(periods),
+        brute_force=bf_config,
+        continuation=cont_config,
+        recon_steps=max(
+            _as_int(get(run_config, "atlasReconSteps", max(24, ceil(Int, bf_config.param_steps / 2))), max(24, ceil(Int, bf_config.param_steps / 2))),
+            recommended_bf_steps  # ensure atlas recon resolves narrow high-period windows
+        ),
+        recon_precision=_as_float(get(run_config, "atlasReconPrecision", sys isa ContinuousODE ? 1e-3 : 1e-4), sys isa ContinuousODE ? 1e-3 : 1e-4),
+        adaptive_recon=_as_bool(get(run_config, "atlasAdaptiveRecon", false), false),
+        adaptive_recon_max_samples=_as_int(get(run_config, "atlasAdaptiveReconMaxSamples", 24), 24),
+        adaptive_recon_max_depth=_as_int(get(run_config, "atlasAdaptiveReconMaxDepth", 1), 1),
+        adaptive_recon_confidence_threshold=_as_float(get(run_config, "atlasAdaptiveReconConfidenceThreshold", 0.35), 0.35),
+        adaptive_recon_closure_gradient_factor=_as_float(get(run_config, "atlasAdaptiveReconClosureGradientFactor", 0.75), 0.75),
+        window_min_support=_as_int(get(run_config, "atlasWindowMinSupport", 3), 3),
+        window_merge_gap=_as_int(get(run_config, "atlasWindowMergeGap", 1), 1),
+        seed_points_per_window=_as_int(get(run_config, "atlasSeedPointsPerWindow", 4), 4),
+        seed_box_padding=_as_float(get(run_config, "atlasSeedBoxPadding", 0.15), 0.15),
+        skeleton_retry_budget=_as_int(get(run_config, "atlasSkeletonRetryBudget", 3), 3),
+        continuation_retry_budget=_as_int(get(run_config, "atlasContinuationRetryBudget", 3), 3),
+        max_refinement_depth=_as_int(get(run_config, "atlasMaxRefinementDepth", 2), 2),
+        max_total_windows=_as_int(get(run_config, "atlasMaxTotalWindows", 64), 64),
+        max_total_branches=_as_int(get(run_config, "atlasMaxTotalBranches", 128), 128),
+        coverage_threshold=_as_float(get(run_config, "atlasCoverageThreshold", 0.75), 0.75),
+        branch_switching=_as_bool(get(run_config, "atlasBranchSwitching", false), false),
+        branch_switching_max_special_points=_as_int(get(run_config, "atlasBranchSwitchingMaxSpecialPoints", 4), 4),
+        branch_switching_max_branches=_as_int(get(run_config, "atlasBranchSwitchingMaxBranches", 4), 4),
+        branch_switching_window_fraction=_as_float(get(run_config, "atlasBranchSwitchingWindowFraction", 0.08), 0.08),
+        branch_switching_perturbation_scale=_as_float(get(run_config, "atlasBranchSwitchingPerturbationScale", 1e-3), 1e-3),
+        branch_switching_max_steps=_as_int(get(run_config, "atlasBranchSwitchingMaxSteps", 120), 120),
+        branch_switching_max_seed_candidates=_as_int(get(run_config, "atlasBranchSwitchingMaxSeedCandidates", 6), 6),
+        reuse_neighbor_seeds=_as_bool(get(run_config, "reuseNeighborSeeds", false), false),
+        neighbor_seed_max_entries=_as_int(get(run_config, "atlasNeighborSeedMaxEntries", 64), 64),
+        neighbor_seed_max_distance_fraction=_as_float(get(run_config, "atlasNeighborSeedMaxDistanceFraction", 0.15), 0.15),
+        neighbor_seed_max_points=_as_int(get(run_config, "atlasNeighborSeedMaxPoints", 8), 8),
+        threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        cache_enabled=_as_bool(get(run_config, "fileCache", true), true),
+        time_budget_s=haskey(run_config, "atlasTimeBudget") ? _as_float(run_config["atlasTimeBudget"]) : nothing,
+        reseed=ReseedConfig(
+            enabled=_as_bool(get(run_config, "reseedEnabled", true), true),
+            max_attempts=_as_int(get(run_config, "reseedMaxAttempts", 3), 3),
+            n_skeleton_initial=_as_int(get(run_config, "reseedSkeletonInitial", 10), 10)
+        )
+    )
+
+    solver_obj = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) : nothing
+    started_ns = time_ns()
+    atlas_result = if sys isa ContinuousODE
+        continuation_atlas(
+            sys,
+            atlas_config;
+            initial_point=copy(initial_point),
+            params=copy(base_params),
+            solver=solver_obj,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+            min_crossing_time=_as_float(get(run_config, "minCrossingTime", 1e-6), 1e-6),
+            log=log,
+            cache_enabled=atlas_config.cache_enabled
+        )
+    else
+        continuation_atlas(
+            sys,
+            atlas_config;
+            initial_point=copy(initial_point),
+            params=copy(base_params),
+            log=log,
+            cache_enabled=atlas_config.cache_enabled
+        )
+    end
+    !isnothing(log) && log("Atlas analysis complete: $(length(atlas_result.branch_records)) branch record(s), $(length(atlas_result.windows)) window(s), $(length(atlas_result.gaps)) gap(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+
+    search_min, search_max = if sys isa ContinuousODE
+        explicit_min, explicit_max = _explicit_search_bounds(run_config)
+        isnothing(explicit_min) ? _derive_search_bounds(sys, atlas_result.brute_force) : (explicit_min, explicit_max)
+    else
+        _derive_search_bounds(sys, run_config)
+    end
+
+    snapshot_id = string(uuid4())
+    entries = _atlas_branch_entries_for_snapshot(
+        atlas_result, snapshot_id, cont_config, sys, base_params;
+        solver=solver_obj,
+        reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+        abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+        diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config)
+    )
+    snapshot = WorkbenchSnapshot(snapshot_id, "Initial atlas", entries, now(), Dict{String, Any}[])
+    return Dict(
+        "brute_force" => atlas_result.brute_force,
+        "atlas_result" => atlas_result,
+        "cont_config" => cont_config,
+        "search_min" => search_min,
+        "search_max" => search_max,
+        "periods" => periods,
+        "coverage_summary" => atlas_result.coverage_summary,
+        "diagnostics" => atlas_result.diagnostics
+    ), snapshot
+end
+
+function _run_bruteforce_analysis(sys::DynamicalSystem,
+                                  system_key::AbstractString,
+                                  system_options::AbstractDict{<:AbstractString, <:Any},
+                                  import_source::AbstractDict{<:AbstractString, <:Any},
+                                  base_params::Vector{Float64},
+                                  run_config::Dict{String, Any};
+                                  log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    !isnothing(log) && log("Brute-force analysis started: bifurcation parameter index=$(param_index), parameter window=[$(_as_float(get(run_config, "paramMin", 0.0), 0.0)), $(_as_float(get(run_config, "paramMax", 1.0), 1.0))]")
+    bf_config = BruteForceConfig(
+        param_min=_as_float(get(run_config, "paramMin", 0.0), 0.0),
+        param_max=_as_float(get(run_config, "paramMax", 1.0), 1.0),
+        param_steps=_as_int(get(run_config, "bfSteps", 160), 160),
+        iterations=_as_int(get(run_config, "bfIterations", 260), 260),
+        transient=_as_int(get(run_config, "bfTransient", 200), 200),
+        param_index=param_index,
+        fixed_params=copy(base_params),
+        linked_param_indices=linked_param_indices,
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    !isempty(linked_param_indices) && !isnothing(log) && log("Linked brute-force sweep parameters: $(String.(sys.param_names[linked_param_indices]))")
+    started_ns = time_ns()
+    result, diagnostics = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        cache_spec = _brute_force_grid_cache_spec(
+            sys,
+            system_key,
+            system_options,
+            import_source,
+            base_params,
+            bf_config;
+            run_config=run_config,
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol
+        )
+        _cached_brute_force_diagram(
+            sys,
+            bf_config,
+            cache_spec;
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            log=log
+        )
+    else
+        cache_spec = _brute_force_grid_cache_spec(sys, system_key, system_options, import_source, base_params, bf_config; run_config=run_config, initial_point=copy(initial_point))
+        _cached_brute_force_diagram(sys, bf_config, cache_spec; initial_point=copy(initial_point), log=log)
+    end
+    !isnothing(log) && log("Brute-force analysis complete: $(length(result.params)) recorded points in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("brute_force" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
+end
+
+function _run_bruteforce_analysis(sys::DynamicalSystem, base_params::Vector{Float64}, run_config::Dict{String, Any};
+                                  log::Union{Nothing, Function}=nothing)
+    return _run_bruteforce_analysis(sys, "ad_hoc:$(replace(sys.name, ' ' => '_'))", Dict{String, Any}(), Dict{String, Any}(), base_params, run_config; log=log)
+end
+
+function _run_lyapunov_analysis(sys::DynamicalSystem,
+                                base_params::Vector{Float64},
+                                run_config::Dict{String, Any};
+                                log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    divergence_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
+    raw_cutoff = get(run_config, "mapAmplitudeCutoff", nothing)
+    parsed_cutoff = try
+        isnothing(raw_cutoff) ? 500.0 : _as_float(raw_cutoff, 500.0)
+    catch
+        500.0
+    end
+    divergence_cutoff = divergence_enabled && isfinite(parsed_cutoff) && parsed_cutoff > 0.0 ? parsed_cutoff : Inf
+    cfg = LyapunovConfig(
+        param_min=_as_float(get(run_config, "paramMin", 0.0), 0.0),
+        param_max=_as_float(get(run_config, "paramMax", 1.0), 1.0),
+        param_steps=_as_int(get(run_config, "lyapunovSteps", 160), 160),
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        fixed_params=copy(base_params),
+        transient=_as_int(get(run_config, "lyapunovTransient", 180), 180),
+        iterations=_as_int(get(run_config, "lyapunovIterations", 240), 240),
+        perturbation=_as_float(get(run_config, "lyapunovPerturbation", 1e-8), 1e-8),
+        neutral_tolerance=_as_float(get(run_config, "lyapunovNeutralTolerance", 1e-3), 1e-3),
+        divergence_cutoff=haskey(run_config, "lyapunovDivergenceCutoff") && !isnothing(get(run_config, "lyapunovDivergenceCutoff", nothing)) ?
+            _as_float(get(run_config, "lyapunovDivergenceCutoff", nothing), divergence_cutoff) : divergence_cutoff,
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    !isnothing(log) && log("Lyapunov analysis started: parameter index=$(param_index), samples=$(cfg.param_steps + 1), iterations=$(cfg.iterations), transient=$(cfg.transient)")
+    !isempty(linked_param_indices) && !isnothing(log) && log("Linked Lyapunov sweep parameters: $(String.(sys.param_names[linked_param_indices]))")
+    started_ns = time_ns()
+    result = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        lyapunov_diagram(
+            sys,
+            cfg;
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        )
+    else
+        initial_point = hasproperty(sys, :default_initial_state) ? getproperty(sys, :default_initial_state) : zeros(Float64, sys.dim)
+        lyapunov_diagram(sys, cfg; initial_point=collect(Float64, initial_point))
+    end
+    !isnothing(log) && log("Lyapunov analysis complete: $(length(result.params)) samples in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("lyapunov_diagram" => result), nothing
+end
+
+function _run_lyapunov_field_analysis(sys::DynamicalSystem,
+                                      system_key::AbstractString,
+                                      system_options::AbstractDict{<:AbstractString, <:Any},
+                                      import_source::AbstractDict{<:AbstractString, <:Any},
+                                      base_params::Vector{Float64},
+                                      run_config::Dict{String, Any};
+                                      log::Union{Nothing, Function}=nothing)
+    length(sys.param_names) >= 2 || error("Lyapunov fields require a system with at least two parameters.")
+    a_param = Symbol(_as_string(get(run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+    b_param = Symbol(_as_string(get(run_config, "mapBParam", length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))), length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))))
+    a_index = something(findfirst(==(a_param), sys.param_names), 1)
+    b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+    a_index != b_index || error("Choose two distinct parameter axes for the Lyapunov field.")
+    a_linked = _resolve_map_linked_param_indices(sys, run_config, "mapALinkedParams", a_index, b_index)
+    b_linked = _resolve_map_linked_param_indices(sys, run_config, "mapBLinkedParams", b_index, a_index)
+    isempty(intersect(a_linked, b_linked)) || error("A linked Lyapunov-field parameter cannot also be linked to the other axis.")
+    map_bailout_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
+    raw_map_cutoff = get(run_config, "mapAmplitudeCutoff", nothing)
+    parsed_map_cutoff = try
+        isnothing(raw_map_cutoff) ? 500.0 : _as_float(raw_map_cutoff, 500.0)
+    catch
+        500.0
+    end
+    map_cutoff_value = isfinite(parsed_map_cutoff) && parsed_map_cutoff > 0.0 ? parsed_map_cutoff : 500.0
+    map_divergence_cutoff = map_bailout_enabled ? map_cutoff_value : Inf
+    raw_map_initial_point = get(run_config, "mapInitialPoint", nothing)
+    map_initial_point = if isnothing(raw_map_initial_point)
+        sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing
+    else
+        parsed = _as_float_vector(raw_map_initial_point, Float64[])
+        isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
+    end
+    cfg = BifurcationMapConfig(
+        a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
+        a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
+        a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
+        b_min=_as_float(get(run_config, "mapBMin", 0.0), 0.0),
+        b_max=_as_float(get(run_config, "mapBMax", 1.0), 1.0),
+        b_steps=_as_int(get(run_config, "mapBSteps", 30), 30),
+        a_index=a_index,
+        b_index=b_index,
+        a_linked_param_indices=a_linked,
+        b_linked_param_indices=b_linked,
+        max_period=max(_as_int(get(run_config, "mapMaxPeriod", 8), 8), 1),
+        precision=_as_float(get(run_config, "mapPrecision", 1e-4), 1e-4),
+        iterations=max(_as_int(get(run_config, "mapIterations", 240), 240), 2),
+        base_params=copy(base_params),
+        divergence_cutoff=map_divergence_cutoff,
+        lyapunov_enabled=true,
+        lyapunov_iterations=_as_int(get(run_config, "mapLyapunovIterations", 0), 0),
+        lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+        lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+        lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    _validate_direct_lyapunov_field_config(cfg)
+    !isnothing(log) && log("Lyapunov field started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), iterations=$(_map_lyapunov_iterations(cfg)), transient=$(_map_lyapunov_transient(cfg))")
+    started_ns = time_ns()
+    result, diagnostics = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        cache_spec = _lyapunov_field_grid_cache_spec(
+            sys,
+            system_key,
+            system_options,
+            import_source,
+            base_params,
+            cfg;
+            run_config=run_config,
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol
+        )
+        _grid_cached_lyapunov_field(
+            sys,
+            cfg,
+            cache_spec;
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            log=log
+        )
+    else
+        cache_spec = _lyapunov_field_grid_cache_spec(
+            sys,
+            system_key,
+            system_options,
+            import_source,
+            base_params,
+            cfg;
+            run_config=run_config,
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point)
+        )
+        _grid_cached_lyapunov_field(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), log=log)
+    end
+    !isnothing(log) && log("Lyapunov field complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("lyapunov_field" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
+end
+
+function _run_codim2_analysis(sys::DynamicalSystem,
+                              system_key::AbstractString,
+                              system_options::AbstractDict{<:AbstractString, <:Any},
+                              import_source::AbstractDict{<:AbstractString, <:Any},
+                              base_params::Vector{Float64},
+                              run_config::Dict{String, Any};
+                              log::Union{Nothing, Function}=nothing)
+    length(sys.param_names) >= 2 || error("Codim-2 curves require a system with at least two parameters.")
+
+    map_data, _ = _run_bifurcation_map_analysis(sys, system_key, system_options, import_source, base_params, run_config; log=log)
+    map_result = map_data["bifurcation_map"]
+
+    a_param = Symbol(_as_string(get(run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+    b_param = Symbol(_as_string(get(run_config, "mapBParam", length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))), length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))))
+    a_index = something(findfirst(==(a_param), sys.param_names), 1)
+    b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+    a_index != b_index || error("Choose two distinct parameter axes for codim-2 tracing.")
+    a_linked = _resolve_map_linked_param_indices(sys, run_config, "mapALinkedParams", a_index, b_index)
+    b_linked = _resolve_map_linked_param_indices(sys, run_config, "mapBLinkedParams", b_index, a_index)
+    isempty(intersect(a_linked, b_linked)) || error("A linked codim-2 parameter cannot also be linked to the other axis.")
+
+    cont_config = ContinuationConfig(
+        p_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
+        p_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=_as_int(get(run_config, "detectBifurcation", 1), 1),
+        param_index=a_index,
+        linked_param_indices=a_linked,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    periods = sort(unique(_as_int_vector(get(run_config, "codim2Periods", [1]), [1])))
+    isempty(periods) && error("Choose at least one period for codim-2 tracing.")
+
+    tracking_tolerance = haskey(run_config, "codim2TrackingTolerance") && !isnothing(get(run_config, "codim2TrackingTolerance", nothing)) ?
+        _as_float(get(run_config, "codim2TrackingTolerance", nothing), 0.0) : nothing
+    anchor_second = haskey(run_config, "codim2AnchorSecond") && !isnothing(get(run_config, "codim2AnchorSecond", nothing)) ?
+        _as_float(get(run_config, "codim2AnchorSecond", nothing), 0.0) : nothing
+    cfg = Codim2Config(
+        continuation=cont_config,
+        second_min=_as_float(get(run_config, "mapBMin", 0.0), 0.0),
+        second_max=_as_float(get(run_config, "mapBMax", 1.0), 1.0),
+        second_steps=_as_int(get(run_config, "mapBSteps", 30), 30),
+        second_param_index=b_index,
+        second_linked_param_indices=b_linked,
+        fixed_params=copy(base_params),
+        bifurcation_kind=Symbol(_as_string(get(run_config, "codim2Kind", "pd"), "pd")),
+        endpoint_margin=_as_float(get(run_config, "codim2EndpointMargin", 0.0), 0.0),
+        tracking_tolerance=tracking_tolerance,
+        tracking_mode=Symbol(_as_string(get(run_config, "codim2TrackingMode", "nearest"), "nearest")),
+        anchor_second=anchor_second,
+        anchor_candidate_index=_as_int(get(run_config, "codim2AnchorCandidateIndex", 1), 1),
+        diagnostics_max_points=haskey(run_config, "codim2DiagnosticsMaxPoints") && !isnothing(get(run_config, "codim2DiagnosticsMaxPoints", nothing)) ?
+            _as_int(get(run_config, "codim2DiagnosticsMaxPoints", 200), 200) : 200,
+        fallback_to_stability_flips=_as_bool(get(run_config, "codim2FallbackToStabilityFlips", true), true),
+        threaded=_as_bool(get(run_config, "threaded", false), false)
+    )
+    !isnothing(log) && log("Codim-2 tracing started: periods=$(periods), primary=$(String(sys.param_names[a_index])), secondary=$(String(sys.param_names[b_index])), base_map=$(length(map_result.a_grid))x$(length(map_result.b_grid))")
+    started_ns = time_ns()
+    curves = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        [codim2_curve(
+            sys,
+            cfg,
+            period;
+            initial_point=copy(sys.default_initial_state),
+            params=copy(base_params),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol
+        ) for period in periods]
+    else
+        initial_point = hasproperty(sys, :default_initial_state) ? collect(Float64, getproperty(sys, :default_initial_state)) : zeros(Float64, sys.dim)
+        [codim2_curve(sys, cfg, period; initial_point=copy(initial_point), params=copy(base_params)) for period in periods]
+    end
+    !isnothing(log) && log("Codim-2 tracing complete: $(length(curves)) curve(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    diagnostics = Dict{String, Any}("curveCount" => length(curves))
+    merge!(diagnostics, _jsonish_dict(get(map_data, "diagnostics", Dict{String, Any}())))
+    return Dict(
+        "bifurcation_map" => map_result,
+        "codim2_curves" => curves,
+        "diagnostics" => diagnostics
+    ), nothing
+end
+
+function _run_power_spectrum_analysis(sys::ContinuousODE,
+                                      base_params::Vector{Float64},
+                                      run_config::Dict{String, Any};
+                                      log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    param_values = sort(unique(_as_float_vector(get(run_config, "spectrumParamValues", Float64[]), Float64[])))
+    isempty(param_values) && push!(param_values, base_params[param_index])
+    window_value = Symbol(_as_string(get(run_config, "spectrumWindow", "hann"), "hann"))
+    cfg = PowerSpectrumConfig(
+        time_start=_as_float(get(run_config, "spectrumTimeStart", 0.0), 0.0),
+        time_stop=_as_float(get(run_config, "spectrumTimeStop", 20.0), 20.0),
+        dt=_as_float(get(run_config, "spectrumDt", 0.01), 0.01),
+        tail_fraction=_as_float(get(run_config, "spectrumTailFraction", 0.6), 0.6),
+        window=window_value,
+        state_index=_as_int(get(run_config, "spectrumStateIndex", 1), 1),
+        maxiters=_as_int(get(run_config, "spectrumMaxIters", 10_000_000), 10_000_000)
+    )
+    !isnothing(log) && log("Power spectrum started: parameter index=$(param_index), values=$(param_values), dt=$(cfg.dt), window=$(cfg.window)")
+    started_ns = time_ns()
+    solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    results = PowerSpectrumResult[
+        power_spectrum(
+            sys,
+            cfg;
+            params=_inject_param(base_params, param_index, value, linked_param_indices),
+            initial_point=copy(sys.default_initial_state),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol
+        )
+        for value in param_values
+    ]
+    !isnothing(log) && log("Power spectrum complete: $(length(results)) spectrum run(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict(
+        "power_spectrum" => results,
+        "spectrum_param_name" => sys.param_names[param_index],
+        "spectrum_param_values" => param_values
+    ), nothing
+end
+
+function _run_skeleton_analysis(sys::DynamicalSystem,
+                                system_key::AbstractString,
+                                system_options::AbstractDict{<:AbstractString, <:Any},
+                                import_source::AbstractDict{<:AbstractString, <:Any},
+                                base_params::Vector{Float64},
+                                run_config::Dict{String, Any};
+                                log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    periods = sort(unique(_as_int_vector(get(run_config, "periods", [1, 2]), [1, 2])))
+    skeleton_param = _as_float(get(run_config, "skeletonParam", get(run_config, "skeletonParams", [base_params[param_index]]) isa AbstractVector ? first(get(run_config, "skeletonParams", [base_params[param_index]])) : base_params[param_index]), base_params[param_index])
+    search_min, search_max = _explicit_search_bounds(run_config)
+    if isnothing(search_min)
+        search_min = _as_float_vector(get(run_config, "searchMin", fill(-3.0, state_dim(sys))), fill(-3.0, state_dim(sys)))
+        search_max = _as_float_vector(get(run_config, "searchMax", fill(3.0, state_dim(sys))), fill(3.0, state_dim(sys)))
+    end
+    !isnothing(log) && log("Skeleton analysis started: periods=$(periods), skeleton parameter=$(skeleton_param)")
+    started_ns = time_ns()
+    solver_obj = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) : nothing
+    cache_info = _workbench_skeleton_cache_payload(
+        system_key,
+        system_options,
+        import_source,
+        base_params,
+        run_config,
+        periods,
+        skeleton_param;
+        analysis_type="skeleton",
+        search_min=search_min,
+        search_max=search_max,
+        n_initial=_as_int(get(run_config, "nInitial", 8), 8),
+        tol=_as_float(get(run_config, "tol", sys isa ContinuousODE ? 1e-8 : 1e-10), sys isa ContinuousODE ? 1e-8 : 1e-10),
+        max_iter=_as_int(get(run_config, "maxIter", sys isa ContinuousODE ? 40 : 50), sys isa ContinuousODE ? 40 : 50),
+        fd_step=sys isa ContinuousODE ? _as_float(get(run_config, "fdStep", 1e-6), 1e-6) : nothing,
+        solver_name=_workbench_solver_name(solver_obj),
+        reltol=sys isa ContinuousODE ? _as_float(get(run_config, "reltol", 1e-8), 1e-8) : nothing,
+        abstol=sys isa ContinuousODE ? _as_float(get(run_config, "abstol", 1e-8), 1e-8) : nothing,
+        min_crossing_time=sys isa ContinuousODE ? _as_float(get(run_config, "minCrossingTime", 1e-6), 1e-6) : nothing,
+        threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1)
+    )
+    results = if sys isa ContinuousODE
+        find_periodic_skeleton(
+            sys,
+            periods,
+            skeleton_param;
+            n_initial=_as_int(get(run_config, "nInitial", 8), 8),
+            search_min=search_min,
+            search_max=search_max,
+            params=base_params,
+            param_index=param_index,
+            linked_param_indices=linked_param_indices,
+            tol=_as_float(get(run_config, "tol", 1e-8), 1e-8),
+            max_iter=_as_int(get(run_config, "maxIter", 40), 40),
+            fd_step=_as_float(get(run_config, "fdStep", 1e-6), 1e-6),
+            solver=solver_obj,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+            threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+            cache_file=get(cache_info, "file", nothing),
+            cache_metadata=get(cache_info, "metadata", Dict{String, Any}()),
+            cache_enabled=get(cache_info, "enabled", true)
+        )
+    else
+        find_periodic_skeleton(
+            sys,
+            periods,
+            skeleton_param;
+            n_initial=_as_int(get(run_config, "nInitial", 8), 8),
+            search_min=search_min,
+            search_max=search_max,
+            params=base_params,
+            param_index=param_index,
+            linked_param_indices=linked_param_indices,
+            tol=_as_float(get(run_config, "tol", 1e-10), 1e-10),
+            max_iter=_as_int(get(run_config, "maxIter", 50), 50),
+            threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+            cache_file=get(cache_info, "file", nothing),
+            cache_metadata=get(cache_info, "metadata", Dict{String, Any}()),
+            cache_enabled=get(cache_info, "enabled", true)
+        )
+    end
+
+    !isnothing(log) && log("Skeleton analysis complete: $(length(results)) orbit candidate(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+
+    return Dict(
+        "skeleton" => [Dict("period" => item.period, "point" => collect(Float64, item.point), "stable" => item.stable) for item in results],
+        "skeleton_param" => skeleton_param
+    ), nothing
+end
+
+function _run_basins_analysis(sys::DiscreteMap,
+                              system_key::AbstractString,
+                              system_options::AbstractDict{<:AbstractString, <:Any},
+                              import_source::AbstractDict{<:AbstractString, <:Any},
+                              base_params::Vector{Float64},
+                              run_config::Dict{String, Any};
+                              log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    x_index = clamp(_as_int(get(run_config, "basinsXIndex", 1), 1), 1, sys.dim)
+    y_index = clamp(_as_int(get(run_config, "basinsYIndex", min(sys.dim, 2)), min(sys.dim, 2)), 1, sys.dim)
+    ic_template = _as_float_vector(get(run_config, "basinsIcTemplate", Float64[]), Float64[])
+    cfg = BasinsConfig(
+        bif_param=_as_float(get(run_config, "basinsBifParam", base_params[param_index]), base_params[param_index]),
+        max_period=_as_int(get(run_config, "basinsMaxPeriod", 8), 8),
+        precision=_as_float(get(run_config, "basinsPrecision", 1e-4), 1e-4),
+        iterations=_as_int(get(run_config, "bfIterations", 260), 260),
+        x_min=_as_float(get(run_config, "gridXMin", -2.0), -2.0),
+        x_max=_as_float(get(run_config, "gridXMax", 2.0), 2.0),
+        x_steps=_as_int(get(run_config, "gridXSteps", 40), 40),
+        y_min=_as_float(get(run_config, "gridYMin", -2.0), -2.0),
+        y_max=_as_float(get(run_config, "gridYMax", 2.0), 2.0),
+        y_steps=_as_int(get(run_config, "gridYSteps", 40), 40),
+        fixed_params=copy(base_params),
+        param_index=param_index,
+        x_index=x_index,
+        y_index=y_index,
+        ic_template=ic_template
+    )
+    !isnothing(log) && log("Basins analysis started: grid=$(cfg.x_steps + 1)x$(cfg.y_steps + 1), max_period=$(cfg.max_period)")
+    started_ns = time_ns()
+    cache_spec = _basins_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config)
+    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; log=log)
+    !isnothing(log) && log("Basins analysis complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("basins" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
+end
+
+function _run_basins_analysis(sys::ContinuousODE,
+                              system_key::AbstractString,
+                              system_options::AbstractDict{<:AbstractString, <:Any},
+                              import_source::AbstractDict{<:AbstractString, <:Any},
+                              base_params::Vector{Float64},
+                              run_config::Dict{String, Any};
+                              log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    # IC grid varies two full-state dims (default 1, 2) over a template taken
+    # from the system's default initial state, so the non-gridded dims keep
+    # their physical resting value.
+    x_index = clamp(_as_int(get(run_config, "basinsXIndex", 1), 1), 1, sys.dim)
+    y_index = clamp(_as_int(get(run_config, "basinsYIndex", 2), 2), 1, sys.dim)
+    ic_template = _as_float_vector(get(run_config, "basinsIcTemplate", sys.default_initial_state), sys.default_initial_state)
+    cfg = BasinsConfig(
+        bif_param=_as_float(get(run_config, "basinsBifParam", base_params[param_index]), base_params[param_index]),
+        max_period=_as_int(get(run_config, "basinsMaxPeriod", 6), 6),
+        precision=_as_float(get(run_config, "basinsPrecision", 1e-3), 1e-3),
+        iterations=_as_int(get(run_config, "bfIterations", 120), 120),
+        x_min=_as_float(get(run_config, "gridXMin", -2.0), -2.0),
+        x_max=_as_float(get(run_config, "gridXMax", 2.0), 2.0),
+        x_steps=_as_int(get(run_config, "gridXSteps", 40), 40),
+        y_min=_as_float(get(run_config, "gridYMin", -2.0), -2.0),
+        y_max=_as_float(get(run_config, "gridYMax", 2.0), 2.0),
+        y_steps=_as_int(get(run_config, "gridYSteps", 40), 40),
+        fixed_params=copy(base_params),
+        param_index=param_index,
+        min_crossing_time=_workbench_min_crossing_time(run_config),
+        x_index=x_index,
+        y_index=y_index,
+        ic_template=copy(ic_template)
+    )
+    solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    !isnothing(log) && log("Basins analysis started: grid=$(cfg.x_steps + 1)x$(cfg.y_steps + 1), max_period=$(cfg.max_period)")
+    started_ns = time_ns()
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    cache_spec = _basins_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config, solver=solver, reltol=reltol, abstol=abstol)
+    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; solver=solver, reltol=reltol, abstol=abstol, log=log)
+    !isnothing(log) && log("Basins analysis complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("basins" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
+end
+
+function _run_bifurcation_map_analysis(sys::DynamicalSystem,
+                                       system_key::AbstractString,
+                                       system_options::AbstractDict{<:AbstractString, <:Any},
+                                       import_source::AbstractDict{<:AbstractString, <:Any},
+                                       base_params::Vector{Float64},
+                                       run_config::Dict{String, Any};
+                                       log::Union{Nothing, Function}=nothing)
+    length(sys.param_names) >= 2 || error("2D bifurcation maps require a system with at least two parameters.")
+    a_param = Symbol(_as_string(get(run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+    b_param = Symbol(_as_string(get(run_config, "mapBParam", length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))), length(sys.param_names) >= 2 ? String(sys.param_names[2]) : String(first(sys.param_names))))
+    a_index = something(findfirst(==(a_param), sys.param_names), 1)
+    b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+    a_index != b_index || error("Choose two distinct parameter axes for the 2D bifurcation map.")
+    a_linked = _resolve_map_linked_param_indices(sys, run_config, "mapALinkedParams", a_index, b_index)
+    b_linked = _resolve_map_linked_param_indices(sys, run_config, "mapBLinkedParams", b_index, a_index)
+    isempty(intersect(a_linked, b_linked)) || error("A linked map parameter cannot also be linked to the B axis.")
+    map_bailout_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
+    raw_map_cutoff = get(run_config, "mapAmplitudeCutoff", nothing)
+    parsed_map_cutoff = try
+        isnothing(raw_map_cutoff) ? 500.0 : _as_float(raw_map_cutoff, 500.0)
+    catch
+        500.0
+    end
+    map_cutoff_value = isfinite(parsed_map_cutoff) && parsed_map_cutoff > 0.0 ? parsed_map_cutoff : 500.0
+    map_divergence_cutoff = map_bailout_enabled ? map_cutoff_value : Inf
+    seed_settings = _map_seed_settings_from_run_config(run_config)
+    raw_map_initial_point = get(run_config, "mapInitialPoint", nothing)
+    map_initial_point = if isnothing(raw_map_initial_point)
+        sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing
+    else
+        parsed = _as_float_vector(raw_map_initial_point, Float64[])
+        isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
+    end
+    multistability_initial_points = _as_float_vector_list(
+        get(run_config, "mapMultiSeedInitialPoints", nothing),
+        "mapMultiSeedInitialPoints"
+    )
+    if !isempty(multistability_initial_points) && seed_settings.map_seed_mode != "fixed"
+        error("mapMultiSeedInitialPoints requires mapSeedMode=fixed; neighbour-seeded 2D maps are traversal-dependent.")
+    end
+    neighbor_tile_size_a = haskey(run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
+    neighbor_tile_size_b = haskey(run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
+    cfg = BifurcationMapConfig(
+        a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
+        a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
+        a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
+        b_min=_as_float(get(run_config, "mapBMin", 0.0), 0.0),
+        b_max=_as_float(get(run_config, "mapBMax", 1.0), 1.0),
+        b_steps=_as_int(get(run_config, "mapBSteps", 30), 30),
+        a_index=a_index,
+        b_index=b_index,
+        a_linked_param_indices=a_linked,
+        b_linked_param_indices=b_linked,
+        max_period=_as_int(get(run_config, "mapMaxPeriod", 8), 8),
+        precision=_as_float(get(run_config, "mapPrecision", 1e-4), 1e-4),
+        iterations=_as_int(get(run_config, "mapIterations", 240), 240),
+        base_params=copy(base_params),
+        divergence_cutoff=map_divergence_cutoff,
+        reuse_neighbor_seeds=seed_settings.reuse_neighbor_seeds,
+        neighbor_transient=seed_settings.neighbor_transient,
+        neighbor_tile_size_a=neighbor_tile_size_a,
+        neighbor_tile_size_b=neighbor_tile_size_b,
+        multistability_initial_points=multistability_initial_points,
+        lyapunov_enabled=_as_bool(get(run_config, "mapLyapunovEnabled", false), false),
+        lyapunov_iterations=_as_int(get(run_config, "mapLyapunovIterations", 0), 0),
+        lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+        lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+        lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        min_crossing_time=_workbench_min_crossing_time(run_config),
+        adaptive_refinement_enabled=_as_bool(get(run_config, "mapAdaptiveRefinement", false), false),
+        adaptive_refinement_max_depth=_as_int(get(run_config, "mapAdaptiveMaxDepth", 1), 1),
+        adaptive_refinement_budget=_as_int(get(run_config, "mapAdaptiveBudget", 0), 0),
+        adaptive_refinement_min_confidence=_as_float(get(run_config, "mapAdaptiveMinConfidence", 0.0), 0.0),
+        adaptive_refinement_confidence_delta=_as_float(get(run_config, "mapAdaptiveConfidenceDelta", 0.0), 0.0)
+    )
+    start_neighbor_diag = _map_neighbor_seed_diagnostics(cfg; na=cfg.a_steps + 1, nb=cfg.b_steps + 1)
+    started_ns = time_ns()
+    result, diagnostics = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        cache_spec = _bifurcation_map_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config, initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), solver=solver, reltol=reltol, abstol=abstol)
+        if !isnothing(log)
+            grid_cache_state = cache_spec["enabled"] ? "enabled" : "disabled"
+            disabled_reason = get(cache_spec, "disabledReason", nothing)
+            divergence_cutoff = isfinite(cfg.divergence_cutoff) ? string(cfg.divergence_cutoff) : "disabled"
+            tile_size = (get(start_neighbor_diag, "tileSizeA", nothing), get(start_neighbor_diag, "tileSizeB", nothing))
+            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), adaptive_refinement=$(cfg.adaptive_refinement_enabled), adaptive_depth=$(cfg.adaptive_refinement_max_depth), adaptive_budget=$(cfg.adaptive_refinement_budget), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
+        end
+        _grid_cached_bifurcation_map(sys, cfg, cache_spec;
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            log=log
+        )
+    else
+        cache_spec = _bifurcation_map_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config, initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point))
+        if !isnothing(log)
+            grid_cache_state = cache_spec["enabled"] ? "enabled" : "disabled"
+            disabled_reason = get(cache_spec, "disabledReason", nothing)
+            divergence_cutoff = isfinite(cfg.divergence_cutoff) ? string(cfg.divergence_cutoff) : "disabled"
+            tile_size = (get(start_neighbor_diag, "tileSizeA", nothing), get(start_neighbor_diag, "tileSizeB", nothing))
+            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), adaptive_refinement=$(cfg.adaptive_refinement_enabled), adaptive_depth=$(cfg.adaptive_refinement_max_depth), adaptive_budget=$(cfg.adaptive_refinement_budget), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
+        end
+        _grid_cached_bifurcation_map(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), log=log)
+    end
+    neighbor_seed = get(diagnostics, "neighborSeed", _map_neighbor_seed_diagnostics(cfg; na=cfg.a_steps + 1, nb=cfg.b_steps + 1))
+    if !isnothing(log)
+        seed_mode = get(neighbor_seed, "seedMode", "fixed")
+        resets = get(neighbor_seed, "resets", 0)
+        invalid_resets = get(neighbor_seed, "invalidResets", 0)
+        period_change_recomputes = get(neighbor_seed, "periodChangeRecomputes", 0)
+        tile_count = get(neighbor_seed, "tileCount", 0)
+        log("2D neighbor-seed diagnostics: seed_mode=$(seed_mode), resets=$(resets), invalidResets=$(invalid_resets), periodChangeRecomputes=$(period_change_recomputes), tileCount=$(tile_count)")
+    end
+    !isnothing(log) && log("2D bifurcation map complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    payload_diagnostics = Dict{String, Any}("gridCache" => diagnostics, "neighborSeed" => neighbor_seed)
+    haskey(diagnostics, "multistability") && (payload_diagnostics["multistability"] = diagnostics["multistability"])
+    haskey(diagnostics, "lyapunov") && (payload_diagnostics["lyapunov"] = diagnostics["lyapunov"])
+    haskey(diagnostics, "adaptiveRefinement") && (payload_diagnostics["adaptiveRefinement"] = diagnostics["adaptiveRefinement"])
+    return Dict("bifurcation_map" => result, "diagnostics" => payload_diagnostics), nothing
+end
+
+function _run_basins_analysis(sys::DiscreteMap, base_params::Vector{Float64}, run_config::Dict{String, Any};
+                              log::Union{Nothing, Function}=nothing)
+    return _run_basins_analysis(sys, "ad_hoc:$(replace(sys.name, ' ' => '_'))", Dict{String, Any}(), Dict{String, Any}(), base_params, run_config; log=log)
+end
+
+function _run_basins_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
+                              log::Union{Nothing, Function}=nothing)
+    return _run_basins_analysis(sys, "ad_hoc:$(replace(sys.name, ' ' => '_'))", Dict{String, Any}(), Dict{String, Any}(), base_params, run_config; log=log)
+end
+
+function _run_bifurcation_map_analysis(sys::DynamicalSystem, base_params::Vector{Float64}, run_config::Dict{String, Any};
+                                       log::Union{Nothing, Function}=nothing)
+    return _run_bifurcation_map_analysis(sys, "ad_hoc:$(replace(sys.name, ' ' => '_'))", Dict{String, Any}(), Dict{String, Any}(), base_params, run_config; log=log)
+end
+
+function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
+                                      log::Union{Nothing, Function}=nothing)
+    cfg = PhasePortraitConfig(
+        time_start=_as_float(get(run_config, "phaseTimeStart", 0.0), 0.0),
+        time_stop=_as_float(get(run_config, "phaseTimeStop", sys.tspan_hint), sys.tspan_hint),
+        tail_fraction=_as_float(get(run_config, "phaseTailFraction", 0.35), 0.35),
+        poincare_crossings=_as_int(get(run_config, "phasePoincareCrossings", 50), 50),
+        min_crossing_time=_as_float(get(run_config, "minCrossingTime", 1e-6), 1e-6),
+        max_saved_points=_as_int(get(run_config, "phaseMaxSavedPoints", 5000), 5000),
+        maxiters=_as_int(get(run_config, "phaseMaxIters", 10_000_000), 10_000_000)
+    )
+    !isnothing(log) && log("Phase portrait started: tspan=($(cfg.time_start), $(cfg.time_stop)), tail_fraction=$(cfg.tail_fraction), poincare_crossings=$(cfg.poincare_crossings), max_saved_points=$(cfg.max_saved_points)")
+    started_ns = time_ns()
+    result = phase_portrait(sys, cfg;
+        params=copy(base_params),
+        initial_point=copy(sys.default_initial_state),
+        solver=_workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params),
+        reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+        abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+        state_names=_phase_state_symbols(sys)
+    )
+    !isnothing(log) && log("Phase portrait complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms; trajectory points=$(length(result.t)), section points=$(size(result.poincare_points, 1))")
+    return Dict("phase_portrait" => result), nothing
+end
+
+function _run_workbench_analysis(payload::Dict{String, Any})
+    started_ns = time_ns()
+    analysis_type = _as_string(get(payload, "analysisType", "atlas"), "atlas")
+
+    system_key = _as_string(get(payload, "systemKey", "vilnius"), "vilnius")
+    session_id = string(uuid4())
+    log_file = _workbench_log_path(session_id, analysis_type, system_key)
+    log = _workbench_logger(log_file)
+    _begin_workbench_active_log(log_file) || throw(WorkbenchBusyError("Another analysis is already running. Wait for it to finish before starting a new run."))
+    log("[PHASE] Starting $(analysis_type)")
+    log("Starting workbench analysis type='$(analysis_type)' for system='$(system_key)' with Threads.nthreads()=$(Threads.nthreads())")
+    system_options = _plain(get(payload, "systemOptions", Dict{String, Any}()))
+    run_config = _plain(get(payload, "runConfig", Dict{String, Any}()))
+    try
+        spec = _workbench_system_spec(system_key)
+        _supports_analysis(spec, analysis_type) || error("Analysis '$analysis_type' is not supported for system '$(spec["label"])'.")
+        run_config = _sanitize_workbench_run_config(spec, run_config)
+        sys, resolved_options = _instantiate_workbench_system(system_key, system_options)
+
+        default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
+        merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
+        base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
+        _apply_workbench_runtime_overrides!(sys, base_params, analysis_type, merged_run_config; log=log)
+        log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")
+
+        import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
+        cache_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, merged_run_config)
+        cache_result_file = _workbench_result_path(cache_key, analysis_type, system_key)
+        cache_enabled = _as_bool(get(merged_run_config, "fileCache", true), true)
+
+        if cache_enabled && isfile(cache_result_file)
+            try
+                cached_session = _load_workbench_result(cache_result_file; log_file=log_file)
+                cached_session.cache_hit = true
+                cached_session.log_file = log_file
+                log("Result cache hit: loaded stored analysis from '$(cache_result_file)'.")
+                return cached_session
+            catch err
+                bt = catch_backtrace()
+                log("WARNING: Failed to load cached result '$(cache_result_file)'; recomputing. $(sprint(io -> showerror(io, err, bt)))")
+            end
+        else
+            log(cache_enabled ? "Result cache miss: computing analysis and storing it at '$(cache_result_file)'." : "Result cache disabled for this run; computing analysis without writing a cache artifact.")
+        end
+
+        log("[PHASE] Computing $(analysis_type)")
+        data, initial_snapshot = if analysis_type == "continuation"
+            _run_continuation_analysis(sys, system_key, resolved_options, spec, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "atlas"
+            _run_atlas_analysis(sys, system_key, resolved_options, spec, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "brute_force"
+            _run_bruteforce_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "lyapunov_diagram"
+            _run_lyapunov_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "lyapunov_field"
+            _run_lyapunov_field_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "codim2_curves"
+            _run_codim2_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "phase_portrait"
+            sys isa ContinuousODE || error("Phase portraits are currently available only for continuous ODE systems.")
+            _run_phase_portrait_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "power_spectrum"
+            sys isa ContinuousODE || error("Power spectra are currently available only for continuous ODE systems.")
+            _run_power_spectrum_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "skeleton"
+            _run_skeleton_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "basins"
+            _run_basins_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "bifurcation_map"
+            _run_bifurcation_map_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        else
+            error("Unsupported analysis type '$analysis_type'.")
+        end
+
+        _check_workbench_abort()
+        log("[PHASE] Finalising")
+        runtime_ms = (time_ns() - started_ns) / 1.0e6
+        log("Analysis complete in $(round(runtime_ms, digits=2)) ms")
+
+        session = WorkbenchSession(
+            session_id,
+            analysis_type,
+            system_key,
+            String(spec["label"]),
+            sys,
+            resolved_options,
+            import_source,
+            base_params,
+            Dict{String, Any}(String(k) => _plain(v) for (k, v) in pairs(merged_run_config)),
+            data,
+            WorkbenchSnapshot[],
+            initial_snapshot,
+            nothing,
+            nothing,
+            runtime_ms,
+            0.0,
+            log_file,
+            cache_enabled ? cache_result_file : nothing,
+            cache_key,
+            false,
+            Dict{String, Any}()
+        )
+        if cache_enabled
+            try
+                _write_workbench_result(session, cache_result_file)
+                log("Stored analysis result at '$(cache_result_file)'.")
+            catch err
+                bt = catch_backtrace()
+                log("WARNING: Failed to store analysis result at '$(cache_result_file)'. $(sprint(io -> showerror(io, err, bt)))")
+            end
+        end
+        return session
+    catch err
+        if err isa WorkbenchAbortedError
+            log("[PHASE] Aborted")
+            log("Analysis aborted by user after $(round((time_ns() - started_ns) / 1.0e6, digits=2)) ms")
+            rethrow()
+        end
+        bt = catch_backtrace()
+        log("ERROR: $(sprint(io -> showerror(io, err, bt)))")
+        throw(ErrorException("$(sprint(showerror, err)) See log: $(log_file)"))
+    finally
+        _clear_workbench_active_log(log_file)
+        _reset_workbench_abort()
+    end
+end
+
+"""
+Unwrap a `TaskFailedException` to expose the underlying exception (and its
+backtrace) raised inside the failed `Threads.@spawn` task. When the input is not
+a `TaskFailedException`, return it together with the supplied fallback backtrace.
+
+This keeps log lines and UI summaries free of the "TaskFailedException nested task
+error:" wrapper noise — the root cause is what matters for diagnosing PALC
+non-convergence or similar continuation failures.
+"""
+function _unwrap_task_failure(err, fallback_bt)
+    err isa TaskFailedException || return (err, fallback_bt)
+    try
+        exceptions = current_exceptions(err.task)
+        if !isempty(exceptions)
+            inner = exceptions[end]
+            return (inner.exception, inner.backtrace)
+        end
+    catch
+    end
+    return (err, fallback_bt)
+end
+
+"""
+Wrap a per-branch refinement-result computation so that a single branch's failure
+(typically a non-convergent PALC seed at one parameter) does not abort the entire
+preview. The failure is logged via `log` (so it lands in the per-session log file
+that the development guide calls out as the authoritative progress trail) and recorded as a
+failure summary so the UI can surface which periods went wrong. The caller's
+`entry` is preserved unchanged in the returned tuple, so the resulting preview
+snapshot reflects the working refinements alongside the original branches for the
+ones that could not be refined.
+
+When `work` is a `fetch(task)` from the threaded path, the rethrown exception is
+a `TaskFailedException`. We unwrap it so the log and the summary carry the inner
+exception's message and stack trace rather than the wrapper.
+"""
+function _safe_branch_preview_result(entry::WorkbenchBranchEntry, work::Function;
+                                     log::Union{Nothing, Function}=nothing)
+    try
+        return work()
+    catch err
+        inner_err, inner_bt = _unwrap_task_failure(err, catch_backtrace())
+        message = sprint(io -> showerror(io, inner_err, inner_bt))
+        !isnothing(log) && log("Preview refinement FAILED for P$(entry.branch.period) branch $(entry.id): $(message)")
+        failure_summary = Dict{String, Any}(
+            "status" => "failed",
+            "branchId" => entry.id,
+            "period" => entry.branch.period,
+            "error" => sprint(showerror, inner_err)
+        )
+        return (matched=true, updated=false, period=entry.branch.period, entry=entry, summary=failure_summary)
+    end
+end
+
+function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{String, Any}; log::Union{Nothing, Function}=nothing)
+    session.analysis_type == "atlas" || error("Manual refinement previews are available only for atlas sessions.")
+    !isnothing(session.current_snapshot) || error("No continuation snapshot is available to refine.")
+
+    raw_selection = _plain(get(payload, "selection", Dict{String, Any}()))
+    selection = _normalize_selection(raw_selection)
+    session_periods = _as_int_vector(get(session.run_config, "periods", Int[]), Int[])
+    selected_periods = Set(_as_int_vector(get(payload, "periods", session_periods), session_periods))
+    auto_factor = _as_bool(get(payload, "autoFactor", true), true)
+    default_discover = !_session_has_prior_discovery(session)
+    discover_missing_periods = _as_bool(get(payload, "discoverMissingPeriods", default_discover), default_discover)
+    extend_existing_only = _as_bool(get(payload, "extendExistingOnly", false), false)
+    user_factor = get(payload, "factor", nothing)
+    factor_override = isnothing(user_factor) ? nothing : _as_float(user_factor)
+    newton_tol = haskey(payload, "newtonTol") ? _as_float(payload["newtonTol"]) : nothing
+    newton_max_iter = haskey(payload, "newtonMaxIter") ? _as_int(payload["newtonMaxIter"]) : nothing
+    cont_config = session.data["cont_config"]
+    search_min = session.data["search_min"]
+    search_max = session.data["search_max"]
+    threaded = _as_bool(get(session.run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1)
+
+    next_entries = WorkbenchBranchEntry[]
+    refinement_summary = Dict{String, Any}[]
+    matched = 0
+    refined_existing = 0
+    matched_periods = Set{Int}()
+    selected_period_list = sort!(collect(selected_periods))
+    param_label = _as_string(get(session.run_config, "bifurcationParam", isempty(session.system.param_names) ? "param" : String(first(session.system.param_names))), isempty(session.system.param_names) ? "param" : String(first(session.system.param_names)))
+    !isnothing(log) && log("Preview refinement requested over $(param_label) ∈ [$(round(selection.xMin, digits=6)), $(round(selection.xMax, digits=6))] for periods $(isempty(selected_period_list) ? "[]" : selected_period_list); autoFactor=$(auto_factor), discoverMissingPeriods=$(discover_missing_periods), extendExistingOnly=$(extend_existing_only), threaded=$(threaded)")
+
+    branch_entries = session.current_snapshot.branches
+    matched_indices = Int[]
+    branch_results = Vector{Union{Nothing, NamedTuple}}(undef, length(branch_entries))
+    fill!(branch_results, nothing)
+    for (idx, entry) in enumerate(branch_entries)
+        branch = entry.branch
+        if (branch.period in selected_periods) && _entry_intersects_selection(session, entry, selection)
+            push!(matched_indices, idx)
+        else
+            branch_results[idx] = (matched=false, updated=false, period=branch.period, entry=entry, summary=nothing)
+        end
+    end
+
+    matched = length(matched_indices)
+    threaded_branch_refinement = threaded && Threads.nthreads() > 1 && matched > 1
+    threaded_interval_refinement = threaded && Threads.nthreads() > 1 && matched == 1
+    !isnothing(log) && matched > 0 && log("Preview refinement execution plan: matchedBranches=$(matched), threadedBranches=$(threaded_branch_refinement), threadedIntervals=$(threaded_interval_refinement)")
+
+    if threaded_branch_refinement
+        tasks = Dict{Int, Task}()
+        for idx in matched_indices
+            entry = branch_entries[idx]
+            factor = isnothing(factor_override) || auto_factor ? _suggest_refine_factor(entry.branch, selection, cont_config) : factor_override
+            tasks[idx] = Threads.@spawn _preview_refinement_result(
+                session,
+                entry,
+                selection,
+                cont_config,
+                search_min,
+                search_max;
+                factor=factor,
+                newton_tol=newton_tol,
+                newton_max_iter=newton_max_iter,
+                extend_existing_only=extend_existing_only,
+                threaded_intervals=false,
+                log=log
+            )
+        end
+        for idx in matched_indices
+            entry = branch_entries[idx]
+            branch_results[idx] = _safe_branch_preview_result(entry, () -> fetch(tasks[idx]); log=log)
+        end
+    else
+        for idx in matched_indices
+            entry = branch_entries[idx]
+            factor = isnothing(factor_override) || auto_factor ? _suggest_refine_factor(entry.branch, selection, cont_config) : factor_override
+            branch_results[idx] = _safe_branch_preview_result(entry, () -> _preview_refinement_result(
+                session,
+                entry,
+                selection,
+                cont_config,
+                search_min,
+                search_max;
+                factor=factor,
+                newton_tol=newton_tol,
+                newton_max_iter=newton_max_iter,
+                extend_existing_only=extend_existing_only,
+                threaded_intervals=threaded_interval_refinement,
+                log=log
+            ); log=log)
+        end
+    end
+
+    refinement_failed = 0
+    for idx in eachindex(branch_results)
+        result = branch_results[idx]
+        isnothing(result) && continue
+        if result.matched
+            push!(matched_periods, result.period)
+            if result.updated
+                refined_existing += 1
+                push!(refinement_summary, result.summary)
+            elseif !isnothing(result.summary) && get(result.summary, "status", "") == "failed"
+                # Per-branch refinement raised; we already logged the stack trace
+                # at the point of failure. Preserve the original entry so the
+                # snapshot reflects "no change" for this branch and carry the
+                # failure summary forward so the UI can surface it.
+                refinement_failed += 1
+                push!(refinement_summary, result.summary)
+            else
+                !isnothing(log) && log("Preview extension skipped for branch $(branch_entries[idx].id): P$(result.period) already covers the selected parameter interval.")
+            end
+        end
+        push!(next_entries, result.entry)
+    end
+
+    discovery_periods = discover_missing_periods ? [period for period in selected_period_list if !(period in matched_periods)] : Int[]
+    discovered_count = 0
+    if !isempty(discovery_periods)
+        discovery_factor = isnothing(factor_override) ? 4.0 : factor_override
+        discovered_branches, discovery_summary, discovery_config, discovery_search_min, discovery_search_max = _discover_selection_branches(
+            session,
+            selection,
+            discovery_periods,
+            cont_config;
+            factor=discovery_factor,
+            newton_tol=newton_tol,
+            newton_max_iter=newton_max_iter,
+            log=log
+        )
+        append!(refinement_summary, discovery_summary)
+        discovered_count = length(discovered_branches)
+        for branch in discovered_branches
+            metadata = _branch_metadata_with_defaults(
+                branch;
+                source="preview-added",
+                generation=0,
+                config=discovery_config,
+                metadata=Dict(
+                    "selection" => Dict("xMin" => selection.xMin, "xMax" => selection.xMax, "yMin" => selection.yMin, "yMax" => selection.yMax),
+                    "discoveryFactor" => discovery_factor,
+                    "searchMin" => copy(discovery_search_min),
+                    "searchMax" => copy(discovery_search_max),
+                    "discovery" => true
+                ),
+                system=session.system,
+                base_params=session.base_params,
+                linked_param_indices=discovery_config.linked_param_indices,
+                solver=session.system isa ContinuousODE ? _session_solver(session) : nothing,
+                reltol=_session_reltol(session),
+                abstol=_session_abstol(session),
+                diagnostic_max_points=_branch_diagnostic_max_points(session.system, session.run_config)
+            )
+            push!(next_entries, _branch_entry(branch; source="preview-added", notes=["Added from selection discovery over [$(round(selection.xMin, digits=4)), $(round(selection.xMax, digits=4))]"], metadata=metadata))
+        end
+    end
+
+    if refined_existing == 0 && discovered_count == 0
+        if refinement_failed > 0 && refinement_failed == matched
+            error("All $(refinement_failed) matched branch refinement(s) failed; see the session log for stack traces.")
+        elseif refinement_failed > 0
+            skipped = matched - refinement_failed
+            error("$(refinement_failed) matched branch refinement(s) failed and $(skipped) were skipped because they already cover the selected interval; see the session log for stack traces.")
+        elseif matched > 0 && extend_existing_only
+            error(discover_missing_periods ? "Intersecting branches already cover the selected interval, and no additional missing-period branches were recovered there." : "Intersecting branches already cover the selected interval; disable extend-only to regenerate them at smaller step sizes.")
+        elseif discover_missing_periods
+            error("No continuation branches intersected the selected region for the chosen periods, and no new branches were recovered from that region.")
+        else
+            error("No continuation branches intersected the selected region for the chosen periods.")
+        end
+    end
+    !isnothing(log) && log("Preview refinement completed: intersected $(matched) branch(es), updated $(refined_existing) branch(es), failed $(refinement_failed) branch(es), and added $(discovered_count) branch(es) over $(param_label) ∈ [$(round(selection.xMin, digits=6)), $(round(selection.xMax, digits=6))].")
+
+    WorkbenchSnapshot(
+        string(uuid4()),
+        "Preview $(length(session.history) + 1)",
+        next_entries,
+        now(),
+        refinement_summary
+    )
+end
+
+function _register_imported_source(source::Dict{String, Any})
+    constructor = _resolve_imported_constructor(source["filePath"], source["constructorName"])
+    kwargs = _jsonish_dict(source["constructorKwargs"])
+    sys = _invoke_constructor(constructor, kwargs)
+    sys isa DynamicalSystem || error("Imported constructor '$(_as_string(source["constructorName"], ""))' did not return a DynamicalSystem.")
+    return _imported_system_spec(source, sys, kwargs)
+end
+
+function _commit_imported_specs!(specs::AbstractVector{<:AbstractDict{<:AbstractString, <:Any}})
+    lock(_WORKBENCH_LOCK) do
+        for spec in specs
+            spec_id = _as_string(get(spec, "id", ""), "")
+            isempty(spec_id) && error("Imported system spec is missing an id.")
+            _WORKBENCH_IMPORTED_SPECS[spec_id] = spec
+        end
+    end
+    return specs
+end
+
+function _import_error_entry(path::AbstractString, message::AbstractString; id::Union{Nothing, AbstractString}=nothing)
+    payload = Dict{String, Any}(
+        "path" => normpath(String(path)),
+        "message" => String(message)
+    )
+    !isnothing(id) && !isempty(String(id)) && (payload["id"] = String(id))
+    return payload
+end
+
+function _format_catalog_import_errors(root::AbstractString, errors::AbstractVector{<:AbstractDict{<:AbstractString, <:Any}})
+    lines = ["No valid custom models could be imported from $(root)."]
+    for entry in errors
+        path = _as_string(get(entry, "path", ""), "")
+        message = _as_string(get(entry, "message", "Unknown import error."), "Unknown import error.")
+        id = _as_string(get(entry, "id", ""), "")
+        id_note = isempty(id) ? "" : " [$(id)]"
+        push!(lines, "- $(path)$(id_note): $(message)")
+    end
+    return join(lines, "\n")
+end
+
+function _register_imported_systems(payload::Dict{String, Any})
+    file_path = _as_string(get(payload, "filePath", ""), "")
+    isempty(file_path) && error("Provide a Julia source file path, a custom model manifest path, or a custom model catalog directory.")
+    resolved_path = normpath(abspath(file_path))
+    if isdir(resolved_path)
+        manifest_paths = _workbench_model_manifest_paths(resolved_path)
+        isempty(manifest_paths) && error("No custom model manifests were found under $(resolved_path). Add one or more 'model.json' files.")
+        sources = Dict{String, Any}[]
+        errors = Dict{String, Any}[]
+        for path in manifest_paths
+            try
+                push!(sources, _manifest_import_source(path, _load_workbench_model_manifest(path)))
+            catch err
+                push!(errors, _import_error_entry(path, sprint(showerror, err)))
+            end
+        end
+
+        duplicate_paths = Dict{String, Vector{String}}()
+        for source in sources
+            spec_id = _as_string(get(source, "id", ""), "")
+            push!(get!(duplicate_paths, spec_id, String[]), _as_string(get(source, "manifestPath", ""), ""))
+        end
+        duplicate_ids = Set(filter(id -> length(get(duplicate_paths, id, String[])) > 1, keys(duplicate_paths)))
+        for source in sources
+            spec_id = _as_string(get(source, "id", ""), "")
+            spec_id in duplicate_ids || continue
+            push!(errors, _import_error_entry(
+                _as_string(get(source, "manifestPath", ""), resolved_path),
+                "Duplicate imported id '$(spec_id)' in catalog. Give each manifest a unique 'id'.";
+                id=spec_id
+            ))
+        end
+        valid_sources = [source for source in sources if !(_as_string(get(source, "id", ""), "") in duplicate_ids)]
+
+        specs = Dict{String, Any}[]
+        for source in valid_sources
+            try
+                push!(specs, _register_imported_source(source))
+            catch err
+                push!(errors, _import_error_entry(
+                    _as_string(get(source, "manifestPath", ""), resolved_path),
+                    sprint(showerror, err);
+                    id=_as_string(get(source, "id", ""), "")
+                ))
+            end
+        end
+
+        isempty(specs) && error(_format_catalog_import_errors(resolved_path, errors))
+        committed = _commit_imported_specs!(specs)
+        return Dict(
+            "systems" => committed,
+            "errors" => errors,
+            "importedCount" => length(committed),
+            "skippedCount" => length(errors)
+        )
+    elseif endswith(lowercase(resolved_path), ".json")
+        _is_workbench_model_manifest_name(resolved_path) || error("Custom model manifests must be named 'model.json' or '*.model.json' (got $(basename(resolved_path))).")
+        source = _manifest_import_source(resolved_path, _load_workbench_model_manifest(resolved_path))
+        committed = _commit_imported_specs!([_register_imported_source(source)])
+        return Dict(
+            "systems" => committed,
+            "errors" => Dict{String, Any}[],
+            "importedCount" => 1,
+            "skippedCount" => 0
+        )
+    end
+
+    constructor_name = _as_string(get(payload, "constructorName", ""), "")
+    isempty(constructor_name) && error("Provide the constructor function name to call from the imported Julia file.")
+
+    source = Dict{String, Any}(
+        "id" => "imported:$(uuid4())",
+        "filePath" => resolved_path,
+        "constructorName" => constructor_name,
+        "label" => _as_string(get(payload, "label", constructor_name), constructor_name),
+        "description" => _as_string(get(payload, "description", "Imported user-defined system."), "Imported user-defined system."),
+        "constructorKwargs" => _jsonish_dict(get(payload, "constructorKwargs", Dict{String, Any}())),
+        "parameterDocs" => _jsonish_dict(get(payload, "parameterDocs", Dict{String, Any}()))
+    )
+    committed = _commit_imported_specs!([_register_imported_source(source)])
+    return Dict(
+        "systems" => committed,
+        "errors" => Dict{String, Any}[],
+        "importedCount" => 1,
+        "skippedCount" => 0
+    )
+end
+
+_register_imported_system(payload::Dict{String, Any}) = only(_register_imported_systems(payload)["systems"])
+
+function _ensure_imported_spec(source::AbstractDict{<:AbstractString, <:Any})
+    source_dict = Dict{String, Any}(String(k) => _plain(v) for (k, v) in pairs(source))
+    spec_id = _as_string(get(source_dict, "id", ""), "")
+    isempty(spec_id) && return nothing
+    lock(_WORKBENCH_LOCK) do
+        haskey(_WORKBENCH_IMPORTED_SPECS, spec_id) && return _WORKBENCH_IMPORTED_SPECS[spec_id]
+    end
+    manifest_path = _as_string(get(source_dict, "manifestPath", ""), "")
+    if !isempty(manifest_path) && isfile(manifest_path)
+        source_dict = _manifest_import_source(manifest_path, _load_workbench_model_manifest(manifest_path); id_override=spec_id)
+    end
+    file_path = _as_string(get(source_dict, "filePath", ""), "")
+    constructor_name = _as_string(get(source_dict, "constructorName", ""), "")
+    isempty(file_path) && return nothing
+    isempty(constructor_name) && return nothing
+    return only(_commit_imported_specs!([_register_imported_source(source_dict)]))
+end
+
+
