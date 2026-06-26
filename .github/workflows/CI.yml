@@ -39,6 +39,11 @@ jobs:
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          # Reuse buildpkg's cached precompile instead of forcing a `--check-bounds=yes` full recompile
+          # of the dependency tree; coverage isn't collected. (See DynamicsKit CI for the rationale.)
+          coverage: false
+          julia_args: '--check-bounds=auto'
         env:
           # Several preview/atlas assertions are thread-gated; exercise the threaded paths in CI.
           JULIA_NUM_THREADS: '4'
