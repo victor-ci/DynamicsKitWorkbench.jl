@@ -70,9 +70,14 @@ function _workbench_active_progress()
     )
 end
 
-_workbench_var_dir() = normpath(_as_string(get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR", _WORKBENCH_DEFAULT_VAR_DIR), _WORKBENCH_DEFAULT_VAR_DIR))
-_workbench_log_dir() = normpath(_as_string(get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR", joinpath(_workbench_var_dir(), "output", "workbench_logs")), joinpath(_workbench_var_dir(), "output", "workbench_logs")))
-_workbench_result_dir() = normpath(_as_string(get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR", joinpath(_workbench_var_dir(), "output", "workbench_results")), joinpath(_workbench_var_dir(), "output", "workbench_results")))
-_workbench_skeleton_cache_dir() = normpath(_as_string(get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR", joinpath(_workbench_var_dir(), "cache")), joinpath(_workbench_var_dir(), "cache")))
-_workbench_grid_cache_dir() = normpath(_as_string(get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "grid_results")), joinpath(_workbench_var_dir(), "cache", "grid_results")))
+# Runtime artifact directories. Each is overridable by an env var; otherwise it defaults under the
+# workbench var dir. Layout: var/output/{logs,results}, var/cache/{grids,sweeps,skeletons}.
+_workbench_dir(env_key::AbstractString, default::AbstractString) = normpath(_as_string(get(ENV, env_key, default), default))
+
+_workbench_var_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR", _WORKBENCH_DEFAULT_VAR_DIR)
+_workbench_log_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR", joinpath(_workbench_var_dir(), "output", "logs"))
+_workbench_result_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR", joinpath(_workbench_var_dir(), "output", "results"))
+_workbench_skeleton_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "skeletons"))
+_workbench_grid_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "grids"))
+_workbench_sweep_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "sweeps"))
 

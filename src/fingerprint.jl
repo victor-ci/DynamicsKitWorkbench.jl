@@ -293,26 +293,35 @@ function _workbench_result_key(analysis_type::AbstractString,
     return bytes2hex(sha1(Vector{UInt8}(codeunits(_stable_repr(payload)))))
 end
 
+# Artifact filenames lead with the (sanitized) system so a system's files group together, then the
+# analysis, then a short hash. `_workbench_cache_path_component` sanitizes + disambiguates a label;
+# `_WORKBENCH_FILENAME_HASH_LEN` hex of the (already collision-safe) cache key is plenty for a local store.
+const _WORKBENCH_FILENAME_HASH_LEN = 16
+_short_hash(key::AbstractString) = first(String(key), _WORKBENCH_FILENAME_HASH_LEN)
+
 function _workbench_log_path(session_id::AbstractString, analysis_type::AbstractString, system_key::AbstractString)
     log_dir = _workbench_log_dir()
     mkpath(log_dir)
     stamp = Dates.format(now(), dateformat"yyyymmdd_HHMMSS")
-    safe_system = replace(String(system_key), ':' => '_')
-    joinpath(log_dir, "$(stamp)_$(analysis_type)_$(safe_system)_$(session_id).log")
+    safe_system = _workbench_cache_path_component(system_key; fallback="system")
+    safe_analysis = _workbench_cache_path_component(analysis_type; fallback="analysis")
+    short_session = first(replace(String(session_id), '-' => ""), 8)
+    joinpath(log_dir, "$(stamp)_$(safe_system)_$(safe_analysis)_$(short_session).log")
 end
 
 function _workbench_result_path(cache_key::AbstractString, analysis_type::AbstractString, system_key::AbstractString)
     result_dir = _workbench_result_dir()
     mkpath(result_dir)
-    safe_system = replace(String(system_key), ':' => '_')
-    joinpath(result_dir, "$(analysis_type)_$(safe_system)_$(cache_key).jld2")
+    safe_system = _workbench_cache_path_component(system_key; fallback="system")
+    safe_analysis = _workbench_cache_path_component(analysis_type; fallback="analysis")
+    joinpath(result_dir, "$(safe_system)_$(safe_analysis)_$(_short_hash(cache_key)).jld2")
 end
 
 function _workbench_skeleton_cache_path(cache_key::AbstractString, system_key::AbstractString)
     skeleton_cache_dir = _workbench_skeleton_cache_dir()
     mkpath(skeleton_cache_dir)
-    safe_system = replace(String(system_key), ':' => '_')
-    joinpath(skeleton_cache_dir, "skeleton_$(safe_system)_$(cache_key).jld2")
+    safe_system = _workbench_cache_path_component(system_key; fallback="system")
+    joinpath(skeleton_cache_dir, "$(safe_system)_$(_short_hash(cache_key)).jld2")
 end
 
 function _workbench_skeleton_cache_payload(system_key::AbstractString,

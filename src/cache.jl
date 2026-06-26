@@ -246,15 +246,18 @@ end
 _sample_cache_values(line::NamedTuple{(:param_min, :param_max, :param_steps)}) =
     collect(range(line.param_min, line.param_max, length=line.param_steps + 1))
 
+# Sanitize a value (system key, analysis type) into a safe, readable filename component: collapse any
+# unsafe characters to '_' and strip leading/trailing separators (so e.g. "../bad:name/x" can never
+# escape the cache directory or start with ".."). No disambiguating digest is appended — every cache
+# filename also carries a config-derived hash (cache key / family key / session id) that guarantees
+# uniqueness, so a label is free to be purely human-facing.
 function _workbench_cache_path_component(value::AbstractString; fallback::AbstractString="cache")
-    raw = String(value)
-    label = replace(raw, r"[^A-Za-z0-9_.-]+" => "_")
+    label = replace(String(value), r"[^A-Za-z0-9_.-]+" => "_")
     label = replace(label, r"_+" => "_")
     label = strip(label, ['_', '.', '-'])
     isempty(label) && (label = String(fallback))
-    length(label) > 48 && (label = first(label, 48))
-    digest = bytes2hex(sha1(Vector{UInt8}(codeunits(raw))))[1:12]
-    return "$(label)_$(digest)"
+    length(label) > 48 && (label = String(strip(first(label, 48), ['_', '.', '-'])))
+    return String(label)
 end
 
 function _workbench_grid_cache_path(family_key::AbstractString,
@@ -265,20 +268,20 @@ function _workbench_grid_cache_path(family_key::AbstractString,
     mkpath(grid_dir)
     safe_analysis = _workbench_cache_path_component(analysis_type; fallback="analysis")
     safe_system = _workbench_cache_path_component(system_key; fallback="system")
-    layout = "x$(grid.x_steps)_y$(grid.y_steps)"
-    return joinpath(grid_dir, "$(safe_analysis)_$(safe_system)_$(family_key)_$(layout).jld2")
+    layout = "$(grid.x_steps)x$(grid.y_steps)"
+    return joinpath(grid_dir, "$(safe_system)_$(safe_analysis)_$(_short_hash(family_key))_$(layout).jld2")
 end
 
 function _workbench_sample_cache_path(family_key::AbstractString,
                                       analysis_type::AbstractString,
                                       system_key::AbstractString,
                                       line::NamedTuple{(:param_min, :param_max, :param_steps)})
-    grid_dir = _workbench_grid_cache_dir()
-    mkpath(grid_dir)
+    sweep_dir = _workbench_sweep_cache_dir()
+    mkpath(sweep_dir)
     safe_analysis = _workbench_cache_path_component(analysis_type; fallback="analysis")
     safe_system = _workbench_cache_path_component(system_key; fallback="system")
     layout = "p$(line.param_steps)"
-    return joinpath(grid_dir, "$(safe_analysis)_$(safe_system)_$(family_key)_$(layout).jld2")
+    return joinpath(sweep_dir, "$(safe_system)_$(safe_analysis)_$(_short_hash(family_key))_$(layout).jld2")
 end
 
 function _atomic_jldsave(file_path::AbstractString; kwargs...)
@@ -305,9 +308,10 @@ end
 
 function _matching_grid_cache_files(expected::AbstractDict{<:AbstractString, <:Any};
                                     cache_type::Union{Nothing, AbstractString}=nothing,
-                                    analysis_type::Union{Nothing, AbstractString}=nothing)
+                                    analysis_type::Union{Nothing, AbstractString}=nothing,
+                                    dir::AbstractString=_workbench_grid_cache_dir())
     matches = String[]
-    for file_path in _workbench_cache_files(_workbench_grid_cache_dir())
+    for file_path in _workbench_cache_files(dir)
         metadata = _grid_cache_metadata_from_file(file_path)
         !isnothing(cache_type) && _as_string(get(metadata, "cacheType", ""), "") != String(cache_type) && continue
         !isnothing(analysis_type) && _as_string(get(metadata, "analysisType", ""), "") != String(analysis_type) && continue
@@ -594,7 +598,7 @@ function _select_sample_cache_entry(cache_spec::AbstractDict{<:AbstractString, <
     best_entry = nothing
     best_reused = -1
     best_cached_samples = -1
-    for file_path in _matching_grid_cache_files(expected_metadata; cache_type="sample", analysis_type=analysis_type)
+    for file_path in _matching_grid_cache_files(expected_metadata; cache_type="sample", analysis_type=analysis_type, dir=_workbench_sweep_cache_dir())
         entry = _load_bruteforce_sample_cache(file_path, expected_metadata; log=log)
         isnothing(entry) && continue
         alignment = _sample_cache_alignment(requested_line, entry["line"])

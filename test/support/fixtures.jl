@@ -68,25 +68,29 @@ end
 function with_temp_workbench_dirs(f::Function)
     mktempdir() do temp_root
         sandbox_var = joinpath(temp_root, "var")
-        sandbox_log_dir = joinpath(sandbox_var, "output", "workbench_logs")
-        sandbox_result_dir = joinpath(sandbox_var, "output", "workbench_results")
+        sandbox_log_dir = joinpath(sandbox_var, "output", "logs")
+        sandbox_result_dir = joinpath(sandbox_var, "output", "results")
         sandbox_cache_dir = joinpath(sandbox_var, "cache")
-        sandbox_grid_cache_dir = joinpath(sandbox_cache_dir, "grid_results")
+        sandbox_grid_cache_dir = joinpath(sandbox_cache_dir, "grids")
+        sandbox_sweep_cache_dir = joinpath(sandbox_cache_dir, "sweeps")
+        sandbox_skeleton_cache_dir = joinpath(sandbox_cache_dir, "skeletons")
         paths = (
             root=temp_root,
             var=sandbox_var,
             logs=sandbox_log_dir,
             results=sandbox_result_dir,
-            skeleton_cache=sandbox_cache_dir,
+            skeleton_cache=sandbox_skeleton_cache_dir,
             grid_cache=sandbox_grid_cache_dir,
+            sweep_cache=sandbox_sweep_cache_dir,
         )
 
         withenv(
             "BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR" => sandbox_var,
             "BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR" => sandbox_log_dir,
             "BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR" => sandbox_result_dir,
-            "BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR" => sandbox_cache_dir,
+            "BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR" => sandbox_skeleton_cache_dir,
             "BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR" => sandbox_grid_cache_dir,
+            "BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR" => sandbox_sweep_cache_dir,
         ) do
             f(paths)
         end

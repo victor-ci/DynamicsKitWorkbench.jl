@@ -87,7 +87,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             abstol=sys isa ContinuousODE ? _as_float(get(merged_run_config, "abstol", 1e-8), 1e-8) : nothing
         )
         grid_expected = Dict{String, Any}(grid_spec["familyMetadata"])
-        grid_files = _matching_grid_cache_files(grid_expected; cache_type="sample", analysis_type="brute_force")
+        grid_files = _matching_grid_cache_files(grid_expected; cache_type="sample", analysis_type="brute_force", dir=_workbench_sweep_cache_dir())
     elseif analysis_type == "bifurcation_map"
         length(sys.param_names) >= 2 || error("2D bifurcation maps require a system with at least two parameters.")
         a_param = Symbol(_as_string(get(merged_run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
@@ -268,7 +268,9 @@ function _clear_workbench_cache(payload::Dict{String, Any}; scope::AbstractStrin
     if scope == "all"
         result_files = _workbench_cache_files(_workbench_result_dir())
         skeleton_files = _workbench_cache_files(_workbench_skeleton_cache_dir())
-        grid_files = _workbench_cache_files(_workbench_grid_cache_dir())
+        # grid (2D) + sweep (1D brute-force) caches are both grid-family artifacts.
+        grid_files = vcat(_workbench_cache_files(_workbench_grid_cache_dir()),
+                          _workbench_cache_files(_workbench_sweep_cache_dir()))
     elseif scope == "matching"
         targets = _matching_workbench_cache_targets(payload)
         result_files = get(targets, "resultFiles", String[])

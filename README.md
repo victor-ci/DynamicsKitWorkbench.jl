@@ -18,9 +18,12 @@ julia --threads auto,2 --project=. examples/workbench.jl
 Default bind: `127.0.0.1:9384`. The `--threads auto,2` form keeps an interactive thread free so the
 **Stop** button can abort an in-flight run while the worker pool is saturated.
 
-Runtime artifacts default to `var/` (`var/output/workbench_results/`, `var/output/workbench_logs/`,
-`var/cache/`). Override with `BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR` (and the matching
-`_RESULT_DIR` / `_LOG_DIR` / `_GRID_CACHE_DIR` / `_SKELETON_CACHE_DIR`).
+Runtime artifacts default to `var/`: `var/output/logs/` and `var/output/results/`, and the
+content-addressed caches under `var/cache/{grids,sweeps,skeletons}/`. Logs are timestamp-prefixed
+event records; results and caches are content-addressed (the filename hash is the cache key — a
+re-run with the same config reuses the same file). Override the locations with
+`BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR` (and the matching `_RESULT_DIR` / `_LOG_DIR` /
+`_GRID_CACHE_DIR` / `_SWEEP_CACHE_DIR` / `_SKELETON_CACHE_DIR`).
 
 ## Develop
 
