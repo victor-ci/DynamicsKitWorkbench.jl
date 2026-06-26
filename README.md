@@ -49,7 +49,10 @@ src/
 ├── dynamicskit_api.jl        # the single boundary to DynamicsKit's public API
 ├── coercion.jl               # JSON/payload value coercion helpers
 ├── workbench_internals.jl    # small presentation/validation + timestamp helpers
-├── workbench.jl              # HTTP server + session orchestration
+│   # the server, decomposed into focused files (included in definition order):
+├── sessions.jl  progress.jl  schema.jl  catalog.jl  fingerprint.jl  cache.jl
+├── runtime.jl  payload.jl  export_backend.jl  refinement.jl  skeleton_suggest.jl
+├── runner.jl  serialization.jl  server.jl   # server.jl exports launch_workbench
 ├── frontend/                 # app.ts (canonical) + extracted, unit-tested helper modules
 └── assets/                   # index.html, style.css, built app.js
 ```
