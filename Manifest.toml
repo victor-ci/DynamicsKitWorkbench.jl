@@ -508,11 +508,11 @@ version = "1.7.0"
 
 [[deps.DynamicsKit]]
 deps = ["Accessors", "BifurcationKit", "Dates", "DifferentialEquations", "FFTW", "ForwardDiff", "JLD2", "LinearAlgebra", "Parameters", "Plots", "SHA", "Setfield", "StaticArrays", "Statistics", "UUIDs", "Unicode"]
-git-tree-sha1 = "d293d999477cc0a15ff2b231857a32447b0be63f"
-repo-rev = "v0.1.1"
+git-tree-sha1 = "8b2d59625e5327745932fe36e0b7678413e5950f"
+repo-rev = "v0.1.2"
 repo-url = "git@github.com:victor-ci/DynamicsKit.jl.git"
 uuid = "2afe95f4-12e3-475a-b169-cd848969dbfb"
-version = "0.1.1"
+version = "0.1.2"
 
 [[deps.DynamicsKitWorkbench]]
 deps = ["BifurcationKit", "Dates", "DifferentialEquations", "DynamicsKit", "ForwardDiff", "HTTP", "JLD2", "JSON3", "LinearAlgebra", "Plots", "SHA", "StaticArrays", "UUIDs", "Unicode"]
