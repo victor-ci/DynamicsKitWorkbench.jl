@@ -607,6 +607,14 @@ textarea {
   width: 100%;
 }
 
+.annotation-action-row > button {
+  flex: 1 1 135px;
+}
+
+.annotation-action-row {
+  align-items: stretch;
+}
+
 .compact-wrap {
   flex-wrap: wrap;
 }
@@ -645,6 +653,14 @@ textarea {
   gap: 8px;
   align-items: center;
   margin-bottom: 8px;
+}
+
+.branch-table-actions {
+  margin: 10px 0;
+}
+
+.branch-table-actions > button {
+  flex: 1 1 135px;
 }
 
 .branch-toggle {

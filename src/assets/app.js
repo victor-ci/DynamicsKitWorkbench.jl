@@ -22173,11 +22173,16 @@
   // src/frontend/period-label-utils.ts
   var DEFAULT_AX = 44;
   var DEFAULT_AY_SEQUENCE = [-26, -8, 10, 28];
+  var PERIOD_LABEL_MODES = /* @__PURE__ */ new Set(["legend", "annotations", "off"]);
   function defaultPeriodLabelOffset() {
     return {
       ax: DEFAULT_AX,
       ay: DEFAULT_AY_SEQUENCE[0]
     };
+  }
+  function normalizePeriodLabelMode(value, fallback = "legend") {
+    const mode = String(value ?? "");
+    return PERIOD_LABEL_MODES.has(mode) ? mode : fallback;
   }
   function finitePointIndices(xs, ys) {
     const indices = [];
@@ -37888,6 +37893,177 @@
     return TARGET_LABELS[target] || String(target);
   }
 
+  // src/frontend/manual-annotation-utils.ts
+  var DEFAULT_MANUAL_ANNOTATION_TEXT = "Annotation";
+  var MANUAL_ANNOTATION_DEFAULTS = {
+    ax: 48,
+    ay: -36,
+    showarrow: true,
+    fontSize: 13,
+    fontColor: "#e2e8f0",
+    bgColor: "#0f172a",
+    borderColor: "#60a5fa",
+    arrowColor: "#60a5fa"
+  };
+  function normalizeHexColor(value, fallback) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(value)) ? String(value) : fallback;
+  }
+  function normalizeAxisRef(value, fallback) {
+    const ref = String(value || fallback);
+    return /^[xy](\d+)?$/.test(ref) ? ref : fallback;
+  }
+  function normalizeManualPlotAnnotations(value) {
+    if (!Array.isArray(value)) return [];
+    return value.map((raw, index2) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const item = raw;
+      const x3 = Number(item.x);
+      const y4 = Number(item.y);
+      if (!Number.isFinite(x3) || !Number.isFinite(y4)) return null;
+      const fontSize = parseOptionalPositiveInteger(item.fontSize) ?? MANUAL_ANNOTATION_DEFAULTS.fontSize;
+      const ax = Number(item.ax);
+      const ay = Number(item.ay);
+      return {
+        id: String(item.id || `annotation-${index2 + 1}`),
+        text: String(item.text || DEFAULT_MANUAL_ANNOTATION_TEXT),
+        x: x3,
+        y: y4,
+        xref: normalizeAxisRef(item.xref, "x"),
+        yref: normalizeAxisRef(item.yref, "y"),
+        ax: Number.isFinite(ax) ? ax : MANUAL_ANNOTATION_DEFAULTS.ax,
+        ay: Number.isFinite(ay) ? ay : MANUAL_ANNOTATION_DEFAULTS.ay,
+        showarrow: item.showarrow !== false,
+        fontSize: Math.min(40, Math.max(8, fontSize)),
+        fontColor: normalizeHexColor(item.fontColor, MANUAL_ANNOTATION_DEFAULTS.fontColor),
+        bgColor: normalizeHexColor(item.bgColor, MANUAL_ANNOTATION_DEFAULTS.bgColor),
+        borderColor: normalizeHexColor(item.borderColor, MANUAL_ANNOTATION_DEFAULTS.borderColor),
+        arrowColor: normalizeHexColor(item.arrowColor, MANUAL_ANNOTATION_DEFAULTS.arrowColor)
+      };
+    }).filter((item) => item !== null);
+  }
+  function escapeHtml(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function manualAnnotationTextToHtml(text2) {
+    return escapeHtml(text2 || DEFAULT_MANUAL_ANNOTATION_TEXT).replace(/\n/g, "<br>");
+  }
+  function manualAnnotationTextFromHtml(text2) {
+    return String(text2 ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  }
+
+  // src/frontend/branch-visibility-utils.ts
+  function branchChildMap(branches = []) {
+    const children = {};
+    branches.forEach((branch) => {
+      var _a2;
+      if (!branch.id || !branch.parentBranchId) return;
+      (children[_a2 = branch.parentBranchId] || (children[_a2] = [])).push(branch.id);
+    });
+    return children;
+  }
+  function branchFamilyIds(branchId, branches = []) {
+    const children = branchChildMap(branches);
+    const ids = /* @__PURE__ */ new Set();
+    const visit = (id) => {
+      if (!id || ids.has(id)) return;
+      ids.add(id);
+      (children[id] || []).forEach(visit);
+    };
+    visit(branchId);
+    return Array.from(ids);
+  }
+  function pruneBranchVisibilityState(hidden = {}, branches = []) {
+    const validBranchIds = new Set(branches.map((branch) => branch.id).filter(Boolean));
+    return Object.fromEntries(Object.entries(hidden).filter(([branchId]) => validBranchIds.has(branchId)));
+  }
+
+  // src/frontend/run-validation-utils.ts
+  var RUN_VALIDATION_OPTIONAL_TYPES = /* @__PURE__ */ new Set([
+    "optional_number",
+    "optional_positive_int",
+    "optional_nonnegative_int",
+    "optional_positive_number",
+    "vector",
+    "matrix",
+    "string"
+  ]);
+  var RUN_VALIDATION_OPTIONAL_CSV_KEYS = /* @__PURE__ */ new Set(["highPeriodSkeletons", "spectrumParamValues"]);
+  var RUN_VALIDATION_POSITIVE_CSV_INT_KEYS = /* @__PURE__ */ new Set(["periods", "codim2Periods"]);
+  function parseFiniteList(rawValue, separators = /[,;\s]+/) {
+    const raw = rawValue.trim();
+    if (!raw) return [];
+    const values = raw.split(separators).map((item) => item.trim()).filter(Boolean).map(Number);
+    return values.every(Number.isFinite) ? values : null;
+  }
+  function validateSchemaValue(descriptor, rawValue, label = descriptor.label || descriptor.key, constraints = {}) {
+    const type = descriptor.type || "string";
+    const raw = rawValue.trim();
+    if (constraints.badInput) return `${label} must be a finite number.`;
+    if (raw !== "") {
+      const value = Number(raw);
+      const min = constraints.min === void 0 || constraints.min === "" ? NaN : Number(constraints.min);
+      const max = constraints.max === void 0 || constraints.max === "" ? NaN : Number(constraints.max);
+      if (Number.isFinite(min) && Number.isFinite(value) && value < min) return `${label} must be at least ${min}.`;
+      if (Number.isFinite(max) && Number.isFinite(value) && value > max) return `${label} must be at most ${max}.`;
+    }
+    if (type === "bool" || type === "multi_select" || type === "string") return null;
+    if (type === "select") return raw ? null : `${label} must be selected.`;
+    if (type === "number" || type === "int") {
+      if (raw === "") return `${label} is required.`;
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return `${label} must be a finite number.`;
+      if (type === "int" && !Number.isInteger(value)) return `${label} must be an integer.`;
+      return null;
+    }
+    if (type === "optional_number" || type === "optional_positive_number") {
+      if (raw === "") return null;
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return `${label} must be a finite number.`;
+      if (type === "optional_positive_number" && value <= 0) return `${label} must be greater than 0.`;
+      return null;
+    }
+    if (type === "optional_positive_int" || type === "optional_nonnegative_int") {
+      if (raw === "") return null;
+      const value = Number(raw);
+      if (!Number.isFinite(value) || !Number.isInteger(value)) return `${label} must be an integer.`;
+      if (type === "optional_positive_int" && value < 1) return `${label} must be at least 1.`;
+      if (type === "optional_nonnegative_int" && value < 0) return `${label} must be at least 0.`;
+      return null;
+    }
+    if (type === "csv_int" || type === "csv_number") {
+      const values = parseFiniteList(raw, /,/);
+      const required = !RUN_VALIDATION_OPTIONAL_CSV_KEYS.has(descriptor.key);
+      if (values === null) return `${label} must be a comma-separated list of finite numbers.`;
+      if (required && values.length === 0) return `${label} must contain at least one value.`;
+      if (type === "csv_int" && !values.every(Number.isInteger)) return `${label} values must be integers.`;
+      if (RUN_VALIDATION_POSITIVE_CSV_INT_KEYS.has(descriptor.key) && !values.every((value) => value >= 1)) {
+        return `${label} values must be positive integers.`;
+      }
+      return null;
+    }
+    if (type === "vector" || type === "matrix") {
+      if (raw === "") return null;
+      const values = parseFiniteList(raw);
+      return values === null ? `${label} must contain only finite numeric entries.` : null;
+    }
+    if (!RUN_VALIDATION_OPTIONAL_TYPES.has(type) && raw === "") return `${label} is required.`;
+    return null;
+  }
+  function validateIncreasingPairValues(minValue, maxValue, label, options = { strict: true }) {
+    if (minValue === null || maxValue === null) return null;
+    const valid = options.strict === false ? minValue <= maxValue : minValue < maxValue;
+    return valid ? null : `${label} maximum must be greater than minimum.`;
+  }
+  function validateLessThanValues(leftValue, rightValue, message) {
+    if (leftValue === null || rightValue === null) return null;
+    return leftValue < rightValue ? null : message;
+  }
+  function validateDistinctValues(leftValue, rightValue, message) {
+    if (leftValue === void 0 || leftValue === null || leftValue === "") return null;
+    if (rightValue === void 0 || rightValue === null || rightValue === "") return null;
+    return leftValue === rightValue ? message : null;
+  }
+
   // src/frontend/app.ts
   var state = {
     analyses: [],
@@ -37922,6 +38098,7 @@
       showAtlasWindows: true,
       showAtlasGaps: true,
       showAtlasSeedPoints: false,
+      periodLabelMode: "legend",
       heatmapView: "period",
       lyapunovColorMin: null,
       lyapunovColorMax: null,
@@ -37971,7 +38148,9 @@
       unstableLineColor: "#f87171",
       stableLineDash: "solid",
       unstableLineDash: "longdashdot",
-      periodLabelOffsets: {}
+      periodLabelOffsets: {},
+      manualAnnotations: [],
+      activeManualAnnotationId: null
     },
     lastRenderedPlot: {
       traces: [],
@@ -37990,7 +38169,8 @@
     pendingDerivedFrom: null,
     plotViews: {},
     advancedRenderContextKey: null,
-    exportPreviewActive: false
+    exportPreviewActive: false,
+    annotationPlacementMode: "idle"
   };
   var MAX_RENDERED_BRUTE_FORCE_POINTS = 6e5;
   var MAX_EXPORT_VECTOR_CLOUD_POINTS = 8e4;
@@ -38078,7 +38258,17 @@
     "importConstructorName",
     "importLabel",
     "importDescription",
-    "importKwargsJson"
+    "importKwargsJson",
+    "plotAnnotationSelect",
+    "plotAnnotationArrow",
+    "plotAnnotationText",
+    "plotAnnotationFontSize",
+    "plotAnnotationOffsetX",
+    "plotAnnotationOffsetY",
+    "plotAnnotationFontColor",
+    "plotAnnotationBgColor",
+    "plotAnnotationBorderColor",
+    "plotAnnotationArrowColor"
   ]);
   function plotSelectModeActive() {
     return els.selectionMode?.value === "plot";
@@ -38146,6 +38336,12 @@
     bfIterations: requiredElement("bfIterations"),
     bfTransient: requiredElement("bfTransient"),
     bruteForceGridCache: requiredElement("bruteForceGridCache"),
+    lyapunovSteps: requiredElement("lyapunovSteps"),
+    lyapunovIterations: requiredElement("lyapunovIterations"),
+    lyapunovTransient: requiredElement("lyapunovTransient"),
+    spectrumTimeStart: requiredElement("spectrumTimeStart"),
+    spectrumTimeStop: requiredElement("spectrumTimeStop"),
+    spectrumDt: requiredElement("spectrumDt"),
     solverSelect: requiredElement("solverSelect"),
     nInitial: requiredElement("nInitial"),
     maxBranchesPerPeriod: requiredElement("maxBranchesPerPeriod"),
@@ -38269,6 +38465,23 @@
     plotShowAtlasWindows: requiredElement("plotShowAtlasWindows"),
     plotShowAtlasGaps: requiredElement("plotShowAtlasGaps"),
     plotShowAtlasSeedPoints: requiredElement("plotShowAtlasSeedPoints"),
+    plotPeriodLabelMode: requiredElement("plotPeriodLabelMode"),
+    plotAnnotationControls: requiredElement("plotAnnotationControls"),
+    plotAnnotationPlacementNote: requiredElement("plotAnnotationPlacementNote"),
+    plotAddAnnotationBtn: requiredElement("plotAddAnnotationBtn"),
+    plotRetargetAnnotationBtn: requiredElement("plotRetargetAnnotationBtn"),
+    plotDeleteAnnotationBtn: requiredElement("plotDeleteAnnotationBtn"),
+    plotClearAnnotationsBtn: requiredElement("plotClearAnnotationsBtn"),
+    plotAnnotationSelect: requiredElement("plotAnnotationSelect"),
+    plotAnnotationArrow: requiredElement("plotAnnotationArrow"),
+    plotAnnotationText: requiredElement("plotAnnotationText"),
+    plotAnnotationFontSize: requiredElement("plotAnnotationFontSize"),
+    plotAnnotationOffsetX: requiredElement("plotAnnotationOffsetX"),
+    plotAnnotationOffsetY: requiredElement("plotAnnotationOffsetY"),
+    plotAnnotationFontColor: requiredElement("plotAnnotationFontColor"),
+    plotAnnotationBgColor: requiredElement("plotAnnotationBgColor"),
+    plotAnnotationBorderColor: requiredElement("plotAnnotationBorderColor"),
+    plotAnnotationArrowColor: requiredElement("plotAnnotationArrowColor"),
     plotHeatmapView: requiredElement("plotHeatmapView"),
     plotLyapunovColorMin: requiredElement("plotLyapunovColorMin"),
     plotLyapunovColorMax: requiredElement("plotLyapunovColorMax"),
@@ -38332,6 +38545,9 @@
     discardPreviewBtn: requiredElement("discardPreviewBtn"),
     snapshotMeta: requiredElement("snapshotMeta"),
     refinementSummary: requiredElement("refinementSummary"),
+    showAllBranchesBtn: requiredElement("showAllBranchesBtn"),
+    hideAllBranchesBtn: requiredElement("hideAllBranchesBtn"),
+    releaseBranchIsolationBtn: requiredElement("releaseBranchIsolationBtn"),
     branchTable: requiredElement("branchTable"),
     atlasCoverageSummary: requiredElement("atlasCoverageSummary"),
     atlasWindowsTable: requiredElement("atlasWindowsTable"),
@@ -38566,6 +38782,18 @@
     plotShowAtlasWindows: "Draw translucent atlas window bands on top of the bifurcation view.",
     plotShowAtlasGaps: "Draw unresolved atlas gap bands on top of the bifurcation view.",
     plotShowAtlasSeedPoints: "Draw optional atlas seed markers extracted from recovered branches.",
+    plotPeriodLabelMode: "Choose how continuation/atlas branch periods are labeled: in the trace legend, as draggable plot annotations, or hidden. Legend and annotation period labels are mutually exclusive.",
+    plotAnnotationControls: "Create publication annotations that persist with the session UI state and export with the figure.",
+    plotAnnotationSelect: "Choose an existing manual annotation to edit.",
+    plotAnnotationArrow: "Draw an arrow from the annotation text box to its target point.",
+    plotAnnotationText: "Annotation text. Line breaks are preserved.",
+    plotAnnotationFontSize: "Manual annotation text size.",
+    plotAnnotationOffsetX: "Horizontal text-box offset, in screen pixels, from the arrow target.",
+    plotAnnotationOffsetY: "Vertical text-box offset, in screen pixels, from the arrow target.",
+    plotAnnotationFontColor: "Manual annotation text colour.",
+    plotAnnotationBgColor: "Manual annotation background colour.",
+    plotAnnotationBorderColor: "Manual annotation border colour.",
+    plotAnnotationArrowColor: "Manual annotation arrow colour.",
     plotHeatmapView: "For Lyapunov-enabled 2D maps or direct Lyapunov-field analyses, switch the displayed heatmap view without rerunning.",
     plotBruteForceOpacity: "Opacity of the brute-force cloud layer in overlay plots.",
     plotPointSize: "Marker size used for branch points and scatter views.",
@@ -38601,7 +38829,7 @@
     autoFactor: "Let the workbench estimate a refinement factor automatically from the local branch spacing.",
     comparePreviewToggle: "When enabled, draw the preview branches on top of the current snapshot for before/after comparison."
   };
-  function escapeHtml(value) {
+  function escapeHtml2(value) {
     return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function formatElapsedClock(ms) {
@@ -39105,7 +39333,7 @@
   function updateOverlayReferenceOptions() {
     const current = state.session;
     const candidates = current ? Object.values(state.sessionArchive).filter((candidate) => canOverlayArchivedSession(current, candidate)) : [];
-    els.overlayReferenceSelect.innerHTML = ['<option value="">No overlay</option>'].concat(candidates.map((candidate) => `<option value="${escapeHtml(sessionArchiveKey(candidate))}">${escapeHtml(`${candidate.analysisType} \xB7 ${candidate.systemLabel}`)}</option>`)).join("");
+    els.overlayReferenceSelect.innerHTML = ['<option value="">No overlay</option>'].concat(candidates.map((candidate) => `<option value="${escapeHtml2(sessionArchiveKey(candidate))}">${escapeHtml2(`${candidate.analysisType} \xB7 ${candidate.systemLabel}`)}</option>`)).join("");
     const active = currentOverlayReferenceSession();
     if (!active) {
       els.overlayReferenceSelect.value = "";
@@ -39198,6 +39426,7 @@
       showAtlasWindows: true,
       showAtlasGaps: true,
       showAtlasSeedPoints: false,
+      periodLabelMode: "legend",
       heatmapView: "period",
       lyapunovColorMin: null,
       lyapunovColorMax: null,
@@ -39247,9 +39476,12 @@
       unstableLineColor: "#f87171",
       stableLineDash: "solid",
       unstableLineDash: "longdashdot",
-      periodLabelOffsets: {}
+      periodLabelOffsets: {},
+      manualAnnotations: [],
+      activeManualAnnotationId: null
     };
     state.exportPreviewActive = false;
+    state.annotationPlacementMode = "idle";
   }
   function normalizedPlotControlState(raw = {}) {
     const base = { ...state.plotControls, ...raw };
@@ -39268,6 +39500,7 @@
       showAtlasWindows: !!base.showAtlasWindows,
       showAtlasGaps: !!base.showAtlasGaps,
       showAtlasSeedPoints: !!base.showAtlasSeedPoints,
+      periodLabelMode: normalizePeriodLabelMode(base.periodLabelMode),
       heatmapView: ["period", "lyapunov", "lyapunov_zero_contour"].includes(String(base.heatmapView)) ? String(base.heatmapView) : "period",
       lyapunovColorMin: lyapunovColorMin ?? null,
       lyapunovColorMax: lyapunovColorMin !== void 0 && lyapunovColorMax !== void 0 && !(lyapunovColorMin < lyapunovColorMax) ? null : lyapunovColorMax ?? null,
@@ -39316,13 +39549,12 @@
       unstableLineColor: normalizeHexColor(base.unstableLineColor, "#f87171"),
       stableLineDash: PLOTLY_LINE_DASHES.includes(String(base.stableLineDash)) ? String(base.stableLineDash) : "solid",
       unstableLineDash: PLOTLY_LINE_DASHES.includes(String(base.unstableLineDash)) ? String(base.unstableLineDash) : "longdashdot",
-      periodLabelOffsets: normalizePeriodLabelOffsets(base.periodLabelOffsets)
+      periodLabelOffsets: normalizePeriodLabelOffsets(base.periodLabelOffsets),
+      manualAnnotations: normalizeManualPlotAnnotations(base.manualAnnotations),
+      activeManualAnnotationId: String(base.activeManualAnnotationId || "") || null
     };
   }
   var PLOTLY_LINE_DASHES = ["solid", "dot", "dash", "longdash", "dashdot", "longdashdot"];
-  function normalizeHexColor(value, fallback) {
-    return /^#[0-9a-fA-F]{6}$/.test(String(value)) ? String(value) : fallback;
-  }
   function currentUiStatePayload() {
     const payload = {
       plotControls: {
@@ -39370,6 +39602,7 @@
     els.plotShowAtlasWindows.checked = state.plotControls.showAtlasWindows;
     els.plotShowAtlasGaps.checked = state.plotControls.showAtlasGaps;
     els.plotShowAtlasSeedPoints.checked = state.plotControls.showAtlasSeedPoints;
+    els.plotPeriodLabelMode.value = state.plotControls.periodLabelMode;
     els.plotHeatmapView.value = state.plotControls.heatmapView;
     els.plotLyapunovColorMin.value = optionalNumberInputValue(state.plotControls.lyapunovColorMin);
     els.plotLyapunovColorMax.value = optionalNumberInputValue(state.plotControls.lyapunovColorMax);
@@ -39391,6 +39624,7 @@
     els.exportPlotWidth.value = positiveIntegerInputValue(state.plotControls.exportWidth);
     els.exportPlotHeight.value = positiveIntegerInputValue(state.plotControls.exportHeight);
     els.exportPlotScale.value = positiveNumberInputValue(state.plotControls.exportScale);
+    renderManualAnnotationControls();
   }
   function normalizePlotModeForSession(session = state.session) {
     const plotKind = session?.plot?.kind;
@@ -39455,6 +39689,7 @@
     setVisibility("plotShowAtlasWindowsField", isAtlasOverlay);
     setVisibility("plotShowAtlasGapsField", isAtlasOverlay);
     setVisibility("plotShowAtlasSeedPointsField", isAtlasOverlay);
+    setVisibility("plotPeriodLabelModeField", isOverlayPlot && state.plotControls.mode === "bifurcation");
     setVisibility("plotHeatmapViewField", hasLyapunovHeatmapLayer);
     setVisibility("plotLyapunovDisplayGrid", hasLyapunovHeatmapLayer);
     setVisibility("plotLyapunovDisplayNote", hasLyapunovHeatmapLayer);
@@ -39463,6 +39698,7 @@
     setVisibility("plotPointSizeField", !isHeatmapPlot);
     setVisibility("plotCloudLodTargetField", isOverlayPlot || isBruteForceScatter);
     setVisibility("plotLineWidthField", isOverlayPlot || isPhasePlot || isSpectrumPlot || hasCurveOverlays);
+    setVisibility("plotAnnotationControls", manualAnnotationsSupported(session?.plot));
     setVisibility("plotLogAxesField", !isHeatmapPlot && !!plotKind && !isSpectrumPlot);
     setVisibility("plotExportControls", !!plotKind);
     setVisibility("exportPlotEngineField", isHeatmapPlot && state.plotControls.exportFormat === "png");
@@ -39482,7 +39718,7 @@
       { value: "lyapunov", label: "Lyapunov field" },
       { value: "lyapunov_zero_contour", label: "Lyapunov + zero contour" }
     ];
-    els.plotHeatmapView.innerHTML = options.map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`).join("");
+    els.plotHeatmapView.innerHTML = options.map((option) => `<option value="${escapeHtml2(option.value)}">${escapeHtml2(option.label)}</option>`).join("");
     const allowedValues = new Set(options.map((option) => option.value));
     const fallbackValue = directLyapunovField ? "lyapunov" : "period";
     if (!hasLayer) {
@@ -39527,7 +39763,7 @@
     return base;
   }
   function ensureSelectOptions(select, values, currentValue, fallbackValue) {
-    select.innerHTML = values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(plotPropertyLabel(value))}</option>`).join("");
+    select.innerHTML = values.map((value) => `<option value="${escapeHtml2(value)}">${escapeHtml2(plotPropertyLabel(value))}</option>`).join("");
     const target = values.includes(currentValue) ? currentValue : values.includes(fallbackValue) ? fallbackValue : values[0] || "";
     select.value = target;
     return target;
@@ -39591,6 +39827,7 @@
     state.plotControls.showAtlasWindows = els.plotShowAtlasWindows.checked;
     state.plotControls.showAtlasGaps = els.plotShowAtlasGaps.checked;
     state.plotControls.showAtlasSeedPoints = els.plotShowAtlasSeedPoints.checked;
+    state.plotControls.periodLabelMode = normalizePeriodLabelMode(els.plotPeriodLabelMode.value);
     state.plotControls.heatmapView = els.plotHeatmapView.value || "period";
     state.plotControls.lyapunovColorMin = parseOptionalNumber(els.plotLyapunovColorMin.value) ?? null;
     state.plotControls.lyapunovColorMax = parseOptionalNumber(els.plotLyapunovColorMax.value) ?? null;
@@ -40019,6 +40256,177 @@
     els.plotZLabel.placeholder = defaults.z || "Auto z-axis label";
     els.plotColorbarLabel.placeholder = defaults.colorbar || "Auto colorbar label";
   }
+  function manualAnnotationsSupported(plotSpec = state.session?.plot) {
+    return !!plotSpec?.kind && plotSpec.kind !== "phase_portrait";
+  }
+  function activeManualAnnotation() {
+    const annotations = state.plotControls.manualAnnotations;
+    if (!annotations.length) {
+      state.plotControls.activeManualAnnotationId = null;
+      return null;
+    }
+    const active = annotations.find((item) => item.id === state.plotControls.activeManualAnnotationId) || annotations[0];
+    state.plotControls.activeManualAnnotationId = active.id;
+    return active;
+  }
+  function manualAnnotationLabel(annotation, index2) {
+    const text2 = annotation.text.trim().replace(/\s+/g, " ");
+    return text2 ? `${index2 + 1}. ${text2.slice(0, 42)}${text2.length > 42 ? "\u2026" : ""}` : `${index2 + 1}. Annotation`;
+  }
+  function renderManualAnnotationControls() {
+    const supported = manualAnnotationsSupported();
+    const annotations = state.plotControls.manualAnnotations;
+    const active = activeManualAnnotation();
+    els.plotAnnotationSelect.innerHTML = annotations.length ? annotations.map((annotation, index2) => `<option value="${escapeHtml2(annotation.id)}">${escapeHtml2(manualAnnotationLabel(annotation, index2))}</option>`).join("") : '<option value="">No annotations</option>';
+    els.plotAnnotationSelect.value = active?.id || "";
+    const placementText = state.annotationPlacementMode === "add" ? "Click anywhere inside the plot area to anchor the new annotation arrow." : state.annotationPlacementMode === "retarget" ? "Click anywhere inside the plot area to move the selected annotation arrow target." : supported ? "Add a note, click anywhere in the plot to anchor its arrow, then drag or edit the text box." : "Manual annotations are available for 2D plots.";
+    els.plotAnnotationPlacementNote.textContent = placementText;
+    els.plotAddAnnotationBtn.textContent = state.annotationPlacementMode === "add" ? "Cancel add" : "Add annotation";
+    els.plotRetargetAnnotationBtn.textContent = state.annotationPlacementMode === "retarget" ? "Cancel move" : "Move arrow target";
+    els.plotAddAnnotationBtn.disabled = !supported;
+    els.plotRetargetAnnotationBtn.disabled = !supported || !active;
+    els.plotDeleteAnnotationBtn.disabled = !active;
+    els.plotClearAnnotationsBtn.disabled = annotations.length === 0;
+    els.plotAnnotationSelect.disabled = annotations.length === 0;
+    const editingDisabled = !active;
+    [
+      els.plotAnnotationArrow,
+      els.plotAnnotationText,
+      els.plotAnnotationFontSize,
+      els.plotAnnotationOffsetX,
+      els.plotAnnotationOffsetY,
+      els.plotAnnotationFontColor,
+      els.plotAnnotationBgColor,
+      els.plotAnnotationBorderColor,
+      els.plotAnnotationArrowColor
+    ].forEach((control) => {
+      control.disabled = editingDisabled;
+    });
+    if (!active) {
+      els.plotAnnotationArrow.checked = true;
+      els.plotAnnotationText.value = "";
+      els.plotAnnotationFontSize.value = String(MANUAL_ANNOTATION_DEFAULTS.fontSize);
+      els.plotAnnotationOffsetX.value = String(MANUAL_ANNOTATION_DEFAULTS.ax);
+      els.plotAnnotationOffsetY.value = String(MANUAL_ANNOTATION_DEFAULTS.ay);
+      els.plotAnnotationFontColor.value = MANUAL_ANNOTATION_DEFAULTS.fontColor;
+      els.plotAnnotationBgColor.value = MANUAL_ANNOTATION_DEFAULTS.bgColor;
+      els.plotAnnotationBorderColor.value = MANUAL_ANNOTATION_DEFAULTS.borderColor;
+      els.plotAnnotationArrowColor.value = MANUAL_ANNOTATION_DEFAULTS.arrowColor;
+      return;
+    }
+    els.plotAnnotationArrow.checked = active.showarrow;
+    els.plotAnnotationText.value = active.text;
+    els.plotAnnotationFontSize.value = positiveIntegerInputValue(active.fontSize);
+    els.plotAnnotationOffsetX.value = String(active.ax);
+    els.plotAnnotationOffsetY.value = String(active.ay);
+    els.plotAnnotationFontColor.value = active.fontColor;
+    els.plotAnnotationBgColor.value = active.bgColor;
+    els.plotAnnotationBorderColor.value = active.borderColor;
+    els.plotAnnotationArrowColor.value = active.arrowColor;
+  }
+  function syncActiveManualAnnotationFromInputs() {
+    const active = activeManualAnnotation();
+    if (!active) return false;
+    active.text = els.plotAnnotationText.value || DEFAULT_MANUAL_ANNOTATION_TEXT;
+    active.showarrow = els.plotAnnotationArrow.checked;
+    active.fontSize = Math.min(40, Math.max(8, parseOptionalPositiveInteger(els.plotAnnotationFontSize.value) ?? MANUAL_ANNOTATION_DEFAULTS.fontSize));
+    active.ax = Number.isFinite(Number(els.plotAnnotationOffsetX.value)) ? Number(els.plotAnnotationOffsetX.value) : MANUAL_ANNOTATION_DEFAULTS.ax;
+    active.ay = Number.isFinite(Number(els.plotAnnotationOffsetY.value)) ? Number(els.plotAnnotationOffsetY.value) : MANUAL_ANNOTATION_DEFAULTS.ay;
+    active.fontColor = normalizeHexColor(els.plotAnnotationFontColor.value, MANUAL_ANNOTATION_DEFAULTS.fontColor);
+    active.bgColor = normalizeHexColor(els.plotAnnotationBgColor.value, MANUAL_ANNOTATION_DEFAULTS.bgColor);
+    active.borderColor = normalizeHexColor(els.plotAnnotationBorderColor.value, MANUAL_ANNOTATION_DEFAULTS.borderColor);
+    active.arrowColor = normalizeHexColor(els.plotAnnotationArrowColor.value, MANUAL_ANNOTATION_DEFAULTS.arrowColor);
+    return true;
+  }
+  function manualPlotAnnotations(plotSpec = state.session?.plot) {
+    if (!manualAnnotationsSupported(plotSpec)) return [];
+    return state.plotControls.manualAnnotations.map((annotation) => {
+      const active = annotation.id === state.plotControls.activeManualAnnotationId;
+      return {
+        _manualAnnotationId: annotation.id,
+        x: annotation.x,
+        y: annotation.y,
+        xref: annotation.xref,
+        yref: annotation.yref,
+        text: manualAnnotationTextToHtml(annotation.text),
+        showarrow: annotation.showarrow,
+        ax: annotation.ax,
+        ay: annotation.ay,
+        axref: "pixel",
+        ayref: "pixel",
+        arrowhead: 2,
+        arrowsize: 1,
+        arrowwidth: active ? 2.2 : 1.5,
+        arrowcolor: annotation.arrowColor,
+        bgcolor: annotation.bgColor,
+        bordercolor: active ? annotation.arrowColor : annotation.borderColor,
+        borderwidth: active ? 2 : 1,
+        borderpad: 5,
+        captureevents: true,
+        font: {
+          color: annotation.fontColor,
+          size: annotation.fontSize,
+          family: state.plotControls.fontFamily
+        }
+      };
+    });
+  }
+  function createManualAnnotationId() {
+    return `annotation-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+  function startManualAnnotationPlacement(mode) {
+    if (!manualAnnotationsSupported()) return;
+    if (mode === "retarget" && !activeManualAnnotation()) return;
+    state.annotationPlacementMode = mode;
+    renderManualAnnotationControls();
+  }
+  function clearManualAnnotationPlacement() {
+    state.annotationPlacementMode = "idle";
+    renderManualAnnotationControls();
+  }
+  function deleteActiveManualAnnotation() {
+    const active = activeManualAnnotation();
+    if (!active) return;
+    state.plotControls.manualAnnotations = state.plotControls.manualAnnotations.filter((item) => item.id !== active.id);
+    state.plotControls.activeManualAnnotationId = state.plotControls.manualAnnotations[0]?.id || null;
+    state.annotationPlacementMode = "idle";
+    renderManualAnnotationControls();
+    renderPlot();
+  }
+  function clearManualAnnotations() {
+    if (!state.plotControls.manualAnnotations.length) return;
+    if (!window.confirm("Clear all manual plot annotations?")) return;
+    state.plotControls.manualAnnotations = [];
+    state.plotControls.activeManualAnnotationId = null;
+    state.annotationPlacementMode = "idle";
+    renderManualAnnotationControls();
+    renderPlot();
+  }
+  function updateManualAnnotationAtTarget(target) {
+    if (state.annotationPlacementMode === "retarget") {
+      const active = activeManualAnnotation();
+      if (!active) return;
+      active.x = target.x;
+      active.y = target.y;
+      active.xref = target.xref;
+      active.yref = target.yref;
+    } else {
+      const annotation = {
+        id: createManualAnnotationId(),
+        text: DEFAULT_MANUAL_ANNOTATION_TEXT,
+        x: target.x,
+        y: target.y,
+        xref: target.xref,
+        yref: target.yref,
+        ...MANUAL_ANNOTATION_DEFAULTS
+      };
+      state.plotControls.manualAnnotations.push(annotation);
+      state.plotControls.activeManualAnnotationId = annotation.id;
+    }
+    state.annotationPlacementMode = "idle";
+    renderManualAnnotationControls();
+    renderPlot();
+  }
   function syncBranchVisibilityState(session) {
     const branchIds = /* @__PURE__ */ new Set([
       ...(session?.currentSnapshot?.branches || []).map((branch) => branch.id),
@@ -40032,11 +40440,7 @@
       ...(session?.currentSnapshot?.branches || []).map((branch) => String(branch.generation ?? 0)),
       ...(session?.previewSnapshot?.branches || []).map((branch) => String(branch.generation ?? 0))
     ]);
-    const nextHidden = {};
-    Object.entries(state.plotControls.hiddenBranchIds || {}).forEach(([branchId, hidden]) => {
-      if (branchIds.has(branchId)) nextHidden[branchId] = hidden;
-    });
-    state.plotControls.hiddenBranchIds = nextHidden;
+    state.plotControls.hiddenBranchIds = pruneBranchVisibilityState(state.plotControls.hiddenBranchIds || {}, Array.from(branchIds).map((id) => ({ id })));
     state.plotControls.hiddenSources = Object.fromEntries(Object.entries(state.plotControls.hiddenSources || {}).filter(([source]) => sources.has(source)));
     state.plotControls.hiddenGenerations = Object.fromEntries(Object.entries(state.plotControls.hiddenGenerations || {}).filter(([generation]) => generations.has(generation)));
     if (state.plotControls.isolatedBranchId && !branchIds.has(state.plotControls.isolatedBranchId)) {
@@ -40045,6 +40449,36 @@
     if (state.plotControls.hoveredBranchId && !branchIds.has(state.plotControls.hoveredBranchId)) {
       state.plotControls.hoveredBranchId = null;
     }
+  }
+  function activeBranchSnapshot() {
+    return state.session?.previewSnapshot || state.session?.currentSnapshot || null;
+  }
+  function branchFamilyIds2(branchId, snapshot = activeBranchSnapshot()) {
+    return branchFamilyIds(branchId, snapshot?.branches || []);
+  }
+  function setBranchesHidden(branchIds, hidden) {
+    branchIds.forEach((branchId) => {
+      if (!branchId) return;
+      if (hidden) state.plotControls.hiddenBranchIds[branchId] = true;
+      else delete state.plotControls.hiddenBranchIds[branchId];
+      if (hidden && state.plotControls.isolatedBranchId === branchId) {
+        state.plotControls.isolatedBranchId = null;
+      }
+    });
+  }
+  function setAllBranchesHidden(hidden) {
+    const snapshot = activeBranchSnapshot();
+    const branchIds = (snapshot?.branches || []).map((branch) => branch.id).filter(Boolean);
+    setBranchesHidden(branchIds, hidden);
+    if (hidden) state.plotControls.isolatedBranchId = null;
+    renderBranchTable(snapshot);
+    renderPlot();
+  }
+  function releaseBranchIsolation() {
+    if (!state.plotControls.isolatedBranchId) return;
+    state.plotControls.isolatedBranchId = null;
+    renderBranchTable(activeBranchSnapshot());
+    renderPlot();
   }
   function renderPlotFilterChips(session) {
     const sourceValues = [...new Set([
@@ -40059,7 +40493,7 @@
     const renderChips = (container, values, hiddenMap, kind) => {
       container.innerHTML = values.length ? values.map((value) => {
         const hidden = !!hiddenMap[value];
-        return `<button class="ghost filter-chip${hidden ? " filter-chip-off" : ""}" type="button" data-filter-kind="${kind}" data-filter-value="${escapeHtml(value)}">${escapeHtml(value)}</button>`;
+        return `<button class="ghost filter-chip${hidden ? " filter-chip-off" : ""}" type="button" data-filter-kind="${kind}" data-filter-value="${escapeHtml2(value)}">${escapeHtml2(value)}</button>`;
       }).join("") : '<span class="muted">No filters for this session.</span>';
       Array.from(container.querySelectorAll(".filter-chip")).forEach((button) => {
         const chip = button;
@@ -40622,36 +41056,194 @@
   function clearRunError() {
     setRunError("");
   }
-  function bruteForceTransientError() {
-    const analysis = els.analysisType.value;
-    if (analysis !== "brute_force" && analysis !== "atlas") return null;
-    const iterations = Number(els.bfIterations.value);
-    const transient = Number(els.bfTransient.value);
-    if (!Number.isFinite(iterations) || !Number.isFinite(transient)) return null;
-    if (transient >= iterations) {
-      return `Brute-force transient (${transient}) must be less than iterations (${iterations}); otherwise no points are recorded and the diagram (and atlas cloud) is empty.`;
+  function labelTextForControl(control) {
+    const label = control.closest("label");
+    return (label?.querySelector("span")?.textContent || control.getAttribute("aria-label") || control.id || "Field").trim();
+  }
+  function controlIsVisible(control) {
+    if (!control || control.hidden) return false;
+    const field = control.closest("label, section, details");
+    if (field?.hidden) return false;
+    let current = control;
+    while (current && current !== document.body) {
+      if (current.hidden) return false;
+      const style = window.getComputedStyle(current);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      current = current.parentElement;
     }
-    return null;
+    return true;
+  }
+  function clearRunValidationMarks() {
+    document.querySelectorAll('[data-run-validation-field="true"]').forEach((control) => {
+      control.setCustomValidity("");
+      control.classList.remove("input-invalid");
+      control.removeAttribute("aria-invalid");
+      if (control.dataset.validationTitle === "true") {
+        control.removeAttribute("title");
+        delete control.dataset.validationTitle;
+      }
+      delete control.dataset.runValidationField;
+    });
+  }
+  function setRunValidationMark(issue) {
+    const { control, message } = issue;
+    control.dataset.runValidationField = "true";
+    control.setCustomValidity(message);
+    control.classList.add("input-invalid");
+    control.setAttribute("aria-invalid", "true");
+    control.title = message;
+    control.dataset.validationTitle = "true";
+  }
+  function addRunValidationIssue(issues, control, message) {
+    if (!control || control.disabled || !controlIsVisible(control)) return;
+    issues.push({ control, message });
+  }
+  function validateSchemaControl(descriptor, control) {
+    const label = descriptor.label || labelTextForControl(control);
+    return validateSchemaValue(descriptor, control.value, label, {
+      min: control instanceof HTMLInputElement ? control.min : void 0,
+      max: control instanceof HTMLInputElement ? control.max : void 0,
+      badInput: control instanceof HTMLInputElement ? control.validity.badInput : false
+    });
+  }
+  function currentApplicableRunControls() {
+    const spec = currentSystemSpec();
+    const visibilityContext = currentOptionVisibilityContext();
+    return applicableOptionDescriptors(state.analysisOptionSchema, els.analysisType.value, spec?.kind, visibilityContext).filter((descriptor) => descriptor.compatOnly !== true).map((descriptor) => ({ descriptor, control: optionDescriptorControl(descriptor) })).filter((entry) => !!entry.control && !entry.control.disabled && controlIsVisible(entry.control));
+  }
+  function validateAnalysisParameterInputs(issues) {
+    els.analysisParamsGrid.querySelectorAll('input[id^="analysis_"]').forEach((input) => {
+      if (input.disabled || !controlIsVisible(input)) return;
+      const value = Number(input.value);
+      if (input.value.trim() === "" || !Number.isFinite(value)) {
+        addRunValidationIssue(issues, input, `${labelTextForControl(input)} must be a finite number.`);
+      }
+    });
+  }
+  function validateConstructorOptionInputs(issues) {
+    els.systemOptionsGrid.querySelectorAll('input[id^="constructor_"]').forEach((input) => {
+      if (input.disabled || !controlIsVisible(input) || input.value.trim() === "") return;
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) {
+        addRunValidationIssue(issues, input, `${labelTextForControl(input)} must be a finite number.`);
+      }
+    });
+  }
+  function visibleFiniteValue(input) {
+    if (!input || input.disabled || !controlIsVisible(input) || input.value.trim() === "") return null;
+    const value = Number(input.value);
+    return Number.isFinite(value) ? value : null;
+  }
+  function validateIncreasingPair(issues, minInput, maxInput, label, options = { strict: true }) {
+    const minValue = visibleFiniteValue(minInput);
+    const maxValue = visibleFiniteValue(maxInput);
+    const message = validateIncreasingPairValues(minValue, maxValue, label, options);
+    if (message) addRunValidationIssue(issues, maxInput, message);
+  }
+  function validateLessThan(issues, leftInput, rightInput, message) {
+    const left = visibleFiniteValue(leftInput);
+    const right = visibleFiniteValue(rightInput);
+    const validationMessage = validateLessThanValues(left, right, message);
+    if (validationMessage) addRunValidationIssue(issues, leftInput, validationMessage);
+  }
+  function validateRunCrossFieldRules(issues) {
+    const analysis = els.analysisType.value;
+    if (["atlas", "continuation", "brute_force", "lyapunov_diagram", "skeleton"].includes(analysis)) {
+      validateIncreasingPair(issues, els.paramMin, els.paramMax, "Parameter range");
+    }
+    if (["atlas", "brute_force"].includes(analysis)) {
+      validateLessThan(
+        issues,
+        els.bfTransient,
+        els.bfIterations,
+        `Brute-force transient must be less than iterations; otherwise no points are recorded${analysis === "atlas" ? " and the atlas cloud is empty" : ""}.`
+      );
+    }
+    if (analysis === "lyapunov_diagram") {
+      validateLessThan(issues, els.lyapunovTransient, els.lyapunovIterations, "Lyapunov transient must be less than Lyapunov iterations.");
+    }
+    if (["bifurcation_map", "lyapunov_field", "codim2_curves"].includes(analysis)) {
+      validateIncreasingPair(issues, els.mapAMin, els.mapAMax, "Map A range");
+      validateIncreasingPair(issues, els.mapBMin, els.mapBMax, "Map B range");
+      const message = validateDistinctValues(els.mapAParam.value, els.mapBParam.value, "Map A and Map B must sweep different primary parameters.");
+      if (message) addRunValidationIssue(issues, els.mapBParam, message);
+    }
+    if (analysis === "bifurcation_map" && currentMapSeedMode() === "neighbor_accelerated") {
+      const mapIterations = document.getElementById("mapIterations");
+      if (mapIterations) {
+        validateLessThan(issues, els.mapNeighborTransient, mapIterations, "Neighbour transient must be less than map iterations.");
+      }
+    }
+    const mapLyapunovIterations = document.getElementById("mapLyapunovIterations");
+    const mapLyapunovTransient = document.getElementById("mapLyapunovTransient");
+    if (mapLyapunovIterations && mapLyapunovTransient) {
+      validateLessThan(issues, mapLyapunovTransient, mapLyapunovIterations, "Lyapunov transient must be less than Lyapunov iterations.");
+    }
+    if (analysis === "basins") {
+      validateIncreasingPair(issues, els.gridXMin, els.gridXMax, "Grid X range");
+      validateIncreasingPair(issues, els.gridYMin, els.gridYMax, "Grid Y range");
+      const xIndex = document.getElementById("basinsXIndex");
+      const yIndex = document.getElementById("basinsYIndex");
+      if (xIndex && yIndex) {
+        const message = validateDistinctValues(visibleFiniteValue(xIndex), visibleFiniteValue(yIndex), "Basins X and Y state indices must be different.");
+        if (message) addRunValidationIssue(issues, yIndex, message);
+      }
+    }
+    if (analysis === "phase_portrait") {
+      validateIncreasingPair(issues, els.phaseTimeStart, els.phaseTimeStop, "Phase time range");
+    }
+    if (analysis === "power_spectrum") {
+      validateIncreasingPair(issues, els.spectrumTimeStart, els.spectrumTimeStop, "Spectrum time range");
+      const start = visibleFiniteValue(els.spectrumTimeStart);
+      const stop = visibleFiniteValue(els.spectrumTimeStop);
+      const dt3 = visibleFiniteValue(els.spectrumDt);
+      if (start !== null && stop !== null && dt3 !== null && dt3 >= stop - start) {
+        addRunValidationIssue(issues, els.spectrumDt, "Spectrum sample dt must be smaller than the time span.");
+      }
+    }
+    if (["atlas", "continuation", "codim2_curves"].includes(analysis)) {
+      const ds = visibleFiniteValue(els.ds);
+      const dsmin = visibleFiniteValue(els.dsmin);
+      const dsmax = visibleFiniteValue(els.dsmax);
+      if (ds !== null && ds <= 0) addRunValidationIssue(issues, els.ds, "Initial continuation step ds must be greater than 0.");
+      if (dsmin !== null && dsmin <= 0) addRunValidationIssue(issues, els.dsmin, "Minimum continuation step dsmin must be greater than 0.");
+      if (dsmax !== null && dsmax <= 0) addRunValidationIssue(issues, els.dsmax, "Maximum continuation step dsmax must be greater than 0.");
+      if (dsmin !== null && dsmax !== null && dsmin > dsmax) addRunValidationIssue(issues, els.dsmax, "dsmax must be greater than or equal to dsmin.");
+      if (ds !== null && dsmax !== null && ds > dsmax) addRunValidationIssue(issues, els.ds, "Initial ds must be less than or equal to dsmax.");
+    }
+  }
+  function collectRunValidationIssues() {
+    const issues = [];
+    currentApplicableRunControls().forEach(({ descriptor, control }) => {
+      const message = validateSchemaControl(descriptor, control);
+      if (message) addRunValidationIssue(issues, control, message);
+    });
+    validateAnalysisParameterInputs(issues);
+    validateConstructorOptionInputs(issues);
+    validateRunCrossFieldRules(issues);
+    return issues;
   }
   function syncRunValidation() {
-    const error = bruteForceTransientError();
-    els.bfTransient.setCustomValidity(error || "");
-    els.bfTransient.setAttribute("aria-invalid", error ? "true" : "false");
-    els.bfTransient.classList.toggle("input-invalid", !!error);
-    const showedOurBanner = els.bfTransient.dataset.validationBanner === "true";
-    if (error) {
+    clearRunValidationMarks();
+    const issues = collectRunValidationIssues();
+    issues.forEach(setRunValidationMark);
+    const firstError = issues[0]?.message || "";
+    if (firstError) {
       els.runBtn.dataset.validationLocked = "true";
       els.runBtn.disabled = true;
-      els.runBtn.title = error;
-      setRunError(error);
-      els.bfTransient.dataset.validationBanner = "true";
+      els.runBtn.title = firstError;
+      els.runError.dataset.validationBanner = "true";
+      setRunError(firstError);
     } else {
       delete els.runBtn.dataset.validationLocked;
       els.runBtn.removeAttribute("title");
       els.runBtn.disabled = state.busy || els.runBtn.dataset.locked === "true";
-      if (showedOurBanner) clearRunError();
-      delete els.bfTransient.dataset.validationBanner;
+      if (els.runError.dataset.validationBanner === "true") {
+        clearRunError();
+        delete els.runError.dataset.validationBanner;
+      }
     }
+    return issues;
   }
   function setFormDirty(dirty) {
     state.formDirty = !!dirty;
@@ -41037,9 +41629,9 @@
     return availableAnalysisPresets(spec).find((preset) => preset.id === els.analysisPresetSelect.value) || null;
   }
   function labelMarkup(label, description = "") {
-    const safeLabel = escapeHtml(label);
-    const safeDescription = description ? escapeHtml(description) : "";
-    const iconMarkup = safeDescription ? `<button type="button" class="tooltip-icon tooltip-trigger" aria-label="${escapeHtml(`${label}: more information`)}" aria-description="${safeDescription}" aria-haspopup="true" aria-expanded="false" data-tooltip-title="${safeLabel}" data-tooltip-body="${safeDescription}" data-has-tooltip="true">\u24D8</button>` : "";
+    const safeLabel = escapeHtml2(label);
+    const safeDescription = description ? escapeHtml2(description) : "";
+    const iconMarkup = safeDescription ? `<button type="button" class="tooltip-icon tooltip-trigger" aria-label="${escapeHtml2(`${label}: more information`)}" aria-description="${safeDescription}" aria-haspopup="true" aria-expanded="false" data-tooltip-title="${safeLabel}" data-tooltip-body="${safeDescription}" data-has-tooltip="true">\u24D8</button>` : "";
     return `<span class="field-label">${safeLabel}${iconMarkup}</span>`;
   }
   function parameterDocs(spec) {
@@ -41075,7 +41667,7 @@
   function renderParamSelectors(spec, defaults = spec.analysisDefaults || {}) {
     const docs = parameterDocs(spec);
     const names = Object.keys(defaults.analysisParams || {});
-    const optionMarkup = names.map((name) => `<option value="${escapeHtml(name)}" title="${escapeHtml(docs[name] || "")}">${escapeHtml(name)}</option>`).join("");
+    const optionMarkup = names.map((name) => `<option value="${escapeHtml2(name)}" title="${escapeHtml2(docs[name] || "")}">${escapeHtml2(name)}</option>`).join("");
     els.bifurcationParam.innerHTML = optionMarkup;
     els.mapAParam.innerHTML = optionMarkup;
     els.mapBParam.innerHTML = optionMarkup;
@@ -41085,7 +41677,7 @@
   }
   function renderAnalysisPresets(spec, selectedPresetId = "") {
     const presets = availableAnalysisPresets(spec);
-    els.analysisPresetSelect.innerHTML = [`<option value="">Workbench defaults</option>`].concat(presets.map((preset) => `<option value="${escapeHtml(preset.id)}" title="${escapeHtml(preset.description || "")}">${escapeHtml(preset.label)}</option>`)).join("");
+    els.analysisPresetSelect.innerHTML = [`<option value="">Workbench defaults</option>`].concat(presets.map((preset) => `<option value="${escapeHtml2(preset.id)}" title="${escapeHtml2(preset.description || "")}">${escapeHtml2(preset.label)}</option>`)).join("");
     els.analysisPresetSelect.value = presets.some((preset) => preset.id === selectedPresetId) ? selectedPresetId : "";
     els.applyAnalysisPresetBtn.disabled = !presets.length;
     applyFieldDocToControl(
@@ -41115,13 +41707,13 @@
     const primary = els.bifurcationParam.value;
     const valid = new Set(names.filter((name) => name !== primary));
     const preserved = (selectedValues || []).map((value) => String(value)).filter((value) => valid.has(value));
-    els.linkedBifurcationParams.innerHTML = names.filter((name) => name !== primary).map((name) => `<option value="${escapeHtml(name)}" title="${escapeHtml(docs[name] || "")}">${escapeHtml(name)}</option>`).join("");
+    els.linkedBifurcationParams.innerHTML = names.filter((name) => name !== primary).map((name) => `<option value="${escapeHtml2(name)}" title="${escapeHtml2(docs[name] || "")}">${escapeHtml2(name)}</option>`).join("");
     setMultiSelectValues(els.linkedBifurcationParams, preserved);
   }
   function renderMapLinkedSelect(select, names, docs, primary, otherAxis, selectedValues = []) {
     const valid = new Set(names.filter((name) => name !== primary && name !== otherAxis));
     const preserved = (selectedValues || []).map((value) => String(value)).filter((value) => valid.has(value));
-    select.innerHTML = names.filter((name) => name !== primary && name !== otherAxis).map((name) => `<option value="${escapeHtml(name)}" title="${escapeHtml(docs[name] || "")}">${escapeHtml(name)}</option>`).join("");
+    select.innerHTML = names.filter((name) => name !== primary && name !== otherAxis).map((name) => `<option value="${escapeHtml2(name)}" title="${escapeHtml2(docs[name] || "")}">${escapeHtml2(name)}</option>`).join("");
     setMultiSelectValues(select, preserved);
   }
   function syncMapLinkedOptions(selectedAValues = selectedSelectValues(els.mapALinkedParams), selectedBValues = selectedSelectValues(els.mapBLinkedParams)) {
@@ -41382,7 +41974,7 @@
   function populateSystemSelect() {
     const systems = availableSystemsForAnalysis();
     const current = systems.some((item) => item.id === els.systemSelect.value) ? els.systemSelect.value : systems[0]?.id;
-    els.systemSelect.innerHTML = systems.map((item) => `<option value="${escapeHtml(item.id)}" title="${escapeHtml(item.description || "")}">${escapeHtml(item.label)}</option>`).join("");
+    els.systemSelect.innerHTML = systems.map((item) => `<option value="${escapeHtml2(item.id)}" title="${escapeHtml2(item.description || "")}">${escapeHtml2(item.label)}</option>`).join("");
     if (current) {
       els.systemSelect.value = current;
       applySystemDefaults(currentSystemSpec());
@@ -41555,7 +42147,7 @@
     };
   }
   function overlayPeriodLabelsEnabled(plotSpec = state.session?.plot) {
-    return plotSpec?.kind === "overlay" && state.plotControls.mode === "bifurcation" && !state.plotControls.smallMultiples;
+    return plotSpec?.kind === "overlay" && state.plotControls.mode === "bifurcation" && !state.plotControls.smallMultiples && state.plotControls.periodLabelMode === "annotations";
   }
   function capturePeriodLabelRelayout(event) {
     if (!overlayPeriodLabelsEnabled() || !event || typeof event !== "object" || Array.isArray(event)) return;
@@ -41577,6 +42169,101 @@
       };
       annotation[property] = numericValue;
     });
+  }
+  function captureManualAnnotationRelayout(event) {
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    const annotations = Array.isArray(state.lastRenderedPlot.layout?.annotations) ? state.lastRenderedPlot.layout.annotations : [];
+    if (!annotations.length) return;
+    const updateAnnotation = (annotationIndex, values) => {
+      const annotationId = annotations[annotationIndex]?._manualAnnotationId;
+      if (!annotationId) return;
+      const manual = state.plotControls.manualAnnotations.find((item) => item.id === annotationId);
+      if (!manual) return;
+      const numericKeys = ["x", "y", "ax", "ay"];
+      numericKeys.forEach((property) => {
+        if (!(property in values)) return;
+        const numericValue = Number(values[property]);
+        if (!Number.isFinite(numericValue)) return;
+        manual[property] = numericValue;
+        annotations[annotationIndex][property] = numericValue;
+      });
+      if ("text" in values) {
+        manual.text = manualAnnotationTextFromHtml(values.text);
+        annotations[annotationIndex].text = manualAnnotationTextToHtml(manual.text);
+      }
+    };
+    const evt = event;
+    if (Array.isArray(evt.annotations)) {
+      evt.annotations.forEach((annotation, index2) => {
+        if (annotation && typeof annotation === "object") updateAnnotation(index2, annotation);
+      });
+    }
+    Object.entries(evt).forEach(([key, value]) => {
+      const match = /^annotations\[(\d+)\]\.(x|y|ax|ay|text)$/.exec(key);
+      if (!match) return;
+      updateAnnotation(Number(match[1]), { [match[2]]: value });
+    });
+    renderManualAnnotationControls();
+  }
+  function axisValueFromPixel(axis, pixel, kind) {
+    const offset = Number(axis?._offset);
+    const length = Number(axis?._length);
+    if (!Number.isFinite(offset) || !Number.isFinite(length) || length <= 0) return null;
+    const localPixel = pixel - offset;
+    const converters = ["p2r", "p2d", "p2l", "p2c"];
+    for (const converter of converters) {
+      if (typeof axis?.[converter] !== "function") continue;
+      const value = Number(axis[converter](localPixel));
+      if (Number.isFinite(value)) return value;
+    }
+    const range = Array.isArray(axis?.range) ? axis.range.map(Number) : null;
+    if (!range || !Number.isFinite(range[0]) || !Number.isFinite(range[1])) return null;
+    const fraction = Math.min(1, Math.max(0, localPixel / length));
+    const linear = kind === "y" ? range[1] - fraction * (range[1] - range[0]) : range[0] + fraction * (range[1] - range[0]);
+    return axis?.type === "log" ? 10 ** linear : linear;
+  }
+  function plotAxisObjects(kind) {
+    const fullLayout = els.plot._fullLayout;
+    if (!fullLayout) return [];
+    return Object.entries(fullLayout).filter(([key, axis]) => key.startsWith(`${kind}axis`) && axis && typeof axis === "object").map(([key, axis]) => ({
+      ref: String(axis._id || key.replace("axis", "")),
+      axis
+    }));
+  }
+  function axisContainsPixel(axis, pixel) {
+    const offset = Number(axis?._offset);
+    const length = Number(axis?._length);
+    return Number.isFinite(offset) && Number.isFinite(length) && pixel >= offset - 2 && pixel <= offset + length + 2;
+  }
+  function annotationTargetFromPointer(event) {
+    const rect = els.plot.getBoundingClientRect();
+    const xPixel = event.clientX - rect.left;
+    const yPixel = event.clientY - rect.top;
+    const xAxis = plotAxisObjects("x").find((item) => axisContainsPixel(item.axis, xPixel)) || plotAxisObjects("x")[0];
+    const yAxis = plotAxisObjects("y").find((item) => axisContainsPixel(item.axis, yPixel)) || plotAxisObjects("y")[0];
+    if (!xAxis || !yAxis) return null;
+    const x3 = axisValueFromPixel(xAxis.axis, xPixel, "x");
+    const y4 = axisValueFromPixel(yAxis.axis, yPixel, "y");
+    if (!Number.isFinite(x3) || !Number.isFinite(y4)) return null;
+    return { x: x3, y: y4, xref: normalizeAxisRef(xAxis.ref, "x"), yref: normalizeAxisRef(yAxis.ref, "y") };
+  }
+  function handleManualAnnotationPlotClick(event) {
+    if (state.annotationPlacementMode === "idle") return;
+    if (!manualAnnotationsSupported()) {
+      clearManualAnnotationPlacement();
+      return;
+    }
+    const targetElement = event.target;
+    if (targetElement?.closest(".modebar")) return;
+    const target = annotationTargetFromPointer(event);
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (!target) {
+      els.plotAnnotationPlacementNote.textContent = "Click inside the plotted data area to place the annotation.";
+      return;
+    }
+    updateManualAnnotationAtTarget(target);
   }
   function overlayTraceStyle(trace, mode) {
     const preview = mode === "preview";
@@ -41623,6 +42310,7 @@
     if (plotSpec.kind === "heatmap" && ["basins", "bifurcation_map", "lyapunov_field", "codim2_curves"].includes(state.session?.analysisType || "")) {
       els.plot.on?.("plotly_relayout", (event) => {
         captureViewRange(event);
+        captureManualAnnotationRelayout(event);
         const relayout = interpretHeatmapZoomRelayout(event);
         if (relayout.kind === "clear") {
           clearHeatmapZoom();
@@ -41645,6 +42333,7 @@
     clearHeatmapZoom();
     els.plot.on?.("plotly_relayout", captureViewRange);
     els.plot.on?.("plotly_relayout", capturePeriodLabelRelayout);
+    els.plot.on?.("plotly_relayout", captureManualAnnotationRelayout);
     els.plot.on?.("plotly_relayout", applyCloudLOD);
     if (!state.session?.supportsRefinement || plotSpec.kind !== "overlay" || state.plotControls.mode !== "bifurcation") return;
     els.plot.on("plotly_selected", (event) => {
@@ -41935,7 +42624,7 @@
           }
           const axes = { xaxis: "x", yaxis: "y" };
           const legendKey = overlayLegendKey(item.key, trace, colorValue);
-          const legendEligible = !state.plotControls.branchStabilityStyling || !item.muted;
+          const legendEligible = state.plotControls.branchStabilityStyling ? !item.muted : state.plotControls.periodLabelMode === "legend";
           const showBranchLegend = legendEligible && !visibleBranchLegendKeys.has(legendKey);
           if (showBranchLegend) visibleBranchLegendKeys.add(legendKey);
           const plotPair = plotSelectModeActive() ? thinForPlotSelect(xValues, yValues) : { x: xValues, y: yValues };
@@ -42014,7 +42703,7 @@
           font: "#e2e8f0",
           arrow: "rgba(226, 232, 240, 0.72)"
         };
-        const annotations = buildPeriodLabelPlacements(
+        const annotations2 = buildPeriodLabelPlacements(
           overlayLabelCandidates,
           state.plotControls.periodLabelOffsets
         ).map((placement) => ({
@@ -42043,7 +42732,7 @@
             family: state.plotControls.fontFamily
           }
         }));
-        overlayAnnotations = annotations;
+        overlayAnnotations = annotations2;
       }
       if (state.plotControls.mode !== "diagnostics" && state.plotControls.showCurrent) {
         traces.push(...specialPointTraces(plotSpec.currentSnapshot, state.plotControls.xProperty, state.plotControls.yProperty));
@@ -42484,8 +43173,9 @@
     }
     const rowBuilder = plotSpec.kind === "overlay" && overlayExportHandles.length ? () => buildOverlayExportRows(overlayExportHandles, visibleRows) : plotSpec.kind === "spectrum" ? () => buildSpectrumRows(plotSpec).rows : null;
     let extraAxesLayout = {};
-    if (overlayAnnotations.length) {
-      extraAxesLayout = { ...extraAxesLayout, annotations: overlayAnnotations };
+    const annotations = [...overlayAnnotations, ...manualPlotAnnotations(plotSpec)];
+    if (annotations.length) {
+      extraAxesLayout = { ...extraAxesLayout, annotations };
     }
     if (plotSpec.kind === "overlay" && state.plotControls.smallMultiples) {
       const periods = [...overlayVisiblePeriods].sort((a3, b3) => a3 - b3);
@@ -42597,11 +43287,12 @@
   function buildPlotConfig(plotSpec) {
     const isRefinementSelect = state.session?.supportsRefinement && plotSpec.kind === "overlay" && state.plotControls.mode === "bifurcation";
     const draggablePeriodLabels = overlayPeriodLabelsEnabled(plotSpec);
+    const editableManualAnnotations = manualAnnotationsSupported(plotSpec) && state.plotControls.manualAnnotations.length > 0;
     return {
       responsive: true,
       displaylogo: false,
       scrollZoom: true,
-      edits: draggablePeriodLabels ? { annotationPosition: true } : {},
+      edits: draggablePeriodLabels || editableManualAnnotations ? { annotationPosition: true, annotationText: editableManualAnnotations } : {},
       modeBarButtonsToRemove: ["toImage", "hoverCompareCartesian", "toggleSpikelines"],
       modeBarButtonsToAdd: isRefinementSelect ? ["select2d", "lasso2d"] : []
     };
@@ -42649,7 +43340,7 @@
       const mode = String(item.mode || "refine");
       const factor = Number(item.factor);
       const factorLabel = Number.isFinite(factor) ? factor.toFixed(2) : "n/a";
-      const paramName = escapeHtml(String(item.paramName || fallbackParam));
+      const paramName = escapeHtml2(String(item.paramName || fallbackParam));
       const rangeLabel = `${paramName} \u2208 [${Number(item.fromParam).toFixed(4)}, ${Number(item.toParam).toFixed(4)}]`;
       if (mode === "discover") {
         return `
@@ -42751,24 +43442,37 @@
     if (fingerprint === lastBranchTableFingerprint) return;
     lastBranchTableFingerprint = fingerprint;
     if (!snapshot?.branches?.length) {
+      els.showAllBranchesBtn.disabled = true;
+      els.hideAllBranchesBtn.disabled = true;
+      els.releaseBranchIsolationBtn.disabled = true;
       els.branchTable.textContent = analysisCapabilitiesForType(state.session?.analysisType || "").producesBranches ? "No branches yet." : "Branch/provenance view appears only for analyses that emit continuation branches.";
       els.branchTable.classList.add("muted");
       return;
     }
+    const childMap = branchChildMap(snapshot.branches || []);
+    const hiddenCount = snapshot.branches.filter((branch) => !!state.plotControls.hiddenBranchIds?.[branch.id]).length;
+    els.showAllBranchesBtn.disabled = hiddenCount === 0;
+    els.hideAllBranchesBtn.disabled = hiddenCount === snapshot.branches.length;
+    els.releaseBranchIsolationBtn.disabled = !state.plotControls.isolatedBranchId;
     els.branchTable.classList.remove("muted");
     els.branchTable.innerHTML = snapshot.branches.map((branch) => {
       const warnings = (branch.diagnostics?.warnings || []).filter((warning) => warning !== "well resolved");
       const gapIntervals = branch.diagnostics?.intervals || [];
       const hidden = !!state.plotControls.hiddenBranchIds?.[branch.id];
       const isolated = state.plotControls.isolatedBranchId === branch.id;
+      const family = branchFamilyIds2(branch.id, snapshot);
+      const familySize = family.length;
+      const hasChildren = (childMap[branch.id] || []).length > 0;
+      const allFamilyHidden = family.every((branchId) => !!state.plotControls.hiddenBranchIds?.[branchId]);
       return `
-      <div class="branch-row${isolated ? " branch-row-isolated" : ""}${hidden ? " branch-row-hidden" : ""}" data-branch-id="${escapeHtml(branch.id || "")}">
+      <div class="branch-row${isolated ? " branch-row-isolated" : ""}${hidden ? " branch-row-hidden" : ""}" data-branch-id="${escapeHtml2(branch.id || "")}">
         <div class="branch-row-actions">
           <label class="toggle-row compact branch-toggle">
-            <input type="checkbox" class="branch-visibility-toggle" data-branch-id="${escapeHtml(branch.id || "")}" ${hidden ? "" : "checked"} />
+            <input type="checkbox" class="branch-visibility-toggle" data-branch-id="${escapeHtml2(branch.id || "")}" ${hidden ? "" : "checked"} />
             <span>Show</span>
           </label>
-          <button class="ghost branch-isolate-btn" type="button" data-branch-id="${escapeHtml(branch.id || "")}">${isolated ? "Release" : "Isolate"}</button>
+          <button class="ghost branch-isolate-btn" type="button" data-branch-id="${escapeHtml2(branch.id || "")}">${isolated ? "Release" : "Isolate"}</button>
+          ${hasChildren ? `<button class="ghost branch-family-visibility-btn" type="button" data-branch-id="${escapeHtml2(branch.id || "")}" data-hidden="${allFamilyHidden ? "true" : "false"}">${allFamilyHidden ? "Show family" : "Hide family"}</button>` : ""}
         </div>
         <div class="branch-chip">P${branch.period}</div>
         <div class="branch-source">${branch.source}</div>
@@ -42778,6 +43482,7 @@
           <div class="muted">x \u2208 [${branch.xMin.toFixed(3)}, ${branch.xMax.toFixed(3)}]</div>
           <div class="muted">Stable/unstable: ${branch.stableCount ?? 0}/${branch.unstableCount ?? 0}</div>
           <div class="muted">Parent: ${branch.parentBranchId || "none"}</div>
+          ${familySize > 1 ? `<div class="muted">Family: ${familySize} branches including descendants</div>` : ""}
           ${gapIntervals.length ? `<div class="muted">Gap splits: ${gapIntervals.length} \xB7 max \u0394param ${formatCompactNumber(branch.diagnostics?.maxGap ?? NaN, 4)}</div>` : ""}
           ${warnings.length ? `<div class="muted">Warnings: ${warnings.join(", ")}</div>` : '<div class="muted">Warnings: none</div>'}
         </div>
@@ -42820,10 +43525,16 @@
       toggle.addEventListener("change", () => {
         const branchId = toggle.dataset.branchId;
         if (!branchId) return;
-        state.plotControls.hiddenBranchIds[branchId] = !toggle.checked;
-        if (state.plotControls.isolatedBranchId === branchId && !toggle.checked) {
-          state.plotControls.isolatedBranchId = null;
-        }
+        setBranchesHidden([branchId], !toggle.checked);
+        renderBranchTable(snapshot);
+        renderPlot();
+      });
+    });
+    els.branchTable.querySelectorAll(".branch-family-visibility-btn").forEach((button) => {
+      button.addEventListener("click", () => {
+        const branchId = button.dataset.branchId;
+        if (!branchId) return;
+        setBranchesHidden(branchFamilyIds2(branchId, snapshot), button.dataset.hidden !== "true");
         renderBranchTable(snapshot);
         renderPlot();
       });
@@ -42917,7 +43628,7 @@
       <div class="atlas-stat"><span class="atlas-stat-value">${coverage.branchCount ?? 0}</span><span class="atlas-stat-label">Recovered branches</span></div>
       <div class="atlas-stat"><span class="atlas-stat-value">${gaps.length}</span><span class="atlas-stat-label">Outstanding gaps</span></div>
     </div>
-    <div class="atlas-note-banner${unresolvedWindows.length ? " warning" : ""}">${escapeHtml(manualFollowUpMessage)}</div>
+    <div class="atlas-note-banner${unresolvedWindows.length ? " warning" : ""}">${escapeHtml2(manualFollowUpMessage)}</div>
   `;
     els.atlasWindowsTable.innerHTML = windows.length ? windows.map((window2) => `
     <div class="summary-item">
@@ -43324,12 +44035,12 @@
     const aLabel = plotPropertyLabel(ctx.mapAParam);
     const bLabel = plotPropertyLabel(ctx.mapBParam);
     els.sliceOrientation.innerHTML = [
-      `<option value="sweepA">Sweep ${escapeHtml(aLabel)} (hold ${escapeHtml(bLabel)})</option>`,
-      `<option value="sweepB">Sweep ${escapeHtml(bLabel)} (hold ${escapeHtml(aLabel)})</option>`
+      `<option value="sweepA">Sweep ${escapeHtml2(aLabel)} (hold ${escapeHtml2(bLabel)})</option>`,
+      `<option value="sweepB">Sweep ${escapeHtml2(bLabel)} (hold ${escapeHtml2(aLabel)})</option>`
     ].join("");
     const systemSpec = state.systems.find((item) => item.id === session.systemKey);
     const targets = sliceTargetsForSystem(systemSpec?.supportedAnalyses);
-    els.sliceTarget.innerHTML = targets.map((target) => `<option value="${target}">${escapeHtml(sliceTargetLabel(target))}</option>`).join("");
+    els.sliceTarget.innerHTML = targets.map((target) => `<option value="${target}">${escapeHtml2(sliceTargetLabel(target))}</option>`).join("");
     els.sliceTarget.disabled = targets.length === 0;
     if (!state.slice || state.sliceSessionId !== session.id) {
       state.slice = { orientation: "sweepA", fixedValue: null, clickX: null, clickY: null, sweptRange: null };
@@ -43419,10 +44130,11 @@
   }
   async function runAnalysis() {
     clearRunError();
-    const transientError = bruteForceTransientError();
-    if (transientError) {
-      syncRunValidation();
-      addLog(transientError, "error");
+    const validationIssues = syncRunValidation();
+    if (validationIssues.length) {
+      const message = validationIssues[0].message;
+      validationIssues[0].control.reportValidity?.();
+      addLog(message, "error");
       return;
     }
     try {
@@ -43709,7 +44421,7 @@
     state.analysisOptionSchemaByKey = Object.fromEntries(state.analysisOptionSchema.map((descriptor) => [descriptor.key, descriptor]));
     state.advancedRenderContextKey = null;
     state.systems = systems.items || [];
-    els.analysisType.innerHTML = state.analyses.map((item) => `<option value="${escapeHtml(item.id)}" title="${escapeHtml(item.description || "")}">${escapeHtml(item.label)}</option>`).join("");
+    els.analysisType.innerHTML = state.analyses.map((item) => `<option value="${escapeHtml2(item.id)}" title="${escapeHtml2(item.description || "")}">${escapeHtml2(item.label)}</option>`).join("");
     if (!els.analysisType.value && state.analyses[0]) {
       els.analysisType.value = state.analyses[0].id;
     }
@@ -43803,37 +44515,42 @@
         applyFieldDocToControl(els.analysisPresetSelect, currentAnalysisPreset()?.description || staticFieldDocs.analysisPresetSelect);
       });
       els.applyAnalysisPresetBtn.addEventListener("click", applySelectedPreset);
-      els.bfIterations.addEventListener("input", syncRunValidation);
-      els.bfTransient.addEventListener("input", syncRunValidation);
       els.bifurcationParam.addEventListener("change", () => {
         syncLinkedBifurcationOptions();
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.linkedBifurcationParams.addEventListener("change", () => {
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.mapAParam.addEventListener("change", () => {
         syncMapLinkedOptions();
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.mapBParam.addEventListener("change", () => {
         syncMapLinkedOptions();
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.mapALinkedParams.addEventListener("change", () => {
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.mapBLinkedParams.addEventListener("change", () => {
         updateParameterSelectorTooltips(currentSystemSpec());
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       document.getElementById("spectrumParamValues")?.addEventListener("input", () => {
         syncSweptParameterInputs();
+        syncRunValidation();
       });
       els.mapSeedMode.addEventListener("change", () => {
         updateAnalysisVisibility();
@@ -43860,6 +44577,9 @@
       els.previewRefineBtn.addEventListener("click", previewRefinement);
       els.applyPreviewBtn.addEventListener("click", applyPreview);
       els.discardPreviewBtn.addEventListener("click", discardPreview);
+      els.showAllBranchesBtn.addEventListener("click", () => setAllBranchesHidden(false));
+      els.hideAllBranchesBtn.addEventListener("click", () => setAllBranchesHidden(true));
+      els.releaseBranchIsolationBtn.addEventListener("click", releaseBranchIsolation);
       els.clearSelectionBtn.addEventListener("click", clearSelection);
       els.applyManualSelectionBtn.addEventListener("click", applyManualSelection);
       els.selectionMode.addEventListener("change", () => {
@@ -43963,6 +44683,7 @@
         els.plotShowAtlasWindows,
         els.plotShowAtlasGaps,
         els.plotShowAtlasSeedPoints,
+        els.plotPeriodLabelMode,
         els.plotHeatmapView,
         els.plotLyapunovColorMin,
         els.plotLyapunovColorMax,
@@ -43977,6 +44698,42 @@
         els.plotUnstableDash
       ].forEach((control) => {
         bindPlotControlRerender(control);
+      });
+      els.plot.addEventListener("click", handleManualAnnotationPlotClick, true);
+      els.plotAddAnnotationBtn.addEventListener("click", () => {
+        if (state.annotationPlacementMode === "add") clearManualAnnotationPlacement();
+        else startManualAnnotationPlacement("add");
+      });
+      els.plotRetargetAnnotationBtn.addEventListener("click", () => {
+        if (state.annotationPlacementMode === "retarget") clearManualAnnotationPlacement();
+        else startManualAnnotationPlacement("retarget");
+      });
+      els.plotDeleteAnnotationBtn.addEventListener("click", deleteActiveManualAnnotation);
+      els.plotClearAnnotationsBtn.addEventListener("click", clearManualAnnotations);
+      els.plotAnnotationSelect.addEventListener("change", () => {
+        state.plotControls.activeManualAnnotationId = els.plotAnnotationSelect.value || null;
+        state.annotationPlacementMode = "idle";
+        renderManualAnnotationControls();
+        renderPlot();
+      });
+      [
+        els.plotAnnotationArrow,
+        els.plotAnnotationText,
+        els.plotAnnotationFontSize,
+        els.plotAnnotationOffsetX,
+        els.plotAnnotationOffsetY,
+        els.plotAnnotationFontColor,
+        els.plotAnnotationBgColor,
+        els.plotAnnotationBorderColor,
+        els.plotAnnotationArrowColor
+      ].forEach((control) => {
+        const updateAnnotation = () => {
+          if (!syncActiveManualAnnotationFromInputs()) return;
+          renderManualAnnotationControls();
+          renderPlot();
+        };
+        control.addEventListener("input", updateAnnotation);
+        control.addEventListener("change", updateAnnotation);
       });
       [
         els.exportPlotFormat,
@@ -44079,6 +44836,7 @@
             updateAnalysisVisibility();
           }
           if (NON_RUN_AFFECTING_FIELD_IDS.has(target.id)) return;
+          syncRunValidation();
           handleFormFieldChange();
         };
         leftPanel.addEventListener("input", handler);

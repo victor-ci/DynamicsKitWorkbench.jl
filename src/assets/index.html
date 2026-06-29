@@ -1041,6 +1041,14 @@
                     <input id="plotShowAtlasSeedPoints" type="checkbox" />
                     <span>Show atlas seed points</span>
                   </label>
+                  <label id="plotPeriodLabelModeField" class="boxed">
+                    <span>Period labels</span>
+                    <select id="plotPeriodLabelMode">
+                      <option value="legend">Legend</option>
+                      <option value="annotations">Plot annotations</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
                   <label id="plotHeatmapViewField" class="boxed" hidden>
                     <span>Heatmap view</span>
                     <select id="plotHeatmapView">
@@ -1117,6 +1125,65 @@
                       <option value="dashdot">Dash-dot</option>
                       <option value="longdashdot">Long dash-dot</option>
                     </select>
+                  </label>
+                </div>
+              </section>
+            </details>
+
+            <details id="plotAnnotationControls" class="tools-details plot-controls-group" open>
+              <summary>Annotations</summary>
+              <section class="plot-controls-group-body">
+                <p id="plotAnnotationPlacementNote" class="field-note muted">Add a note, click anywhere in the plot to anchor its arrow, then drag or edit the text box.</p>
+                <div class="button-row annotation-action-row">
+                  <button id="plotAddAnnotationBtn" class="ghost" type="button">Add annotation</button>
+                  <button id="plotRetargetAnnotationBtn" class="ghost" type="button">Move arrow target</button>
+                  <button id="plotDeleteAnnotationBtn" class="ghost" type="button">Delete selected</button>
+                  <button id="plotClearAnnotationsBtn" class="ghost" type="button">Clear all</button>
+                </div>
+                <div class="form-grid two-up">
+                  <label id="plotAnnotationSelectField">
+                    <span>Selected annotation</span>
+                    <select id="plotAnnotationSelect"></select>
+                  </label>
+                  <label id="plotAnnotationArrowField" class="toggle-row boxed">
+                    <input id="plotAnnotationArrow" type="checkbox" checked />
+                    <span>Show arrow</span>
+                  </label>
+                </div>
+                <label id="plotAnnotationTextField">
+                  <span>Annotation text</span>
+                  <textarea id="plotAnnotationText" rows="3" placeholder="Type annotation text"></textarea>
+                </label>
+                <div class="form-grid four-up">
+                  <label id="plotAnnotationFontSizeField">
+                    <span>Font size</span>
+                    <input id="plotAnnotationFontSize" type="number" min="8" max="40" step="1" value="13" />
+                  </label>
+                  <label id="plotAnnotationOffsetXField">
+                    <span>Text offset X</span>
+                    <input id="plotAnnotationOffsetX" type="number" step="1" value="48" />
+                  </label>
+                  <label id="plotAnnotationOffsetYField">
+                    <span>Text offset Y</span>
+                    <input id="plotAnnotationOffsetY" type="number" step="1" value="-36" />
+                  </label>
+                  <label id="plotAnnotationFontColorField">
+                    <span>Text colour</span>
+                    <input id="plotAnnotationFontColor" type="color" value="#e2e8f0" />
+                  </label>
+                </div>
+                <div class="form-grid three-up">
+                  <label id="plotAnnotationBgColorField">
+                    <span>Background</span>
+                    <input id="plotAnnotationBgColor" type="color" value="#0f172a" />
+                  </label>
+                  <label id="plotAnnotationBorderColorField">
+                    <span>Border</span>
+                    <input id="plotAnnotationBorderColor" type="color" value="#60a5fa" />
+                  </label>
+                  <label id="plotAnnotationArrowColorField">
+                    <span>Arrow</span>
+                    <input id="plotAnnotationArrowColor" type="color" value="#60a5fa" />
                   </label>
                 </div>
               </section>
@@ -1264,6 +1331,12 @@
 
         <section id="branchResultsSection">
           <h3>Branches / results</h3>
+          <p class="field-note muted">Visibility affects the plot only. Refinement still uses the selected plot region, so hiding branches will not exclude them from refinement.</p>
+          <div class="button-row branch-table-actions">
+            <button id="showAllBranchesBtn" class="ghost" type="button">Show all branches</button>
+            <button id="hideAllBranchesBtn" class="ghost" type="button">Hide all branches</button>
+            <button id="releaseBranchIsolationBtn" class="ghost" type="button">Release isolation</button>
+          </div>
           <div id="branchTable" class="branch-table muted">No branches yet.</div>
         </section>
 

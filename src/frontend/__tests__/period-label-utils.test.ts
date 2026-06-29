@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPeriodLabelPlacements, normalizePeriodLabelOffsets } from '../period-label-utils';
+import { buildPeriodLabelPlacements, normalizePeriodLabelMode, normalizePeriodLabelOffsets } from '../period-label-utils';
 
 describe('period-label-utils', () => {
   it('normalizes only finite annotation offsets', () => {
@@ -13,6 +13,14 @@ describe('period-label-utils', () => {
       1: { ax: 12, ay: -8 },
       2: { ax: 30, ay: 14 },
     });
+  });
+
+  it('normalizes period label display modes', () => {
+    expect(normalizePeriodLabelMode('legend')).toBe('legend');
+    expect(normalizePeriodLabelMode('annotations')).toBe('annotations');
+    expect(normalizePeriodLabelMode('off')).toBe('off');
+    expect(normalizePeriodLabelMode('both')).toBe('legend');
+    expect(normalizePeriodLabelMode(null, 'annotations')).toBe('annotations');
   });
 
   it('prefers current-layer candidates and reuses saved offsets', () => {

@@ -3,6 +3,8 @@ export interface PeriodLabelOffset {
   ay: number;
 }
 
+export type PeriodLabelMode = 'legend' | 'annotations' | 'off';
+
 export interface PeriodLabelCandidate {
   period: number;
   layer: 'current' | 'preview' | 'reference';
@@ -20,12 +22,18 @@ export interface PeriodLabelPlacement extends PeriodLabelOffset {
 
 const DEFAULT_AX = 44;
 const DEFAULT_AY_SEQUENCE = [-26, -8, 10, 28];
+const PERIOD_LABEL_MODES = new Set<PeriodLabelMode>(['legend', 'annotations', 'off']);
 
 export function defaultPeriodLabelOffset(): PeriodLabelOffset {
   return {
     ax: DEFAULT_AX,
     ay: DEFAULT_AY_SEQUENCE[0],
   };
+}
+
+export function normalizePeriodLabelMode(value: unknown, fallback: PeriodLabelMode = 'legend'): PeriodLabelMode {
+  const mode = String(value ?? '');
+  return PERIOD_LABEL_MODES.has(mode as PeriodLabelMode) ? mode as PeriodLabelMode : fallback;
 }
 
 function finitePointIndices(xs: number[], ys: number[]): number[] {
