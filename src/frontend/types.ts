@@ -119,6 +119,11 @@ interface BranchSummary {
   familyIndex?: number | null;
   familyLabel?: string | null;
   familyConfidence?: number | null;
+  basinId?: string | null;
+  basinIndex?: number | null;
+  basinLabel?: string | null;
+  basinObserved?: boolean | null;
+  basinConfidence?: number | null;
   diagnostics?: BranchDiagnostics;
 }
 
@@ -140,6 +145,11 @@ interface OverlayTrace {
   familyIndex?: number | null;
   familyLabel?: string | null;
   familyConfidence?: number | null;
+  basinId?: string | null;
+  basinIndex?: number | null;
+  basinLabel?: string | null;
+  basinObserved?: boolean | null;
+  basinConfidence?: number | null;
   x?: number[];
   y?: number[];
   properties?: Dictionary;

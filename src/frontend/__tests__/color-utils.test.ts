@@ -61,6 +61,7 @@ describe('color-utils', () => {
   it('formats legend value labels by color mode', () => {
     expect(legendValueLabel('branchId', 'abcdef123456')).toBe('branch abcdef12');
     expect(legendValueLabel('familyId', 'family-12')).toBe('Family 12');
+    expect(legendValueLabel('basinId', 'seed:0.0, 0.01, 0.0')).toBe('Seed basin 0.0, 0.01, 0.0');
     expect(legendValueLabel('generation', 2)).toBe('generation 2');
     expect(legendValueLabel('regime', 5)).toBe('regime 5');
     expect(legendValueLabel('phase', 3)).toBe('phase 3');

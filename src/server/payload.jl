@@ -254,7 +254,10 @@ function _branch_summary(entry::WorkbenchBranchEntry,
         "snapshotId" => get(entry.metadata, "snapshotId", nothing)
     )
     if !isnothing(family_metadata)
-        for key in ("familyId", "familyIndex", "familyLabel", "familyConfidence", "familyDiagnostics")
+        for key in (
+            "familyId", "familyIndex", "familyLabel", "familyConfidence",
+            "basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"
+        )
             haskey(family_metadata, key) && (payload[key] = family_metadata[key])
         end
     end
@@ -526,6 +529,11 @@ end
 
 _session_plot_max_trace_points(session::WorkbenchSession) = max(0, _as_int(get(session.run_config, "plotMaxTracePoints", 4000), 4000))
 
+# Tuned for payload-time branch metadata: enough samples to distinguish families
+# without making session load/refresh pay for dense branch re-integration.
+const _BRANCH_METADATA_SAMPLE_COUNT = 9
+const _BRANCH_METADATA_MIN_CROSSING_TIME = 1e-6
+
 function _trace_extrema_indices(values::AbstractVector{<:Real}, indices::AbstractVector{<:Integer})
     isempty(indices) && return Int[]
     finite_indices = Int[Int(idx) for idx in indices if isfinite(Float64(values[idx]))]
@@ -663,7 +671,10 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
         position_of[idx] = pos
     end
 
-    family_props = isnothing(family_metadata) ? String[] : ["familyId", "familyIndex", "familyLabel", "familyConfidence"]
+    family_props = isnothing(family_metadata) ? String[] : String["familyId", "familyIndex", "familyLabel", "familyConfidence"]
+    if !isnothing(family_metadata) && haskey(family_metadata, "basinId")
+        append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
+    end
     available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex", family_props...]
     diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
     run_payloads = Dict{String, Any}[]
@@ -686,7 +697,10 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
             "originalPointCount" => original_count
         )
         if !isnothing(family_metadata)
-            for key in ("familyId", "familyIndex", "familyLabel", "familyConfidence")
+            for key in (
+                "familyId", "familyIndex", "familyLabel", "familyConfidence",
+                "basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"
+            )
                 haskey(family_metadata, key) && (item[key] = family_metadata[key])
             end
         end
@@ -889,11 +903,11 @@ function _snapshot_family_metadata(session::WorkbenchSession, snapshot::Workbenc
         BranchResult[entry.branch for entry in snapshot.branches];
         params=session.base_params,
         linked_param_indices=linked,
-        sample_count=9,
+        sample_count=_BRANCH_METADATA_SAMPLE_COUNT,
         solver=session.system isa ContinuousODE ? _session_solver(session) : nothing,
         reltol=_session_reltol(session),
         abstol=_session_abstol(session),
-        min_crossing_time=1e-6
+        min_crossing_time=_BRANCH_METADATA_MIN_CROSSING_TIME
     )
     isnothing(assignments) && return Dict{String, Dict{String, Any}}()
 
@@ -909,6 +923,39 @@ function _snapshot_family_metadata(session::WorkbenchSession, snapshot::Workbenc
             "familyConfidence" => Float64(getproperty(assignment, :confidence)),
             "familyDiagnostics" => _plain(getproperty(assignment, :diagnostics))
         )
+    end
+    if haskey(session.data, "brute_force")
+        basin_assignments = _branch_basin_assignments(
+            session.system,
+            BranchResult[entry.branch for entry in snapshot.branches],
+            session.data["brute_force"];
+            params=session.base_params,
+            linked_param_indices=linked,
+            sample_count=_BRANCH_METADATA_SAMPLE_COUNT,
+            solver=session.system isa ContinuousODE ? _session_solver(session) : nothing,
+            reltol=_session_reltol(session),
+            abstol=_session_abstol(session),
+            min_crossing_time=_BRANCH_METADATA_MIN_CROSSING_TIME
+        )
+        if !isnothing(basin_assignments)
+            seed_label = _as_string(get(session.run_config, "initialPoint", ""), "")
+            isempty(strip(seed_label)) && (seed_label = "default seed")
+            for assignment in basin_assignments
+                idx = getproperty(assignment, :branch_index)
+                1 <= idx <= length(snapshot.branches) || continue
+                entry = snapshot.branches[idx]
+                metadata = get!(family_by_entry, entry.id) do
+                    Dict{String, Any}()
+                end
+                observed = Bool(getproperty(assignment, :observed))
+                metadata["basinId"] = observed ? "seed:$(seed_label)" : "unobserved"
+                metadata["basinIndex"] = observed ? 1 : 0
+                metadata["basinLabel"] = observed ? "Seed basin ($(seed_label))" : "Not reached by seed"
+                metadata["basinObserved"] = observed
+                metadata["basinConfidence"] = Float64(getproperty(assignment, :confidence))
+                metadata["basinDiagnostics"] = _plain(getproperty(assignment, :diagnostics))
+            end
+        end
     end
     return family_by_entry
 end
@@ -1064,7 +1111,10 @@ function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapsho
     state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
     family_metadata = isnothing(family_metadata) ? _snapshot_family_metadata(session, snapshot) : family_metadata
     traces, trace_columns = _snapshot_trace_payload(session, snapshot, family_metadata)
-    family_props = isempty(family_metadata) ? String[] : ["familyId", "familyIndex", "familyLabel", "familyConfidence"]
+    family_props = isempty(family_metadata) ? String[] : String["familyId", "familyIndex", "familyLabel", "familyConfidence"]
+    if any(metadata -> haskey(metadata, "basinId"), values(family_metadata))
+        append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
+    end
     Dict(
         "id" => snapshot.id,
         "label" => snapshot.label,

@@ -21086,6 +21086,9 @@
     if (property === "regime") return Array.from({ length: count }, () => Number(trace?.regime ?? 0));
     if (property === "familyIndex") return Array.from({ length: count }, () => Number(trace?.familyIndex ?? 0));
     if (property === "familyConfidence") return Array.from({ length: count }, () => Number(trace?.familyConfidence ?? NaN));
+    if (property === "basinIndex") return Array.from({ length: count }, () => Number(trace?.basinIndex ?? 0));
+    if (property === "basinConfidence") return Array.from({ length: count }, () => Number(trace?.basinConfidence ?? NaN));
+    if (property === "basinObserved") return Array.from({ length: count }, () => trace?.basinObserved === true ? 1 : 0);
     if (property === "stabilityCode") {
       return Array.from({ length: count }, () => trace?.stability === "stable" ? 1 : 0);
     }
@@ -21368,6 +21371,7 @@
   function legendValueLabel(kind, value) {
     if (kind === "branchId") return `branch ${String(value || "").slice(0, 8)}`;
     if (kind === "familyId") return String(value || "family").replace(/^family-/, "Family ");
+    if (kind === "basinId") return String(value || "basin").startsWith("seed:") ? String(value).replace(/^seed:/, "Seed basin ") : String(value || "basin");
     if (kind === "generation") return `generation ${value ?? 0}`;
     if (kind === "regime") return `regime ${value ?? 0}`;
     if (kind === "phase") return `phase ${value ?? 0}`;
@@ -38075,6 +38079,13 @@
     const preview = plot.previewSnapshot?.branches;
     return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => !!branch.familyId);
   }
+  function overlayHasBasins(session) {
+    const plot = session?.plot;
+    if (plot?.kind !== "overlay") return false;
+    const current = plot.currentSnapshot?.branches;
+    const preview = plot.previewSnapshot?.branches;
+    return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => !!branch.basinId);
+  }
   function availableColorPropertiesForPlot(session, mode = "bifurcation") {
     if (mode === "diagnostics") return ["period", "source", "generation", "warnings"];
     if (session?.plot?.kind === "scatter") {
@@ -38089,7 +38100,17 @@
     if (session?.plot?.kind === "spectrum") {
       return ["pointIndex"];
     }
-    return ["period", ...overlayHasFamilies(session) ? ["familyId"] : [], "stability", "branchId", "source", "generation", "regime", "phase"];
+    return [
+      "period",
+      ...overlayHasBasins(session) ? ["basinId"] : [],
+      ...overlayHasFamilies(session) ? ["familyId"] : [],
+      "stability",
+      "branchId",
+      "source",
+      "generation",
+      "regime",
+      "phase"
+    ];
   }
 
   // src/frontend/app.ts
@@ -39429,6 +39450,11 @@
       familyIndex: "Attractor family index",
       familyLabel: "Attractor family",
       familyConfidence: "Family confidence",
+      basinId: "Observed attractor basin",
+      basinIndex: "Observed basin index",
+      basinLabel: "Observed attractor basin",
+      basinObserved: "Observed by seed",
+      basinConfidence: "Basin match confidence",
       stableCount: "Stable point count",
       unstableCount: "Unstable point count",
       generation: "Generation",
@@ -39775,7 +39801,7 @@
     } else if (session.plot.kind === "phase_portrait") {
       (session.plot.availableProperties || []).forEach((name) => properties.add(String(name)));
     }
-    return Array.from(properties).filter((name) => !["familyId", "familyLabel"].includes(name));
+    return Array.from(properties).filter((name) => !["familyId", "familyLabel", "basinId", "basinLabel"].includes(name));
   }
   function availableColorProperties(session, mode = state.plotControls.mode) {
     return availableColorPropertiesForPlot(session, mode);
@@ -40766,6 +40792,11 @@
       familyIndex: trace.familyIndex ?? branch.familyIndex ?? null,
       familyLabel: trace.familyLabel ?? branch.familyLabel ?? null,
       familyConfidence: trace.familyConfidence ?? branch.familyConfidence ?? null,
+      basinId: trace.basinId ?? branch.basinId ?? null,
+      basinIndex: trace.basinIndex ?? branch.basinIndex ?? null,
+      basinLabel: trace.basinLabel ?? branch.basinLabel ?? null,
+      basinObserved: trace.basinObserved ?? branch.basinObserved ?? null,
+      basinConfidence: trace.basinConfidence ?? branch.basinConfidence ?? null,
       period: trace.period,
       phase: trace.phase,
       regime: trace.regime,
@@ -43506,6 +43537,7 @@
           <div class="muted">x \u2208 [${branch.xMin.toFixed(3)}, ${branch.xMax.toFixed(3)}]</div>
           <div class="muted">Stable/unstable: ${branch.stableCount ?? 0}/${branch.unstableCount ?? 0}</div>
           ${branch.familyLabel ? `<div class="muted">Attractor family: ${escapeHtml2(branch.familyLabel)}${Number.isFinite(Number(branch.familyConfidence)) ? ` \xB7 confidence ${formatCompactNumber(Number(branch.familyConfidence), 3)}` : ""}</div>` : ""}
+          ${branch.basinLabel ? `<div class="muted">Observed basin: ${escapeHtml2(branch.basinLabel)}${Number.isFinite(Number(branch.basinConfidence)) ? ` \xB7 confidence ${formatCompactNumber(Number(branch.basinConfidence), 3)}` : ""}</div>` : ""}
           <div class="muted">Parent: ${branch.parentBranchId || "none"}</div>
           ${familySize > 1 ? `<div class="muted">Family: ${familySize} branches including descendants</div>` : ""}
           ${gapIntervals.length ? `<div class="muted">Gap splits: ${gapIntervals.length} \xB7 max \u0394param ${formatCompactNumber(branch.diagnostics?.maxGap ?? NaN, 4)}</div>` : ""}

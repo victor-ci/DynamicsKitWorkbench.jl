@@ -12,6 +12,15 @@ describe('plot-property-utils', () => {
     })).toContain('familyId');
   });
 
+  it('offers observed-basin coloring for overlay snapshots with basin metadata', () => {
+    expect(availableColorPropertiesForPlot({
+      plot: {
+        kind: 'overlay',
+        currentSnapshot: { branches: [{ id: 'a', basinId: 'seed:0, 1' }] },
+      },
+    })).toContain('basinId');
+  });
+
   it('omits attractor family coloring when overlay branches have no family', () => {
     expect(availableColorPropertiesForPlot({
       plot: {

@@ -1684,6 +1684,11 @@ function plotPropertyLabel(name) {
     familyIndex: 'Attractor family index',
     familyLabel: 'Attractor family',
     familyConfidence: 'Family confidence',
+    basinId: 'Observed attractor basin',
+    basinIndex: 'Observed basin index',
+    basinLabel: 'Observed attractor basin',
+    basinObserved: 'Observed by seed',
+    basinConfidence: 'Basin match confidence',
     stableCount: 'Stable point count',
     unstableCount: 'Unstable point count',
     generation: 'Generation',
@@ -2061,7 +2066,7 @@ function availableNumericPlotProperties(session, mode = state.plotControls.mode)
   } else if (session.plot.kind === 'phase_portrait') {
     (session.plot.availableProperties || []).forEach((name) => properties.add(String(name)));
   }
-  return Array.from(properties).filter((name) => !['familyId', 'familyLabel'].includes(name));
+  return Array.from(properties).filter((name) => !['familyId', 'familyLabel', 'basinId', 'basinLabel'].includes(name));
 }
 
 function availableColorProperties(session, mode = state.plotControls.mode) {
@@ -3276,6 +3281,11 @@ function overlayTraceRows(snapshot, trace, layer, branchLookup) {
     familyIndex: trace.familyIndex ?? branch.familyIndex ?? null,
     familyLabel: trace.familyLabel ?? branch.familyLabel ?? null,
     familyConfidence: trace.familyConfidence ?? branch.familyConfidence ?? null,
+    basinId: trace.basinId ?? branch.basinId ?? null,
+    basinIndex: trace.basinIndex ?? branch.basinIndex ?? null,
+    basinLabel: trace.basinLabel ?? branch.basinLabel ?? null,
+    basinObserved: trace.basinObserved ?? branch.basinObserved ?? null,
+    basinConfidence: trace.basinConfidence ?? branch.basinConfidence ?? null,
     period: trace.period,
     phase: trace.phase,
     regime: trace.regime,
@@ -6499,6 +6509,7 @@ function renderBranchTable(snapshot) {
           <div class="muted">x ∈ [${branch.xMin.toFixed(3)}, ${branch.xMax.toFixed(3)}]</div>
           <div class="muted">Stable/unstable: ${branch.stableCount ?? 0}/${branch.unstableCount ?? 0}</div>
           ${branch.familyLabel ? `<div class="muted">Attractor family: ${escapeHtml(branch.familyLabel)}${Number.isFinite(Number(branch.familyConfidence)) ? ` · confidence ${formatCompactNumber(Number(branch.familyConfidence), 3)}` : ''}</div>` : ''}
+          ${branch.basinLabel ? `<div class="muted">Observed basin: ${escapeHtml(branch.basinLabel)}${Number.isFinite(Number(branch.basinConfidence)) ? ` · confidence ${formatCompactNumber(Number(branch.basinConfidence), 3)}` : ''}</div>` : ''}
           <div class="muted">Parent: ${branch.parentBranchId || 'none'}</div>
           ${familySize > 1 ? `<div class="muted">Family: ${familySize} branches including descendants</div>` : ''}
           ${gapIntervals.length ? `<div class="muted">Gap splits: ${gapIntervals.length} · max Δparam ${formatCompactNumber(branch.diagnostics?.maxGap ?? NaN, 4)}</div>` : ''}

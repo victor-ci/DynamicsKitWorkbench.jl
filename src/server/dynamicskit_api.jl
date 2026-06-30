@@ -37,6 +37,8 @@ const _poincare_crossing_diagnostics_summary = poincare_crossing_diagnostics_sum
 const _orbit_geometry_summary = orbit_geometry_summary
 _branch_family_assignments(args...; kwargs...) =
     isdefined(DynamicsKit, :branch_family_assignments) ? DynamicsKit.branch_family_assignments(args...; kwargs...) : nothing
+_branch_basin_assignments(args...; kwargs...) =
+    isdefined(DynamicsKit, :branch_basin_assignments) ? DynamicsKit.branch_basin_assignments(args...; kwargs...) : nothing
 
 # 2D-map effective settings: the library exposes a single `map_effective_settings` accessor; the
 # server's historical per-field helpers are thin projections over it (arities preserved so the

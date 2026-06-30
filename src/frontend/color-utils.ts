@@ -64,6 +64,9 @@ export function periodColor(value: unknown, fallbackIndex = 0): string {
 export function legendValueLabel(kind: string, value: unknown): string {
   if (kind === 'branchId') return `branch ${String(value || '').slice(0, 8)}`;
   if (kind === 'familyId') return String(value || 'family').replace(/^family-/, 'Family ');
+  if (kind === 'basinId') return String(value || 'basin').startsWith('seed:')
+    ? String(value).replace(/^seed:/, 'Seed basin ')
+    : String(value || 'basin');
   if (kind === 'generation') return `generation ${value ?? 0}`;
   if (kind === 'regime') return `regime ${value ?? 0}`;
   if (kind === 'phase') return `phase ${value ?? 0}`;

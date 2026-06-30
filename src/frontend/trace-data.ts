@@ -81,6 +81,9 @@ function computeTraceNumericArray(snapshot: TraceSnapshotLike, trace: TraceLike,
   if (property === 'regime') return Array.from({ length: count }, () => Number(trace?.regime ?? 0));
   if (property === 'familyIndex') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.familyIndex ?? 0));
   if (property === 'familyConfidence') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.familyConfidence ?? NaN));
+  if (property === 'basinIndex') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.basinIndex ?? 0));
+  if (property === 'basinConfidence') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.basinConfidence ?? NaN));
+  if (property === 'basinObserved') return Array.from({ length: count }, () => (trace as Record<string, unknown> | null | undefined)?.basinObserved === true ? 1 : 0);
   if (property === 'stabilityCode') {
     return Array.from({ length: count }, () => trace?.stability === 'stable' ? 1 : 0);
   }

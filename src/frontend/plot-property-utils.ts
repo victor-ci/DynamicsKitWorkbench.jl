@@ -9,6 +9,15 @@ export function overlayHasFamilies(session: Dictionary | null | undefined): bool
     .some((branch) => !!(branch as Dictionary).familyId);
 }
 
+export function overlayHasBasins(session: Dictionary | null | undefined): boolean {
+  const plot = session?.plot as Dictionary | undefined;
+  if (plot?.kind !== 'overlay') return false;
+  const current = (plot.currentSnapshot as Dictionary | undefined)?.branches;
+  const preview = (plot.previewSnapshot as Dictionary | undefined)?.branches;
+  return [...(Array.isArray(current) ? current : []), ...(Array.isArray(preview) ? preview : [])]
+    .some((branch) => !!(branch as Dictionary).basinId);
+}
+
 export function availableColorPropertiesForPlot(session: Dictionary | null | undefined, mode = 'bifurcation'): string[] {
   if (mode === 'diagnostics') return ['period', 'source', 'generation', 'warnings'];
   if ((session?.plot as Dictionary | undefined)?.kind === 'scatter') {
@@ -23,5 +32,10 @@ export function availableColorPropertiesForPlot(session: Dictionary | null | und
   if ((session?.plot as Dictionary | undefined)?.kind === 'spectrum') {
     return ['pointIndex'];
   }
-  return ['period', ...(overlayHasFamilies(session) ? ['familyId'] : []), 'stability', 'branchId', 'source', 'generation', 'regime', 'phase'];
+  return [
+    'period',
+    ...(overlayHasBasins(session) ? ['basinId'] : []),
+    ...(overlayHasFamilies(session) ? ['familyId'] : []),
+    'stability', 'branchId', 'source', 'generation', 'regime', 'phase',
+  ];
 }

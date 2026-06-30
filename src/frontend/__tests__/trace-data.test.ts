@@ -66,6 +66,24 @@ describe('trace-data helpers', () => {
     expect(traceNumericArray(null, trace, 'x1')).toEqual([3.1, 3.2]);
     expect(traceNumericArray(null, trace, 'custom')).toEqual([7, 8]);
   });
+
+  it('maps basin trace metadata to numeric arrays', () => {
+    const trace = {
+      x: [0.1, 0.2, 0.3],
+      y: [1, 2, 3],
+      basinIndex: 1,
+      basinConfidence: 0.75,
+      basinObserved: true,
+    };
+
+    expect(traceNumericArray(null, trace, 'basinIndex')).toEqual([1, 1, 1]);
+    expect(traceNumericArray(null, trace, 'basinConfidence')).toEqual([0.75, 0.75, 0.75]);
+    expect(traceNumericArray(null, trace, 'basinObserved')).toEqual([1, 1, 1]);
+    const nullObservedTrace = { ...trace, basinObserved: null } as typeof trace;
+    const falseObservedTrace = { ...trace, basinObserved: false } as typeof trace;
+    expect(traceNumericArray(null, nullObservedTrace, 'basinObserved')).toEqual([0, 0, 0]);
+    expect(traceNumericArray(null, falseObservedTrace, 'basinObserved')).toEqual([0, 0, 0]);
+  });
 });
 
 describe('largestTriangleThreeBuckets', () => {
@@ -117,4 +135,3 @@ describe('largestTriangleThreeBuckets', () => {
     expect(indices[indices.length - 1]).toBe(n - 1);
   });
 });
-
