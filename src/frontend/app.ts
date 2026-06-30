@@ -87,6 +87,7 @@ import {
   validateLessThanValues,
   validateSchemaValue,
 } from './run-validation-utils';
+import { availableColorPropertiesForPlot } from './plot-property-utils';
 
 type SweptRange = { min: number; max: number };
 
@@ -1679,6 +1680,10 @@ function plotPropertyLabel(name) {
     paramMax: 'Parameter max',
     paramMid: 'Parameter midpoint',
     pointCount: 'Point count',
+    familyId: 'Attractor family',
+    familyIndex: 'Attractor family index',
+    familyLabel: 'Attractor family',
+    familyConfidence: 'Family confidence',
     stableCount: 'Stable point count',
     unstableCount: 'Unstable point count',
     generation: 'Generation',
@@ -2044,7 +2049,7 @@ function syncHeatmapViewOptions(session = state.session, hasLyapunovHeatmapLayer
 function availableNumericPlotProperties(session, mode = state.plotControls.mode) {
   if (!session?.plot) return [];
   if (mode === 'diagnostics') {
-    return ['paramMid', 'paramMin', 'paramMax', 'pointCount', 'stableCount', 'unstableCount', 'generation', 'xMin', 'xMax', 'maxGap', 'span'];
+    return ['paramMid', 'paramMin', 'paramMax', 'pointCount', 'stableCount', 'unstableCount', 'generation', 'familyIndex', 'familyConfidence', 'xMin', 'xMax', 'maxGap', 'span'];
   }
   const properties = new Set<string>();
   if (session.plot.kind === 'overlay') {
@@ -2056,25 +2061,11 @@ function availableNumericPlotProperties(session, mode = state.plotControls.mode)
   } else if (session.plot.kind === 'phase_portrait') {
     (session.plot.availableProperties || []).forEach((name) => properties.add(String(name)));
   }
-  return Array.from(properties);
+  return Array.from(properties).filter((name) => !['familyId', 'familyLabel'].includes(name));
 }
 
 function availableColorProperties(session, mode = state.plotControls.mode) {
-  if (mode === 'diagnostics') return ['period', 'source', 'generation', 'warnings'];
-  const base = ['period', 'stability', 'branchId', 'source', 'generation', 'regime', 'phase'];
-  if (session?.plot?.kind === 'scatter') {
-    if (session?.analysisType === 'lyapunov_diagram') {
-      return ['stability', 'classification', 'estimationStatus', 'pointIndex'];
-    }
-    return ['stability', 'period', 'pointIndex'];
-  }
-  if (session?.plot?.kind === 'phase_portrait') {
-    return ['pointIndex'];
-  }
-  if (session?.plot?.kind === 'spectrum') {
-    return ['pointIndex'];
-  }
-  return base;
+  return availableColorPropertiesForPlot(session, mode);
 }
 
 function ensureSelectOptions(select, values, currentValue, fallbackValue) {
@@ -3281,6 +3272,10 @@ function overlayTraceRows(snapshot, trace, layer, branchLookup) {
   return xValues.map((xValue, index) => ({
     layer,
     branchId: trace.branchId,
+    familyId: trace.familyId ?? branch.familyId ?? null,
+    familyIndex: trace.familyIndex ?? branch.familyIndex ?? null,
+    familyLabel: trace.familyLabel ?? branch.familyLabel ?? null,
+    familyConfidence: trace.familyConfidence ?? branch.familyConfidence ?? null,
     period: trace.period,
     phase: trace.phase,
     regime: trace.regime,
@@ -5285,6 +5280,7 @@ function renderPlot() {
     if (kind === 'period') return periodColor(value, fallbackIndex);
     if (kind === 'source') return categoricalColor(value || 'source', colorRegistry);
     if (kind === 'branchId') return categoricalColor(value || `branch-${fallbackIndex}`, colorRegistry);
+    if (kind === 'familyId') return categoricalColor(value || `family-${fallbackIndex}`, colorRegistry);
     if (kind === 'generation') return categoricalColor(`g${value ?? 0}`, colorRegistry);
     if (kind === 'regime') return categoricalColor(`r${value ?? 0}`, colorRegistry);
     if (kind === 'phase') return categoricalColor(`phase-${value ?? 0}`, colorRegistry);
@@ -6446,6 +6442,7 @@ function branchTableFingerprint(snapshot): string {
     sid: snapshot.id,
     branches: snapshot.branches.map((b) => [
       b.id, b.period, b.source, b.pointCount, b.generation,
+      b.familyId ?? null,
       b.stableCount ?? 0, b.unstableCount ?? 0, b.parentBranchId ?? null,
       (b.diagnostics?.warnings || []).join(';'),
       b.diagnostics?.intervals?.length ?? 0,
@@ -6501,6 +6498,7 @@ function renderBranchTable(snapshot) {
           <div class="muted">param ∈ [${branch.paramMin.toFixed(4)}, ${branch.paramMax.toFixed(4)}]</div>
           <div class="muted">x ∈ [${branch.xMin.toFixed(3)}, ${branch.xMax.toFixed(3)}]</div>
           <div class="muted">Stable/unstable: ${branch.stableCount ?? 0}/${branch.unstableCount ?? 0}</div>
+          ${branch.familyLabel ? `<div class="muted">Attractor family: ${escapeHtml(branch.familyLabel)}${Number.isFinite(Number(branch.familyConfidence)) ? ` · confidence ${formatCompactNumber(Number(branch.familyConfidence), 3)}` : ''}</div>` : ''}
           <div class="muted">Parent: ${branch.parentBranchId || 'none'}</div>
           ${familySize > 1 ? `<div class="muted">Family: ${familySize} branches including descendants</div>` : ''}
           ${gapIntervals.length ? `<div class="muted">Gap splits: ${gapIntervals.length} · max Δparam ${formatCompactNumber(branch.diagnostics?.maxGap ?? NaN, 4)}</div>` : ''}

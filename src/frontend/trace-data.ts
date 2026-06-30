@@ -79,6 +79,8 @@ function computeTraceNumericArray(snapshot: TraceSnapshotLike, trace: TraceLike,
   if (property === 'period') return Array.from({ length: count }, () => Number(trace?.period));
   if (property === 'phase') return Array.from({ length: count }, () => Number(trace?.phase ?? 0));
   if (property === 'regime') return Array.from({ length: count }, () => Number(trace?.regime ?? 0));
+  if (property === 'familyIndex') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.familyIndex ?? 0));
+  if (property === 'familyConfidence') return Array.from({ length: count }, () => Number((trace as Record<string, unknown> | null | undefined)?.familyConfidence ?? NaN));
   if (property === 'stabilityCode') {
     return Array.from({ length: count }, () => trace?.stability === 'stable' ? 1 : 0);
   }
@@ -177,4 +179,3 @@ export function largestTriangleThreeBuckets(xs: number[], ys: number[], threshol
   sampled.push(n - 1);
   return sampled;
 }
-

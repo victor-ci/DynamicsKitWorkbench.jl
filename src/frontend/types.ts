@@ -115,6 +115,10 @@ interface BranchSummary {
   xMin: number;
   xMax: number;
   parentBranchId?: string | null;
+  familyId?: string | null;
+  familyIndex?: number | null;
+  familyLabel?: string | null;
+  familyConfidence?: number | null;
   diagnostics?: BranchDiagnostics;
 }
 
@@ -132,6 +136,10 @@ interface OverlayTrace {
   branchId: string;
   phase?: number;
   source?: string;
+  familyId?: string | null;
+  familyIndex?: number | null;
+  familyLabel?: string | null;
+  familyConfidence?: number | null;
   x?: number[];
   y?: number[];
   properties?: Dictionary;

@@ -216,7 +216,8 @@ end
 function _branch_summary(entry::WorkbenchBranchEntry,
                          stability_flags::Vector{Bool}=_stored_branch_stability_flags(entry.branch);
                          params_override::Union{Nothing, Vector{Float64}}=nothing,
-                         x_override::Union{Nothing, Vector{Float64}}=nothing)
+                         x_override::Union{Nothing, Vector{Float64}}=nothing,
+                         family_metadata::Union{Nothing, AbstractDict}=nothing)
     points = _branch_points(entry.branch)
     pars = isnothing(params_override) ? Float64[pt.param for pt in points] : params_override
     xs = isnothing(x_override) ? Float64[getproperty(pt, :x1) for pt in points] : x_override
@@ -231,7 +232,7 @@ function _branch_summary(entry::WorkbenchBranchEntry,
     stable_count = count(identity, normalized_stability_flags)
     diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
     numerics = diagnostics isa AbstractDict ? get(diagnostics, "numerics", Dict{String, Any}()) : Dict{String, Any}()
-    Dict(
+    payload = Dict(
         "id" => entry.id,
         "period" => entry.branch.period,
         "source" => entry.source,
@@ -252,14 +253,20 @@ function _branch_summary(entry::WorkbenchBranchEntry,
         "diagnostics" => diagnostics,
         "snapshotId" => get(entry.metadata, "snapshotId", nothing)
     )
+    if !isnothing(family_metadata)
+        for key in ("familyId", "familyIndex", "familyLabel", "familyConfidence", "familyDiagnostics")
+            haskey(family_metadata, key) && (payload[key] = family_metadata[key])
+        end
+    end
+    return payload
 end
 
-function _branch_summary(session::WorkbenchSession, entry::WorkbenchBranchEntry)
+function _branch_summary(session::WorkbenchSession, entry::WorkbenchBranchEntry; family_metadata::Union{Nothing, AbstractDict}=nothing)
     traces = _session_branch_phase_payloads_cached(session, entry)
     stability_flags = isempty(traces) ? Bool[] : collect(Bool, traces[1].stable)
     params_override = isempty(traces) ? Float64[] : collect(Float64, traces[1].params)
     x_override = isempty(traces) ? Float64[] : collect(Float64, traces[1].states[1])
-    return _branch_summary(entry, stability_flags; params_override=params_override, x_override=x_override)
+    return _branch_summary(entry, stability_flags; params_override=params_override, x_override=x_override, family_metadata=family_metadata)
 end
 
 _state_axis_labels(dim::Int) = [String(Symbol(:x, i)) for i in 1:dim]
@@ -616,7 +623,8 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
                               max_points::Int,
                               period::Int,
                               regime::Int,
-                              phase::Int)
+                              phase::Int,
+                              family_metadata::Union{Nothing, AbstractDict}=nothing)
     primary_values = raw_trace.states[1]
     stable_idx = [i for i in eachindex(primary_values) if raw_trace.stable[i] && isfinite(primary_values[i])]
     unstable_idx = [i for i in eachindex(primary_values) if !raw_trace.stable[i] && isfinite(primary_values[i])]
@@ -655,13 +663,14 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
         position_of[idx] = pos
     end
 
-    available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex"]
+    family_props = isnothing(family_metadata) ? String[] : ["familyId", "familyIndex", "familyLabel", "familyConfidence"]
+    available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex", family_props...]
     diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
     run_payloads = Dict{String, Any}[]
     sizehint!(run_payloads, length(pieces))
     for (stability, selected, decimated, original_count) in pieces
         remapped = Int[position_of[idx] for idx in selected]
-        push!(run_payloads, Dict{String, Any}(
+        item = Dict{String, Any}(
             "branchId" => entry.id,
             "period" => period,
             "regime" => regime,
@@ -675,7 +684,13 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
             "decimated" => decimated,
             "pointCount" => length(remapped),
             "originalPointCount" => original_count
-        ))
+        )
+        if !isnothing(family_metadata)
+            for key in ("familyId", "familyIndex", "familyLabel", "familyConfidence")
+                haskey(family_metadata, key) && (item[key] = family_metadata[key])
+            end
+        end
+        push!(run_payloads, item)
     end
 
     return column_ref, sliced_column, run_payloads
@@ -866,7 +881,39 @@ function _trace_gap_segment_runs(indices::AbstractVector{<:Integer},
     return runs
 end
 
-function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+function _snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    isempty(snapshot.branches) && return Dict{String, Dict{String, Any}}()
+    linked = _session_linked_param_indices(session, first(snapshot.branches).branch)
+    assignments = _branch_family_assignments(
+        session.system,
+        BranchResult[entry.branch for entry in snapshot.branches];
+        params=session.base_params,
+        linked_param_indices=linked,
+        sample_count=9,
+        solver=session.system isa ContinuousODE ? _session_solver(session) : nothing,
+        reltol=_session_reltol(session),
+        abstol=_session_abstol(session),
+        min_crossing_time=1e-6
+    )
+    isnothing(assignments) && return Dict{String, Dict{String, Any}}()
+
+    family_by_entry = Dict{String, Dict{String, Any}}()
+    for assignment in assignments
+        idx = getproperty(assignment, :branch_index)
+        1 <= idx <= length(snapshot.branches) || continue
+        entry = snapshot.branches[idx]
+        family_by_entry[entry.id] = Dict{String, Any}(
+            "familyId" => String(getproperty(assignment, :family_id)),
+            "familyIndex" => Int(getproperty(assignment, :family_index)),
+            "familyLabel" => String(getproperty(assignment, :family_label)),
+            "familyConfidence" => Float64(getproperty(assignment, :confidence)),
+            "familyDiagnostics" => _plain(getproperty(assignment, :diagnostics))
+        )
+    end
+    return family_by_entry
+end
+
+function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::AbstractDict=Dict{String, Dict{String, Any}}())
     period_counters = Dict{Int, Int}()
     payload = Dict{String, Any}[]
     trace_columns = Dict{String, Any}()
@@ -881,6 +928,7 @@ function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchS
 
     for entry in snapshot.branches
         br = entry.branch
+        family = get(family_metadata, entry.id, nothing)
         period_counters[br.period] = get(period_counters, br.period, 0) + 1
         regime = period_counters[br.period]
         traces = _session_branch_phase_payloads_cached(session, entry)
@@ -891,7 +939,8 @@ function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchS
                 max_points=max_trace_points,
                 period=br.period,
                 regime=regime,
-                phase=phase
+                phase=phase,
+                family_metadata=family
             )
             trace_columns[column_ref] = sliced_column
             append!(payload, run_payloads)
@@ -920,12 +969,13 @@ function _snapshot_summary(snapshot::WorkbenchSnapshot)
     )
 end
 
-function _snapshot_metadata_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+function _snapshot_metadata_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot; family_metadata::Union{Nothing, AbstractDict}=nothing)
+    family_metadata = isnothing(family_metadata) ? _snapshot_family_metadata(session, snapshot) : family_metadata
     Dict{String, Any}(
         "id" => snapshot.id,
         "label" => snapshot.label,
         "createdAt" => string(snapshot.created_at),
-        "branches" => [_branch_summary(session, entry) for entry in snapshot.branches],
+        "branches" => [_branch_summary(session, entry; family_metadata=get(family_metadata, entry.id, nothing)) for entry in snapshot.branches],
         "refinementSummary" => copy(snapshot.refinement_summary)
     )
 end
@@ -1010,16 +1060,18 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
     return points
 end
 
-function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::Union{Nothing, AbstractDict}=nothing)
     state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
-    traces, trace_columns = _snapshot_trace_payload(session, snapshot)
+    family_metadata = isnothing(family_metadata) ? _snapshot_family_metadata(session, snapshot) : family_metadata
+    traces, trace_columns = _snapshot_trace_payload(session, snapshot, family_metadata)
+    family_props = isempty(family_metadata) ? String[] : ["familyId", "familyIndex", "familyLabel", "familyConfidence"]
     Dict(
         "id" => snapshot.id,
         "label" => snapshot.label,
         "createdAt" => string(snapshot.created_at),
         "stateLabels" => state_labels,
-        "availableProperties" => ["param", state_labels..., "period", "phase", "regime", "stabilityCode", "pointIndex"],
-        "branches" => [_branch_summary(session, entry) for entry in snapshot.branches],
+        "availableProperties" => ["param", state_labels..., "period", "phase", "regime", "stabilityCode", "pointIndex", family_props...],
+        "branches" => [_branch_summary(session, entry; family_metadata=get(family_metadata, entry.id, nothing)) for entry in snapshot.branches],
         "traces" => traces,
         "traceColumns" => trace_columns,
         "specialPoints" => _snapshot_special_points_payload(session, snapshot),
@@ -1190,12 +1242,15 @@ function _atlas_seed_point_payload(result::AtlasResult)
     return payload
 end
 
-function _plot_payload(session::WorkbenchSession; omit_current_snapshot::Bool=false)
+function _plot_payload(session::WorkbenchSession;
+                       omit_current_snapshot::Bool=false,
+                       current_family_metadata::Union{Nothing, AbstractDict}=nothing,
+                       preview_family_metadata::Union{Nothing, AbstractDict}=nothing)
     current_payload = isnothing(session.current_snapshot) ? nothing :
         (omit_current_snapshot ? _omitted_snapshot_payload(session.current_snapshot)
-                               : _snapshot_payload(session, session.current_snapshot))
+                               : _snapshot_payload(session, session.current_snapshot, current_family_metadata))
     preview_payload = isnothing(session.preview_snapshot) ? nothing :
-        _snapshot_payload(session, session.preview_snapshot)
+        _snapshot_payload(session, session.preview_snapshot, preview_family_metadata)
     analysis_type = session.analysis_type
     if analysis_type == "atlas"
         bf = session.data["brute_force"]
@@ -1439,4 +1494,3 @@ function _plot_payload(session::WorkbenchSession; omit_current_snapshot::Bool=fa
 
     return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
 end
-

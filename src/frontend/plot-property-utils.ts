@@ -1,0 +1,27 @@
+type Dictionary = Record<string, unknown>;
+
+export function overlayHasFamilies(session: Dictionary | null | undefined): boolean {
+  const plot = session?.plot as Dictionary | undefined;
+  if (plot?.kind !== 'overlay') return false;
+  const current = (plot.currentSnapshot as Dictionary | undefined)?.branches;
+  const preview = (plot.previewSnapshot as Dictionary | undefined)?.branches;
+  return [...(Array.isArray(current) ? current : []), ...(Array.isArray(preview) ? preview : [])]
+    .some((branch) => !!(branch as Dictionary).familyId);
+}
+
+export function availableColorPropertiesForPlot(session: Dictionary | null | undefined, mode = 'bifurcation'): string[] {
+  if (mode === 'diagnostics') return ['period', 'source', 'generation', 'warnings'];
+  if ((session?.plot as Dictionary | undefined)?.kind === 'scatter') {
+    if (session?.analysisType === 'lyapunov_diagram') {
+      return ['stability', 'classification', 'estimationStatus', 'pointIndex'];
+    }
+    return ['stability', 'period', 'pointIndex'];
+  }
+  if ((session?.plot as Dictionary | undefined)?.kind === 'phase_portrait') {
+    return ['pointIndex'];
+  }
+  if ((session?.plot as Dictionary | undefined)?.kind === 'spectrum') {
+    return ['pointIndex'];
+  }
+  return ['period', ...(overlayHasFamilies(session) ? ['familyId'] : []), 'stability', 'branchId', 'source', 'generation', 'regime', 'phase'];
+}
