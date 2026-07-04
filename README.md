@@ -44,6 +44,33 @@ npm run build:ui       # rebuild src/assets/app.js from src/frontend/app.ts
 Focused Julia test targets: `quality`, `workbench`, `workbench-catalog`, `workbench-cache`,
 `workbench-preview`, `workbench-sessions`, `workbench-runner`, `workbench-slow`.
 
+### Local DynamicsKit co-development
+
+The committed environment intentionally pins `DynamicsKit` to a release tag in `Project.toml` and
+`Manifest.toml` so CI and consumers get a reproducible dependency graph. Do not replace that pin with
+a local `path` entry for day-to-day development.
+
+Use the local overlay script instead:
+
+```sh
+./use-local-dynamicskit.sh ../DynamicsKit.jl
+julia --project=.dev/dynamicskit-local -e 'using DynamicsKitWorkbench'
+JULIA_NUM_THREADS=4 julia --project=.dev/dynamicskit-local -e 'using Pkg; Pkg.test("DynamicsKitWorkbench"; test_args=["workbench"])'
+julia --threads auto,2 --project=.dev/dynamicskit-local examples/workbench.jl
+```
+
+The script writes `.dev/dynamicskit-local/`, which is ignored by git, and makes both
+`DynamicsKitWorkbench` and `DynamicsKit` path dependencies in that local environment. This avoids the
+`Pkg.develop(path=...)` conflict with the active project's `[sources]` URL pin and avoids dirtying the
+tracked manifest.
+
+When a library change is ready to publish, tag/release `DynamicsKit` first, then update this app's
+committed pin:
+
+```sh
+./use-pinned-dynamicskit.sh v0.1.3
+```
+
 ## Layout
 
 ```
