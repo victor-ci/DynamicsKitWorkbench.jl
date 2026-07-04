@@ -12,11 +12,29 @@ describe('plot-property-utils', () => {
     })).toContain('familyId');
   });
 
+  it('treats empty family ids as resolved metadata when the field is present', () => {
+    expect(availableColorPropertiesForPlot({
+      plot: {
+        kind: 'overlay',
+        currentSnapshot: { branches: [{ id: 'a', familyId: '' }] },
+      },
+    })).toContain('familyId');
+  });
+
   it('offers observed-basin coloring for overlay snapshots with basin metadata', () => {
     expect(availableColorPropertiesForPlot({
       plot: {
         kind: 'overlay',
         currentSnapshot: { branches: [{ id: 'a', basinId: 'seed:0, 1' }] },
+      },
+    })).toContain('basinId');
+  });
+
+  it('treats empty basin ids as resolved metadata when the field is present', () => {
+    expect(availableColorPropertiesForPlot({
+      plot: {
+        kind: 'overlay',
+        currentSnapshot: { branches: [{ id: 'a', basinId: '' }] },
       },
     })).toContain('basinId');
   });

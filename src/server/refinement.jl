@@ -3,8 +3,8 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
     skeleton_params = _as_float_vector(get(session.run_config, "skeletonParams", Float64[]), Float64[])
     atlas_summary = session.analysis_type == "atlas" ? _plain(get(session.data, "coverage_summary", Dict{String, Any}())) : nothing
     diagnostics = _plain(get(session.data, "diagnostics", Dict{String, Any}()))
-    current_family_metadata = !isnothing(session.current_snapshot) ? _snapshot_family_metadata(session, session.current_snapshot) : nothing
-    preview_family_metadata = !isnothing(session.preview_snapshot) ? _snapshot_family_metadata(session, session.preview_snapshot) : nothing
+    current_family_metadata = !isnothing(session.current_snapshot) ? _snapshot_cached_branch_metadata(session, session.current_snapshot) : nothing
+    preview_family_metadata = !isnothing(session.preview_snapshot) ? _snapshot_cached_branch_metadata(session, session.preview_snapshot) : nothing
     Dict(
         "id" => session.id,
         "analysisType" => session.analysis_type,

@@ -38072,19 +38072,22 @@
   }
 
   // src/frontend/plot-property-utils.ts
+  function hasOwnMetadataField(value, field) {
+    return !!value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, field);
+  }
   function overlayHasFamilies(session) {
     const plot = session?.plot;
     if (plot?.kind !== "overlay") return false;
     const current = plot.currentSnapshot?.branches;
     const preview = plot.previewSnapshot?.branches;
-    return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => !!branch.familyId);
+    return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => hasOwnMetadataField(branch, "familyId"));
   }
   function overlayHasBasins(session) {
     const plot = session?.plot;
     if (plot?.kind !== "overlay") return false;
     const current = plot.currentSnapshot?.branches;
     const preview = plot.previewSnapshot?.branches;
-    return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => !!branch.basinId);
+    return [...Array.isArray(current) ? current : [], ...Array.isArray(preview) ? preview : []].some((branch) => hasOwnMetadataField(branch, "basinId"));
   }
   function availableColorPropertiesForPlot(session, mode = "bifurcation") {
     if (mode === "diagnostics") return ["period", "source", "generation", "warnings"];
@@ -38515,6 +38518,10 @@
     plotShowAtlasGaps: requiredElement("plotShowAtlasGaps"),
     plotShowAtlasSeedPoints: requiredElement("plotShowAtlasSeedPoints"),
     plotPeriodLabelMode: requiredElement("plotPeriodLabelMode"),
+    plotBranchMetadataActions: requiredElement("plotBranchMetadataActions"),
+    resolveBranchMetadataBtn: requiredElement("resolveBranchMetadataBtn"),
+    clearBranchMetadataBtn: requiredElement("clearBranchMetadataBtn"),
+    plotBranchMetadataStatus: requiredElement("plotBranchMetadataStatus"),
     plotAnnotationControls: requiredElement("plotAnnotationControls"),
     plotAnnotationPlacementNote: requiredElement("plotAnnotationPlacementNote"),
     plotAddAnnotationBtn: requiredElement("plotAddAnnotationBtn"),
@@ -38832,6 +38839,8 @@
     plotShowAtlasGaps: "Draw unresolved atlas gap bands on top of the bifurcation view.",
     plotShowAtlasSeedPoints: "Draw optional atlas seed markers extracted from recovered branches.",
     plotPeriodLabelMode: "Choose how continuation/atlas branch periods are labeled: in the trace legend, as draggable plot annotations, or hidden. Legend and annotation period labels are mutually exclusive.",
+    resolveBranchMetadataBtn: "Compute optional attractor-family and observed-seed-basin metadata from existing branch data. This can take a few seconds on large atlas sessions but does not rerun the analysis.",
+    clearBranchMetadataBtn: "Remove resolved attractor grouping metadata from this session view.",
     plotAnnotationControls: "Create publication annotations that persist with the session UI state and export with the figure.",
     plotAnnotationSelect: "Choose an existing manual annotation to edit.",
     plotAnnotationArrow: "Draw an arrow from the annotation text box to its target point.",
@@ -39748,6 +39757,7 @@
     setVisibility("plotShowAtlasGapsField", isAtlasOverlay);
     setVisibility("plotShowAtlasSeedPointsField", isAtlasOverlay);
     setVisibility("plotPeriodLabelModeField", isOverlayPlot && state.plotControls.mode === "bifurcation");
+    setVisibility("plotBranchMetadataActions", isOverlayPlot);
     setVisibility("plotHeatmapViewField", hasLyapunovHeatmapLayer);
     setVisibility("plotLyapunovDisplayGrid", hasLyapunovHeatmapLayer);
     setVisibility("plotLyapunovDisplayNote", hasLyapunovHeatmapLayer);
@@ -39763,6 +39773,7 @@
     applyPlotControlStateToInputs();
     updatePlotLabelInputPlaceholders(session);
     syncPlotControlGroups();
+    syncBranchMetadataControls(session);
     renderExportPreview();
   }
   function syncHeatmapViewOptions(session = state.session, hasLyapunovHeatmapLayer) {
@@ -40299,6 +40310,21 @@
     els.plotYLabel.placeholder = defaults.y || "Auto y-axis label";
     els.plotZLabel.placeholder = defaults.z || "Auto z-axis label";
     els.plotColorbarLabel.placeholder = defaults.colorbar || "Auto colorbar label";
+  }
+  function branchMetadataResolved(session = state.session) {
+    if (session?.plot?.kind !== "overlay") return false;
+    const branches = [
+      ...session.plot.currentSnapshot?.branches || [],
+      ...session.plot.previewSnapshot?.branches || []
+    ];
+    return branches.some((branch) => hasOwnMetadataField(branch, "familyId") || hasOwnMetadataField(branch, "basinId"));
+  }
+  function syncBranchMetadataControls(session = state.session) {
+    const resolved = branchMetadataResolved(session);
+    els.resolveBranchMetadataBtn.textContent = resolved ? "Recompute attractor groups" : "Resolve attractor groups";
+    els.clearBranchMetadataBtn.disabled = !resolved || state.busy;
+    els.resolveBranchMetadataBtn.disabled = !session || session.plot?.kind !== "overlay" || state.busy;
+    els.plotBranchMetadataStatus.textContent = resolved ? "Attractor grouping metadata is available for this session." : "Optional: computes branch families and observed seed basins from existing branch data.";
   }
   function manualAnnotationsSupported(plotSpec = state.session?.plot) {
     return !!plotSpec?.kind && plotSpec.kind !== "phase_portrait";
@@ -41409,6 +41435,8 @@
       els.resetPlotControlsBtn,
       els.exportPlotPngBtn,
       els.exportPlotCsvBtn,
+      els.resolveBranchMetadataBtn,
+      els.clearBranchMetadataBtn,
       els.previewRefineBtn,
       els.applyPreviewBtn,
       els.discardPreviewBtn,
@@ -41419,6 +41447,7 @@
       if (!button) return;
       button.disabled = busy || button.dataset.locked === "true" || button.dataset.validationLocked === "true";
     });
+    syncBranchMetadataControls(state.session);
   }
   var ServerUnreachableError = class extends Error {
     constructor(message = "Cannot reach the Julia server \u2014 is it still running?") {
@@ -44267,6 +44296,41 @@
       if (state.busy) setBusy(false);
     }
   }
+  async function resolveBranchMetadata() {
+    if (!state.session || state.session.plot?.kind !== "overlay") return;
+    try {
+      setBusy(true, "Resolving attractor groups\u2026");
+      addLog("Resolving attractor families and observed seed basins from existing branch data\u2026");
+      const data = await api(`/api/runs/${state.session.id}/resolve-branch-metadata`, {
+        method: "POST",
+        body: "{}"
+      });
+      renderSession(data.session);
+      addLog("Attractor grouping metadata resolved.", "success");
+    } catch (error) {
+      setStatus("Error", "error");
+      addLog(error.message || String(error), "error");
+    } finally {
+      if (state.busy) setBusy(false);
+    }
+  }
+  async function clearBranchMetadata() {
+    if (!state.session) return;
+    try {
+      setBusy(true, "Clearing attractor groups\u2026");
+      const data = await api(`/api/runs/${state.session.id}/clear-branch-metadata`, {
+        method: "POST",
+        body: "{}"
+      });
+      renderSession(data.session);
+      addLog("Cleared attractor grouping metadata.");
+    } catch (error) {
+      setStatus("Error", "error");
+      addLog(error.message || String(error), "error");
+    } finally {
+      if (state.busy) setBusy(false);
+    }
+  }
   async function saveSession() {
     if (!state.session) {
       addLog("Run or load a session before saving it.", "error");
@@ -44634,6 +44698,8 @@
       els.previewRefineBtn.addEventListener("click", previewRefinement);
       els.applyPreviewBtn.addEventListener("click", applyPreview);
       els.discardPreviewBtn.addEventListener("click", discardPreview);
+      els.resolveBranchMetadataBtn.addEventListener("click", resolveBranchMetadata);
+      els.clearBranchMetadataBtn.addEventListener("click", clearBranchMetadata);
       els.showAllBranchesBtn.addEventListener("click", () => setAllBranchesHidden(false));
       els.hideAllBranchesBtn.addEventListener("click", () => setAllBranchesHidden(true));
       els.releaseBranchIsolationBtn.addEventListener("click", releaseBranchIsolation);

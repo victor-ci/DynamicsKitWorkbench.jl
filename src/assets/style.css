@@ -663,6 +663,26 @@ textarea {
   flex: 1 1 135px;
 }
 
+.branch-metadata-actions {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.branch-metadata-actions > span {
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+.branch-metadata-actions button {
+  flex: 1 1 120px;
+  min-height: 38px;
+  padding: 8px 10px;
+}
+
 .branch-toggle {
   justify-content: flex-start;
 }

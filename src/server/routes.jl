@@ -111,6 +111,15 @@ function _api_handler(req::HTTP.Request)
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             session = _session_from_path(parts)
             return _run_backend_heatmap_export(session, payload)
+        elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "resolve-branch-metadata"
+            session = _session_from_path(parts)
+            !isnothing(session.current_snapshot) && _resolve_snapshot_branch_metadata!(session, session.current_snapshot)
+            !isnothing(session.preview_snapshot) && _resolve_snapshot_branch_metadata!(session, session.preview_snapshot)
+            return _api_response(Dict("session" => _session_payload(session)))
+        elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "clear-branch-metadata"
+            session = _session_from_path(parts)
+            _clear_branch_metadata!(session)
+            return _api_response(Dict("session" => _session_payload(session)))
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "preview"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             session = _session_from_path(parts)

@@ -1049,6 +1049,14 @@
                       <option value="off">Off</option>
                     </select>
                   </label>
+                  <div id="plotBranchMetadataActions" class="branch-metadata-actions boxed">
+                    <span>Attractor groups</span>
+                    <div class="button-row">
+                      <button id="resolveBranchMetadataBtn" class="ghost" type="button">Resolve attractor groups</button>
+                      <button id="clearBranchMetadataBtn" class="ghost" type="button">Clear</button>
+                    </div>
+                    <p id="plotBranchMetadataStatus" class="field-note muted">Optional: computes branch families and observed seed basins from existing branch data.</p>
+                  </div>
                   <label id="plotHeatmapViewField" class="boxed" hidden>
                     <span>Heatmap view</span>
                     <select id="plotHeatmapView">

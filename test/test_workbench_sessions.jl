@@ -56,6 +56,56 @@ with_temp_workbench_dirs() do _paths
         @test haskey(result_payload["plot"], "atlas")
         @test isnothing(result_payload["previewSnapshot"])
         @test result_payload["atlasWindowCount"] == length(loaded_result.data["atlas_result"].windows)
+        @test all(!haskey(branch, "familyId") for branch in result_payload["currentSnapshot"]["branches"])
+
+        # Clearing before any metadata has been resolved is a no-op, not a
+        # server error. The route calls the same helper.
+        @test isnothing(DynamicsKitWorkbench._clear_branch_metadata!(loaded_result))
+        fresh_clear_payload = DynamicsKitWorkbench._session_payload(loaded_result)
+        @test all(!haskey(branch, "familyId") for branch in fresh_clear_payload["currentSnapshot"]["branches"])
+
+        lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            DynamicsKitWorkbench._WORKBENCH_SESSIONS[loaded_result.id] = loaded_result
+        end
+        parse_body(resp) = DynamicsKitWorkbench._plain(JSON3.read(String(resp.body)))
+
+        clear_req = DynamicsKitWorkbench.HTTP.Request(
+            "POST",
+            "/api/runs/$(loaded_result.id)/clear-branch-metadata",
+            ["Content-Type" => "application/json"],
+            "{}"
+        )
+        clear_resp = DynamicsKitWorkbench._api_handler(clear_req)
+        @test clear_resp.status == 200
+        clear_body = parse_body(clear_resp)
+        @test all(!haskey(branch, "familyId") for branch in clear_body["session"]["currentSnapshot"]["branches"])
+
+        resolve_req = DynamicsKitWorkbench.HTTP.Request(
+            "POST",
+            "/api/runs/$(loaded_result.id)/resolve-branch-metadata",
+            ["Content-Type" => "application/json"],
+            "{}"
+        )
+        resolve_resp = DynamicsKitWorkbench._api_handler(resolve_req)
+        @test resolve_resp.status == 200
+        resolved_payload = parse_body(resolve_resp)["session"]
+        @test any(haskey(branch, "familyId") for branch in resolved_payload["currentSnapshot"]["branches"])
+        @test haskey(loaded_result.ui_state, DynamicsKitWorkbench._BRANCH_METADATA_UI_KEY)
+
+        cleared_resp = DynamicsKitWorkbench._api_handler(clear_req)
+        @test cleared_resp.status == 200
+        cleared_payload = parse_body(cleared_resp)["session"]
+        @test all(!haskey(branch, "familyId") for branch in cleared_payload["currentSnapshot"]["branches"])
+
+        saved_current_snapshot = loaded_result.current_snapshot
+        loaded_result.current_snapshot = nothing
+        no_snapshot_clear = DynamicsKitWorkbench._api_handler(clear_req)
+        @test no_snapshot_clear.status == 200
+        @test isnothing(parse_body(no_snapshot_clear)["session"]["currentSnapshot"])
+        no_snapshot_resolve = DynamicsKitWorkbench._api_handler(resolve_req)
+        @test no_snapshot_resolve.status == 200
+        @test isnothing(parse_body(no_snapshot_resolve)["session"]["currentSnapshot"])
+        loaded_result.current_snapshot = saved_current_snapshot
 
         # Regression: result-cache files blank `log_file` on write. After load
         # the session MUST still have a writable log file — otherwise

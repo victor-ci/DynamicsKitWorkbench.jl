@@ -533,6 +533,7 @@ _session_plot_max_trace_points(session::WorkbenchSession) = max(0, _as_int(get(s
 # without making session load/refresh pay for dense branch re-integration.
 const _BRANCH_METADATA_SAMPLE_COUNT = 9
 const _BRANCH_METADATA_MIN_CROSSING_TIME = 1e-6
+const _BRANCH_METADATA_UI_KEY = "branchMetadata"
 
 function _trace_extrema_indices(values::AbstractVector{<:Real}, indices::AbstractVector{<:Integer})
     isempty(indices) && return Int[]
@@ -895,7 +896,57 @@ function _trace_gap_segment_runs(indices::AbstractVector{<:Integer},
     return runs
 end
 
-function _snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+function _snapshot_branch_metadata_fingerprint(snapshot::WorkbenchSnapshot)
+    io = IOBuffer()
+    for entry in snapshot.branches
+        print(io, entry.id, '\0', entry.branch.period, '\0', entry.source, '\n')
+    end
+    return bytes2hex(sha1(take!(io)))
+end
+
+function _branch_metadata_store!(session::WorkbenchSession)
+    existing = get(session.ui_state, _BRANCH_METADATA_UI_KEY, nothing)
+    if existing isa AbstractDict
+        store = _jsonish_dict(existing)
+        session.ui_state[_BRANCH_METADATA_UI_KEY] = store
+        return store
+    end
+    store = Dict{String, Any}()
+    session.ui_state[_BRANCH_METADATA_UI_KEY] = store
+    return store
+end
+
+function _snapshot_cached_branch_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    store = get(session.ui_state, _BRANCH_METADATA_UI_KEY, Dict{String, Any}())
+    store isa AbstractDict || return Dict{String, Dict{String, Any}}()
+    raw = get(store, snapshot.id, nothing)
+    raw isa AbstractDict || return Dict{String, Dict{String, Any}}()
+    cached = _jsonish_dict(raw)
+    get(cached, "fingerprint", "") == _snapshot_branch_metadata_fingerprint(snapshot) || return Dict{String, Dict{String, Any}}()
+    entries = get(cached, "entries", Dict{String, Any}())
+    entries isa AbstractDict || return Dict{String, Dict{String, Any}}()
+    return Dict{String, Dict{String, Any}}(
+        String(branch_id) => _jsonish_dict(metadata)
+        for (branch_id, metadata) in pairs(entries)
+    )
+end
+
+function _store_snapshot_branch_metadata!(session::WorkbenchSession, snapshot::WorkbenchSnapshot, metadata::AbstractDict)
+    store = _branch_metadata_store!(session)
+    store[snapshot.id] = Dict{String, Any}(
+        "fingerprint" => _snapshot_branch_metadata_fingerprint(snapshot),
+        "entries" => _plain(metadata),
+        "createdAt" => string(now())
+    )
+    return metadata
+end
+
+function _clear_branch_metadata!(session::WorkbenchSession)
+    pop!(session.ui_state, _BRANCH_METADATA_UI_KEY, nothing)
+    return nothing
+end
+
+function _compute_snapshot_branch_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     isempty(snapshot.branches) && return Dict{String, Dict{String, Any}}()
     linked = _session_linked_param_indices(session, first(snapshot.branches).branch)
     assignments = _branch_family_assignments(
@@ -960,6 +1011,17 @@ function _snapshot_family_metadata(session::WorkbenchSession, snapshot::Workbenc
     return family_by_entry
 end
 
+function _resolve_snapshot_branch_metadata!(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    metadata = _compute_snapshot_branch_metadata(session, snapshot)
+    _store_snapshot_branch_metadata!(session, snapshot, metadata)
+    return metadata
+end
+
+# Historical internal name kept for diagnostics/scripts. It computes fresh
+# metadata; normal payload shaping uses `_snapshot_cached_branch_metadata`.
+_snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot) =
+    _compute_snapshot_branch_metadata(session, snapshot)
+
 function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::AbstractDict=Dict{String, Dict{String, Any}}())
     period_counters = Dict{Int, Int}()
     payload = Dict{String, Any}[]
@@ -1017,7 +1079,7 @@ function _snapshot_summary(snapshot::WorkbenchSnapshot)
 end
 
 function _snapshot_metadata_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot; family_metadata::Union{Nothing, AbstractDict}=nothing)
-    family_metadata = isnothing(family_metadata) ? _snapshot_family_metadata(session, snapshot) : family_metadata
+    family_metadata = isnothing(family_metadata) ? _snapshot_cached_branch_metadata(session, snapshot) : family_metadata
     Dict{String, Any}(
         "id" => snapshot.id,
         "label" => snapshot.label,
@@ -1109,7 +1171,7 @@ end
 
 function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::Union{Nothing, AbstractDict}=nothing)
     state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
-    family_metadata = isnothing(family_metadata) ? _snapshot_family_metadata(session, snapshot) : family_metadata
+    family_metadata = isnothing(family_metadata) ? _snapshot_cached_branch_metadata(session, snapshot) : family_metadata
     traces, trace_columns = _snapshot_trace_payload(session, snapshot, family_metadata)
     family_props = isempty(family_metadata) ? String[] : String["familyId", "familyIndex", "familyLabel", "familyConfidence"]
     if any(metadata -> haskey(metadata, "basinId"), values(family_metadata))
