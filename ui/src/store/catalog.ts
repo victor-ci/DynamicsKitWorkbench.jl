@@ -1,12 +1,14 @@
 import { create } from 'zustand'
 import { getAnalyses, getHealth, getSystems } from '../api/client'
 import type { AnalysisSpec, SystemSpec } from '../api/types'
+import type { AnalysisOptionDescriptor } from '../schema/types'
 
 export type ServerStatus = 'connecting' | 'online' | 'offline'
 
 interface CatalogState {
   status: ServerStatus
   analyses: AnalysisSpec[]
+  optionSchema: AnalysisOptionDescriptor[]
   systems: SystemSpec[]
   selectedAnalysisId: string | null
   selectedSystemId: string | null
@@ -18,6 +20,7 @@ interface CatalogState {
 export const useCatalogStore = create<CatalogState>((set, get) => ({
   status: 'connecting',
   analyses: [],
+  optionSchema: [],
   systems: [],
   selectedAnalysisId: null,
   selectedSystemId: null,
@@ -31,6 +34,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
       set((s) => ({
         status: 'online',
         analyses: analyses.items ?? [],
+        optionSchema: analyses.optionSchema ?? [],
         systems: systems.items ?? [],
         // The server lists the default analysis (atlas) first.
         selectedAnalysisId: s.selectedAnalysisId ?? analyses.items?.[0]?.id ?? null,

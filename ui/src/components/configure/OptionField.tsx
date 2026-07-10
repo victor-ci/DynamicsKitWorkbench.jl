@@ -1,0 +1,139 @@
+import type { AnalysisOptionDescriptor } from '../../schema/types'
+import {
+  formatSchemaInputValue,
+  parseSchemaInputValue,
+  schemaInputValid,
+} from '../../schema/schema-utils'
+import {
+  PARAM_MULTI_SELECT_PRIMARY,
+  PARAM_SELECT_KEYS,
+  STATIC_SELECT_OPTIONS,
+} from '../../schema/section-map'
+import { useConfigStore } from '../../store/config'
+import { DraftInput } from './DraftInput'
+
+interface OptionFieldProps {
+  descriptor: AnalysisOptionDescriptor
+  /** Parameter names of the selected system (for param-driven selects). */
+  paramNames: string[]
+}
+
+function DocDot({ doc }: { doc?: string }) {
+  if (!doc) return null
+  return (
+    <span className="doc-dot" title={doc} tabIndex={0} aria-label={doc}>
+      ?
+    </span>
+  )
+}
+
+export function OptionField({ descriptor, paramNames }: OptionFieldProps) {
+  const value = useConfigStore((s) => s.runConfig[descriptor.key])
+  const setOption = useConfigStore((s) => s.setOption)
+  const primaryKey = PARAM_MULTI_SELECT_PRIMARY[descriptor.key]
+  const primary = useConfigStore((s) => (primaryKey ? s.runConfig[primaryKey] : undefined))
+  const label = descriptor.label ?? descriptor.key
+  const inputId = `opt-${descriptor.key}`
+
+  if (descriptor.type === 'bool') {
+    return (
+      <div className="field">
+        <label htmlFor={inputId}>
+          {label}
+          <DocDot doc={descriptor.doc} />
+        </label>
+        <label className="switch">
+          <input
+            id={inputId}
+            type="checkbox"
+            checked={value === true}
+            onChange={(e) => setOption(descriptor.key, parseSchemaInputValue(descriptor, '', [], e.target.checked))}
+          />
+          <span className="track" />
+        </label>
+      </div>
+    )
+  }
+
+  if (descriptor.type === 'select') {
+    const options =
+      descriptor.options ??
+      STATIC_SELECT_OPTIONS[descriptor.key] ??
+      (PARAM_SELECT_KEYS.has(descriptor.key)
+        ? paramNames.map((name) => ({ value: name, label: name }))
+        : [])
+    return (
+      <div className="field">
+        <label htmlFor={inputId}>
+          {label}
+          <DocDot doc={descriptor.doc} />
+        </label>
+        <select
+          id={inputId}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => setOption(descriptor.key, parseSchemaInputValue(descriptor, e.target.value))}
+        >
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label ?? o.value}
+            </option>
+          ))}
+        </select>
+      </div>
+    )
+  }
+
+  if (descriptor.type === 'multi_select') {
+    const choices = paramNames.filter((name) => name !== primary)
+    const selected = Array.isArray(value) ? (value as string[]) : []
+    const toggle = (name: string) => {
+      const next = selected.includes(name)
+        ? selected.filter((n) => n !== name)
+        : [...selected, name]
+      setOption(descriptor.key, parseSchemaInputValue(descriptor, '', next))
+    }
+    return (
+      <div className="field wide">
+        <label>
+          {label}
+          <DocDot doc={descriptor.doc} />
+        </label>
+        <div className="chip-row" role="group" aria-label={label}>
+          {choices.length === 0 && <span className="chip-none">No other parameters</span>}
+          {choices.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={'chip mono' + (selected.includes(name) ? ' on' : '')}
+              aria-pressed={selected.includes(name)}
+              onClick={() => toggle(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // All text-backed types: numbers, optional numbers, csv, vector, matrix, string.
+  const isMatrix = descriptor.type === 'matrix'
+  return (
+    <div className={'field' + (isMatrix ? ' wide' : '')}>
+      <label htmlFor={inputId}>
+        {label}
+        <DocDot doc={descriptor.doc} />
+      </label>
+      <DraftInput
+        id={inputId}
+        textarea={isMatrix}
+        formatted={formatSchemaInputValue(descriptor, value)}
+        commit={(raw) => {
+          if (!schemaInputValid(descriptor, raw)) return false
+          setOption(descriptor.key, parseSchemaInputValue(descriptor, raw))
+          return true
+        }}
+      />
+    </div>
+  )
+}

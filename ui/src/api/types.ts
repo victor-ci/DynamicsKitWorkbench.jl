@@ -1,5 +1,6 @@
 /** Payload shapes served by the existing Julia API
  * (src/server/schema.jl and src/server/catalog.jl). */
+import type { AnalysisOptionDescriptor } from '../schema/types'
 
 export interface AnalysisCapabilities {
   plotKind?: string
@@ -31,13 +32,25 @@ export interface AnalysisPreset {
   [extra: string]: unknown
 }
 
+export interface ConstructorOption {
+  name: string
+  label?: string
+  type?: string
+  default?: unknown
+  min?: number
+  max?: number
+  step?: number
+  description?: string
+  [extra: string]: unknown
+}
+
 export interface SystemSpec {
   id: string
   label: string
   kind?: string
   description?: string
   supportedAnalyses?: string[]
-  constructorOptions?: Record<string, unknown>[]
+  constructorOptions?: ConstructorOption[]
   parameterDocs?: SystemParamDoc
   analysisPresets?: AnalysisPreset[]
   analysisDefaults?: Record<string, unknown>
@@ -46,7 +59,7 @@ export interface SystemSpec {
 
 export interface AnalysesResponse {
   items: AnalysisSpec[]
-  optionSchema?: Record<string, unknown>[]
+  optionSchema?: AnalysisOptionDescriptor[]
 }
 
 export interface SystemsResponse {

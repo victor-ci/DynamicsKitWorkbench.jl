@@ -1,0 +1,48 @@
+/** Presentation metadata for the option schema: section titles/order per
+ * descriptor `group`, static options for selects whose choices live in the
+ * legacy markup rather than the schema, and the keys whose options derive
+ * from the selected system's parameter list. */
+
+export const SECTION_ORDER: { group: string; title: string }[] = [
+  { group: 'analysis', title: 'Analysis parameters' },
+  { group: 'skeleton', title: 'Skeleton & seeding' },
+  { group: 'atlas', title: 'Atlas' },
+  { group: 'continuation', title: 'Continuation numerics' },
+  { group: 'brute_force', title: 'Brute force' },
+  { group: 'lyapunov', title: 'Lyapunov' },
+  { group: 'codim2', title: 'Codim-2 curves' },
+  { group: 'spectrum', title: 'Power spectrum' },
+  { group: 'basins', title: 'Basins' },
+  { group: 'map', title: '2D map' },
+  { group: 'phase', title: 'Phase portrait' },
+  { group: 'solver', title: 'Solver & compute' },
+]
+
+export function sectionTitle(group: string): string {
+  return SECTION_ORDER.find((s) => s.group === group)?.title ?? group
+}
+
+/** Options the legacy UI hard-codes in index.html instead of the schema. */
+export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  solver: [
+    { value: 'auto', label: 'Auto' },
+    { value: 'tsit5', label: 'Tsit5' },
+    { value: 'rosenbrock23', label: 'Rosenbrock23' },
+  ],
+  mapSeedMode: [
+    { value: 'fixed', label: 'Fixed initial condition' },
+    { value: 'neighbor_full', label: 'Neighbor continuation — full transient' },
+    { value: 'neighbor_accelerated', label: 'Neighbor continuation — accelerated transient' },
+  ],
+}
+
+/** Selects whose options are the selected system's parameter names. */
+export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])
+
+/** Multi-selects offering the system's parameter names minus the linked
+ * primary parameter (a parameter cannot be linked to itself). */
+export const PARAM_MULTI_SELECT_PRIMARY: Record<string, string> = {
+  linkedBifurcationParams: 'bifurcationParam',
+  mapALinkedParams: 'mapAParam',
+  mapBLinkedParams: 'mapBParam',
+}

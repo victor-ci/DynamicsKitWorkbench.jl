@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { useConfigStore } from '../store/config'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
+import { ConfigureSections } from '../components/configure/ConfigureSections'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
@@ -18,6 +20,7 @@ export function WorkbenchPage() {
   const { leftCollapsed, rightCollapsed, toggleLeft, toggleRight } = useUiStore()
   const status = useCatalogStore((s) => s.status)
   const analyses = useCatalogStore((s) => s.analyses)
+  const optionSchema = useCatalogStore((s) => s.optionSchema)
   const systems = useCatalogStore((s) => s.systems)
   const analysis = useCatalogStore(selectedAnalysis)
   const system = useCatalogStore(selectedSystem)
@@ -25,8 +28,18 @@ export function WorkbenchPage() {
   const selectSystem = useCatalogStore((s) => s.selectSystem)
   const toast = useUiStore((s) => s.toast)
 
+  const configSystemId = useConfigStore((s) => s.systemId)
+  const initFromSystem = useConfigStore((s) => s.initFromSystem)
+  const applyPreset = useConfigStore((s) => s.applyPreset)
+
   const [tab, setTab] = useState<InspectTab>('View')
   const [presetId, setPresetId] = useState('')
+  const [filter, setFilter] = useState('')
+
+  // (Re)initialize the run config whenever the selected system changes.
+  useEffect(() => {
+    if (system && system.id !== configSystemId) initFromSystem(system)
+  }, [system, configSystemId, initFromSystem])
 
   // Presets belonging to the selected system, narrowed to the selected
   // analysis when the preset declares one.
@@ -35,7 +48,21 @@ export function WorkbenchPage() {
     return all.filter((p) => !p.analysisType || p.analysisType === analysis?.id)
   }, [system, analysis])
 
+  useEffect(() => {
+    setPresetId('')
+  }, [system?.id, analysis?.id])
+
   const online = status === 'online'
+
+  const onApplyPreset = () => {
+    const preset = presets.find((p) => p.id === presetId)
+    if (!system || !preset) return
+    if (preset.analysisType && preset.analysisType !== analysis?.id) {
+      selectAnalysis(preset.analysisType)
+    }
+    applyPreset(system, preset)
+    toast(`Applied preset “${preset.label}”`)
+  }
 
   return (
     <main className="page-workbench">
@@ -48,9 +75,7 @@ export function WorkbenchPage() {
           <>
             <div className="run-hint">
               <span className={'dot' + (online ? ' ok' : '')} />
-              {online
-                ? 'Connected — settings sections port next'
-                : 'Start the Julia server for live data'}
+              {online ? 'Config ready — runner ports next' : 'Start the Julia server for live data'}
             </div>
             <button
               className="btn primary"
@@ -105,16 +130,12 @@ export function WorkbenchPage() {
               >
                 <option value="">{presets.length ? 'Choose a preset…' : '—'}</option>
                 {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} title={p.description}>
                     {p.label}
                   </option>
                 ))}
               </select>
-              <button
-                className="btn sm"
-                disabled={!presetId}
-                onClick={() => toast('Preset application ports with the settings sections', 'warn')}
-              >
+              <button className="btn sm" disabled={!presetId} onClick={onApplyPreset}>
                 Apply
               </button>
             </div>
@@ -125,22 +146,23 @@ export function WorkbenchPage() {
             type="search"
             placeholder="Filter settings…"
             aria-label="Filter settings"
-            disabled
-            title="Enabled once the schema-driven settings sections port"
+            value={filter}
+            disabled={!online}
+            onChange={(e) => setFilter(e.target.value)}
           />
         </div>
-        <div className="empty-state" style={{ margin: '18px auto' }}>
-          <span>
-            {online ? (
-              <>
-                <b>{analysis?.label ?? 'Analysis'}</b> settings render here next — schema-driven
-                sections with per-section Advanced, as in the approved design.
-              </>
-            ) : (
-              'Analysis settings render here once the server is reachable.'
-            )}
-          </span>
-        </div>
+        {online && analysis && system && system.id === configSystemId ? (
+          <ConfigureSections
+            schema={optionSchema}
+            analysisId={analysis.id}
+            system={system}
+            query={filter}
+          />
+        ) : (
+          <div className="empty-state" style={{ margin: '18px auto' }}>
+            <span>Analysis settings render here once the server is reachable.</span>
+          </div>
+        )}
       </SidePanel>
 
       <section className="center">

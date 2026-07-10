@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell phase
+## Status: shell + configure phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -33,7 +33,16 @@ command palette (⌘K), theme (system/dark/light) + density + reduced-motion
 settings, typed API client for `/api/health`, `/api/analyses`, `/api/systems`,
 Systems catalog page rendering live data.
 
-Next phases: schema-driven Configure sections, run + progress polling, Plotly
-plot surface with the decimated/LOD trace pipeline, branches/refine/history
-tabs, sessions, cache, import/export modals.
+Configure panel: fully schema-driven from the server's `optionSchema` (152
+descriptors) — sections grouped by descriptor `group`, filtered by
+`appliesTo`/`systemKinds`/`dependsOn`, kind-aware defaults, per-section
+Advanced folds, model options (constructorOptions) and model parameter grid,
+param-driven selects and linked-parameter chips, commit-validated inputs,
+working preset application, and live settings search. The schema
+interpretation logic (`src/schema/`) is ported unchanged from the legacy
+frontend and covered by the ported vitest suite (`npm test`).
+
+Next phases: run + progress polling, Plotly plot surface with the
+decimated/LOD trace pipeline, branches/refine/history tabs, sessions, cache,
+import/export modals.
 
