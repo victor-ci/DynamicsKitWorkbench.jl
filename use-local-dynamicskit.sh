@@ -11,11 +11,16 @@ Arguments:
   PATH    Optional path to DynamicsKit.jl, interpreted relative to this repo
           unless absolute. Defaults to ../DynamicsKit.jl.
 
-This does not modify the committed Project.toml or Manifest.toml. It writes an
-ignored .dev/dynamicskit-local environment seeded from the committed manifest;
-run local commands with:
+This does not modify the committed Project.toml or Manifest.toml. It writes a
+full ignored .dev/dynamicskit-local environment seeded from the committed
+manifest, with workbench deps, test extras promoted for direct test runs, and
+local path sources.
 
-  julia --project=.dev/dynamicskit-local ...
+Use ./test-local-dynamicskit.sh for tests; Pkg.test("DynamicsKitWorkbench")
+can rebuild the package test environment from the committed pinned source.
+
+Environment:
+  DYNAMICS_KIT_WORKBENCH_LOCAL_ENV   Override the local environment directory.
 USAGE
 }
 
@@ -31,7 +36,7 @@ fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 local_path="${1:-../DynamicsKit.jl}"
-env_dir="${DYNAMICSKITWORKBENCH_LOCAL_ENV:-$script_dir/.dev/dynamicskit-local}"
+env_dir="${DYNAMICS_KIT_WORKBENCH_LOCAL_ENV:-$script_dir/.dev/dynamicskit-local}"
 
 case "$local_path" in
   /*) checkout_path="$local_path" ;;
@@ -53,64 +58,110 @@ checkout_path="$(cd "$checkout_path" && pwd)"
 mkdir -p "$env_dir"
 project_toml="$script_dir/Project.toml"
 
-extract_top_level_toml_value() {
-  local key="$1"
-  sed -nE "s/^${key}[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\\1/p" "$project_toml" | head -1
-}
-
-extract_dep_uuid() {
-  local dep="$1"
-  awk -v dep="$dep" '
-    /^\[deps\]/ { in_deps = 1; next }
-    /^\[/ { in_deps = 0 }
-    in_deps && $0 ~ "^" dep "[[:space:]]*=" {
-      line = $0
-      sub(/^[^"]*"/, "", line)
-      sub(/".*$/, "", line)
-      print line
-      exit
-    }
-  ' "$project_toml"
-}
-
-toml_escape() {
-  local value="$1"
-  value="${value//\\/\\\\}"
-  value="${value//\"/\\\"}"
-  printf '%s' "$value"
-}
-
-workbench_name="$(extract_top_level_toml_value name)"
-workbench_uuid="$(extract_top_level_toml_value uuid)"
-dynamicskit_uuid="$(extract_dep_uuid DynamicsKit)"
-
-if [[ -z "$workbench_name" || -z "$workbench_uuid" || -z "$dynamicskit_uuid" ]]; then
-  echo "Could not read DynamicsKitWorkbench or DynamicsKit metadata from $project_toml." >&2
-  exit 1
-fi
-
-workbench_path="$(toml_escape "$script_dir")"
-dynamicskit_path="$(toml_escape "$checkout_path")"
-workbench_key="$(toml_escape "$workbench_name")"
-
-cat > "$env_dir/Project.toml" <<EOF
-[deps]
-DynamicsKit = "$dynamicskit_uuid"
-"$workbench_key" = "$workbench_uuid"
-
-[sources]
-DynamicsKit = {path = "$dynamicskit_path"}
-"$workbench_key" = {path = "$workbench_path"}
-EOF
-
 cp "$script_dir/Manifest.toml" "$env_dir/Manifest.toml"
 
 JULIA_PKG_PRECOMPILE_AUTO="${JULIA_PKG_PRECOMPILE_AUTO:-0}" \
-WORKBENCH_PACKAGE_NAME="$workbench_name" \
+WORKBENCH_PROJECT_TOML="$project_toml" \
+WORKBENCH_LOCAL_ENV="$env_dir" \
+WORKBENCH_LOCAL_PATH="$script_dir" \
+DYNAMICS_KIT_LOCAL_PATH="$checkout_path" \
   julia --startup-file=no --project="$env_dir" -e '
     using Pkg
+
+    function toml_string(value)
+        value isa AbstractString && return repr(String(value))
+        error("Expected a TOML string value, got $(typeof(value)).")
+    end
+
+    function toml_value(value)
+        value isa AbstractString && return repr(String(value))
+        value isa Bool && return string(value)
+        value isa Integer && return string(value)
+        value isa AbstractFloat && return repr(value)
+        if value isa AbstractVector
+            return "[" * join((toml_value(item) for item in value), ", ") * "]"
+        elseif value isa AbstractDict
+            pairs = ["$(key) = $(toml_value(value[key]))" for key in sort(collect(keys(value)); by=String)]
+            return "{" * join(pairs, ", ") * "}"
+        end
+        error("Unsupported TOML value type $(typeof(value)) for local overlay generation.")
+    end
+
+    function string_table(project, table_name)
+        table = get(project, table_name, Dict{String, Any}())
+        result = Dict{String, String}()
+        for (name, value) in table
+            value isa AbstractString || error("Expected [$table_name].$name to be a string UUID, got $(typeof(value)).")
+            result[String(name)] = String(value)
+        end
+        return result
+    end
+
+    function write_local_project(project_path, output_path, workbench_path, dynamicskit_path)
+        project = Pkg.TOML.parsefile(project_path)
+        workbench_name = String(project["name"])
+        workbench_uuid = String(project["uuid"])
+        direct_deps = string_table(project, "deps")
+        extras = string_table(project, "extras")
+        deps = merge(direct_deps, extras)
+        deps[workbench_name] = workbench_uuid
+        haskey(deps, "DynamicsKit") || error("Project.toml does not declare DynamicsKit in [deps].")
+
+        compat = Dict{String, Any}(String(k) => v for (k, v) in get(project, "compat", Dict{String, Any}()))
+
+        open(output_path, "w") do io
+            println(io, "# Generated by use-local-dynamicskit.sh.")
+            println(io, "# Test extras are intentionally promoted to [deps] so direct")
+            println(io, "# include(\"test/runtests.jl\") runs can load test-only packages.")
+            println(io)
+            println(io, "[deps]")
+            for name in sort(collect(keys(deps)))
+                println(io, name, " = ", toml_string(deps[name]))
+            end
+            println(io)
+
+            if !isempty(compat)
+                println(io, "[compat]")
+                for name in sort(collect(keys(compat)))
+                    println(io, name, " = ", toml_value(compat[name]))
+                end
+                println(io)
+            end
+
+            if !isempty(extras)
+                println(io, "[extras]")
+                for name in sort(collect(keys(extras)))
+                    println(io, name, " = ", toml_string(extras[name]))
+                end
+                println(io)
+            end
+
+            targets = get(project, "targets", Dict{String, Any}())
+            if !isempty(targets)
+                println(io, "[targets]")
+                for name in sort(collect(keys(targets)); by=String)
+                    println(io, name, " = ", toml_value(targets[name]))
+                end
+                println(io)
+            end
+
+            println(io, "[sources]")
+            println(io, "DynamicsKit = {path = ", toml_string(dynamicskit_path), "}")
+            println(io, workbench_name, " = {path = ", toml_string(workbench_path), "}")
+        end
+
+        return workbench_name
+    end
+
+    workbench_name = write_local_project(
+        ENV["WORKBENCH_PROJECT_TOML"],
+        joinpath(ENV["WORKBENCH_LOCAL_ENV"], "Project.toml"),
+        ENV["WORKBENCH_LOCAL_PATH"],
+        ENV["DYNAMICS_KIT_LOCAL_PATH"],
+    )
+
     Pkg.resolve()
-    Pkg.status(ENV["WORKBENCH_PACKAGE_NAME"]; mode=Pkg.PKGMODE_MANIFEST)
+    Pkg.status(workbench_name; mode=Pkg.PKGMODE_MANIFEST)
     Pkg.status("DynamicsKit"; mode=Pkg.PKGMODE_MANIFEST)
   '
 
@@ -118,9 +169,7 @@ cat <<EOF
 
 Local development environment ready:
   $env_dir
-
 Use it with:
-  julia --project="$env_dir" -e 'using $workbench_name'
-  JULIA_NUM_THREADS=4 julia --project="$env_dir" -e 'using Pkg; Pkg.test("$workbench_name"; test_args=["workbench"])'
-  julia --threads auto,2 --project="$env_dir" examples/workbench.jl
+  ./test-local-dynamicskit.sh workbench
+  ./run-local-dynamicskit.sh
 EOF

@@ -159,7 +159,21 @@ function _branch_metadata_with_defaults(branch::BranchResult;
 end
 
 function _stored_branch_stability_flags(branch::BranchResult)
-    [Bool(getproperty(pt, :stable)) for pt in _branch_points(branch)]
+    points = _branch_points(branch)
+    if any(pt -> !hasproperty(pt, :stable), points)
+        throw(ArgumentError("Branch points do not include stored stability flags."))
+    end
+    return [Bool(getproperty(pt, :stable)) for pt in points]
+end
+
+function _maybe_stored_branch_stability_flags(branch::BranchResult, expected_count::Int)
+    flags = try
+        _stored_branch_stability_flags(branch)
+    catch err
+        err isa ArgumentError || rethrow()
+        return nothing
+    end
+    return length(flags) == expected_count ? flags : nothing
 end
 
 function _session_branch_stability_flags(session::WorkbenchSession, branch::BranchResult)
@@ -430,9 +444,14 @@ function _session_branch_phase_payloads(session::WorkbenchSession, br::BranchRes
                                         stability_flags::Union{Nothing, Vector{Bool}}=nothing)
     branch_points = _branch_points(br)
     pars = Float64[pt.param for pt in branch_points]
-    stab = !isnothing(stability_flags) && length(stability_flags) == length(branch_points) ?
-        stability_flags :
+    stored_flags = _maybe_stored_branch_stability_flags(br, length(branch_points))
+    stab = if !isnothing(stability_flags) && length(stability_flags) == length(branch_points)
+        stability_flags
+    elseif !isnothing(stored_flags)
+        stored_flags
+    else
         _session_branch_stability_flags(session, br)
+    end
     period = max(br.period, 1)
 
     if session.system isa ContinuousODE
@@ -744,6 +763,9 @@ function _trim_entry_to_period(session::WorkbenchSession, branch::BranchResult)
 end
 
 function _session_branch_traces(session::WorkbenchSession, br::BranchResult)
+    point_count = length(_branch_points(br))
+    stored_stability = _maybe_stored_branch_stability_flags(br, point_count)
+    recompute_stability = isnothing(stored_stability)
     if session.system isa ContinuousODE
         return _branch_plot_traces(
             session.system,
@@ -754,10 +776,12 @@ function _session_branch_traces(session::WorkbenchSession, br::BranchResult)
             solver=_session_solver(session),
             reltol=_session_reltol(session),
             abstol=_session_abstol(session),
-            min_crossing_time=1e-6
+            min_crossing_time=1e-6,
+            recompute_stability=recompute_stability
         )
     end
-    return _branch_plot_traces(session.system, br; orbital=1, params=session.base_params, linked_param_indices=_session_linked_param_indices(session, br))
+    return _branch_plot_traces(session.system, br; orbital=1, params=session.base_params,
+        linked_param_indices=_session_linked_param_indices(session, br), recompute_stability=recompute_stability)
 end
 
 function _session_phase_config_hash(session::WorkbenchSession)
@@ -795,11 +819,13 @@ function _session_branch_phase_payloads_cached(session::WorkbenchSession, entry:
     catch
         entry.branch
     end
-    stored_stability = _metadata_branch_stability_flags(entry.metadata, length(_branch_points(display_branch)))
+    point_count = length(_branch_points(display_branch))
+    stored_stability = _metadata_branch_stability_flags(entry.metadata, point_count)
+    isnothing(stored_stability) && (stored_stability = _maybe_stored_branch_stability_flags(display_branch, point_count))
     result = _session_branch_phase_payloads(
         session,
         display_branch;
-        stability_flags=isnothing(stored_stability) ? nothing : stored_stability
+        stability_flags=stored_stability
     )
     return lock(_WORKBENCH_TRACE_CACHE_LOCK) do
         cache = get!(_WORKBENCH_TRACE_CACHE, session.id) do

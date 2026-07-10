@@ -12,10 +12,11 @@ session orchestration, result caching, payload assembly, and the UI on top.
 ## Run it
 
 ```sh
-julia --threads auto,2 --project=. examples/workbench.jl
+./run-pinned.sh
+./run-pinned.sh --threads 10
 ```
 
-Default bind: `127.0.0.1:9384`. The `--threads auto,2` form keeps an interactive thread free so the
+Default bind: `127.0.0.1:9384`. The wrapper uses `--threads auto,2`, which keeps an interactive thread free so the
 **Stop** button can abort an in-flight run while the worker pool is saturated.
 
 Runtime artifacts default to `var/`: `var/output/logs/` and `var/output/results/`, and the
@@ -32,8 +33,8 @@ editing TypeScript, rebuild the bundle or the browser keeps running stale code.
 
 ```sh
 # Julia
-julia --project=. -e 'using Pkg; Pkg.test()'                    # full suite
-JULIA_NUM_THREADS=4 julia --project=. -e 'using Pkg; Pkg.test(test_args=["workbench"])'
+./test-pinned.sh                    # full suite against the committed DynamicsKit pin
+./test-pinned.sh workbench          # focused target against the committed DynamicsKit pin
 
 # Frontend (TypeScript)
 npm install
@@ -54,15 +55,20 @@ Use the local overlay script instead:
 
 ```sh
 ./use-local-dynamicskit.sh ../DynamicsKit.jl
-julia --project=.dev/dynamicskit-local -e 'using DynamicsKitWorkbench'
-JULIA_NUM_THREADS=4 julia --project=.dev/dynamicskit-local -e 'using Pkg; Pkg.test("DynamicsKitWorkbench"; test_args=["workbench"])'
-julia --threads auto,2 --project=.dev/dynamicskit-local examples/workbench.jl
+./test-local-dynamicskit.sh workbench-catalog
+./run-local-dynamicskit.sh
+./run-local-dynamicskit.sh --threads 4,1
 ```
 
-The script writes `.dev/dynamicskit-local/`, which is ignored by git, and makes both
-`DynamicsKitWorkbench` and `DynamicsKit` path dependencies in that local environment. This avoids the
-`Pkg.develop(path=...)` conflict with the active project's `[sources]` URL pin and avoids dirtying the
-tracked manifest.
+The script writes `.dev/dynamicskit-local/` (override with
+`DYNAMICS_KIT_WORKBENCH_LOCAL_ENV`), which is ignored by git, seeds it from the committed manifest,
+includes the workbench's direct deps and test extras, and makes both `DynamicsKitWorkbench` and
+`DynamicsKit` path dependencies. Use `./test-local-dynamicskit.sh`, not
+`Pkg.test("DynamicsKitWorkbench")`, for local library co-development: `Pkg.test` creates the package
+test environment from the package project and can silently re-use the committed `[sources]` tag. The
+local test wrapper verifies `pathof(DynamicsKit)` before directly including `test/runtests.jl`.
+The run wrappers default to Julia `--threads auto,2`; pass `--threads THREADS` to override that for a
+launch.
 
 When a library change is ready to publish, tag/release `DynamicsKit` first, then update this app's
 committed pin:

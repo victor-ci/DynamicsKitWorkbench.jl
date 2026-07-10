@@ -823,6 +823,76 @@ end
         @test DynamicsKitWorkbench._metadata_branch_stability_flags(metadata, 2) == [true, false]
     end
 
+    @testset "Branch payloads prefer stored stability flags" begin
+        evaluations = Ref(0)
+        sys = DiscreteMap(
+            (x, _p) -> begin
+                evaluations[] += 1
+                error("stored stability should avoid map evaluation")
+            end,
+            1,
+            [:a],
+            "Stored-stability map"
+        )
+        branch = BranchResult(
+            DynamicsKitWorkbench.CombinedBranchResult(
+                Any[(param=0.1, x1=0.2, stable=false), (param=0.2, x1=0.3, stable=true)],
+                Any[]
+            ),
+            1,
+            sys.name,
+            :a,
+            DynamicsKitWorkbench.Dates.now()
+        )
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "stored-stability-test",
+            "continuation",
+            "stored-stability",
+            sys.name,
+            sys,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [0.0],
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            nothing,
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}()
+        )
+
+        traces = DynamicsKitWorkbench._session_branch_phase_payloads(session, branch)
+        @test traces[1].stable == [false, true]
+        @test evaluations[] == 0
+
+        plot_traces = DynamicsKitWorkbench._session_branch_traces(session, branch)
+        @test plot_traces[1].stable == [false, true]
+        @test evaluations[] == 0
+
+        recomputed_branch = BranchResult(
+            DynamicsKitWorkbench.CombinedBranchResult(
+                Any[(param=0.5, x1=0.0), (param=1.2, x1=0.0)],
+                Any[]
+            ),
+            1,
+            "Linear map",
+            :a,
+            DynamicsKitWorkbench.Dates.now()
+        )
+        recomputed_session = deepcopy(session)
+        recomputed_session.system = DiscreteMap((x, p) -> SVector(p[1] * x[1]), 1, [:a], "Linear map")
+        recomputed_session.system_label = recomputed_session.system.name
+        recomputed_traces = DynamicsKitWorkbench._session_branch_traces(recomputed_session, recomputed_branch)
+        @test recomputed_traces[1].stable == [true, false]
+    end
+
     @testset "Special anchor lookup tolerates branch payloads without special points" begin
         branch = BranchResult(
             (branch=Any[
