@@ -1,6 +1,7 @@
 .DS_Store
 .idea/
 node_modules/
+ui/dist/
 var/
 .dev/
 # Application policy: Manifest.toml IS committed (reproducible app environment).

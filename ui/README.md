@@ -1,0 +1,39 @@
+# DynamicsKit Workbench UI (rewrite)
+
+React + Vite + TypeScript rewrite of the workbench frontend, built to parity
+with the legacy `src/frontend` app against the **same** `/api` contract. The
+legacy app keeps working (and keeps being served from `src/assets`) until this
+one reaches parity; nothing here touches the legacy build pipeline.
+
+## Development
+
+```sh
+# terminal 1 — the Julia server (provides /api and live data)
+julia --threads auto,2 --project=. examples/workbench.jl
+
+# terminal 2 — this app
+cd ui
+npm install
+npm run dev        # http://localhost:5173, proxies /api → 127.0.0.1:9384
+```
+
+Without the Julia server the shell runs in offline mode (status chip shows
+"Server offline" and retries every 10 s).
+
+`npm run check` type-checks; `npm run build` type-checks and bundles to
+`ui/dist/` (routing is hash-based, so the bundle can later be served by the
+Julia server without an SPA history fallback).
+
+## Status: shell phase
+
+Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
+with context chips + server status, collapsible Configure/Inspect panels with
+the settled collapse-button and scrollbar conventions, tabbed inspector shell,
+command palette (⌘K), theme (system/dark/light) + density + reduced-motion
+settings, typed API client for `/api/health`, `/api/analyses`, `/api/systems`,
+Systems catalog page rendering live data.
+
+Next phases: schema-driven Configure sections, run + progress polling, Plotly
+plot surface with the decimated/LOD trace pipeline, branches/refine/history
+tabs, sessions, cache, import/export modals.
+

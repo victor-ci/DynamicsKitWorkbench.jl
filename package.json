@@ -10,7 +10,9 @@
     "lint:ui": "eslint src/frontend --ext .ts",
     "test:ui": "vitest run",
     "verify:ui": "npm run check:ui && npm run check:ui:tests && npm run lint:ui && npm run test:ui && npm run build:ui",
-    "verify:ui:ci": "npm run verify:ui && git diff --exit-code src/assets/app.js"
+    "verify:ui:ci": "npm run verify:ui && git diff --exit-code src/assets/app.js",
+    "dev:next": "npm --prefix ui run dev",
+    "build:next": "npm --prefix ui run build"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.46.3",

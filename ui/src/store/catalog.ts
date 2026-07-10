@@ -1,0 +1,48 @@
+import { create } from 'zustand'
+import { getAnalyses, getHealth, getSystems } from '../api/client'
+import type { AnalysisSpec, SystemSpec } from '../api/types'
+
+export type ServerStatus = 'connecting' | 'online' | 'offline'
+
+interface CatalogState {
+  status: ServerStatus
+  analyses: AnalysisSpec[]
+  systems: SystemSpec[]
+  selectedAnalysisId: string | null
+  selectedSystemId: string | null
+  selectAnalysis: (id: string) => void
+  selectSystem: (id: string) => void
+  refresh: () => Promise<void>
+}
+
+export const useCatalogStore = create<CatalogState>((set, get) => ({
+  status: 'connecting',
+  analyses: [],
+  systems: [],
+  selectedAnalysisId: null,
+  selectedSystemId: null,
+  selectAnalysis: (selectedAnalysisId) => set({ selectedAnalysisId }),
+  selectSystem: (selectedSystemId) => set({ selectedSystemId }),
+  refresh: async () => {
+    if (get().status === 'offline') set({ status: 'connecting' })
+    try {
+      await getHealth()
+      const [analyses, systems] = await Promise.all([getAnalyses(), getSystems()])
+      set((s) => ({
+        status: 'online',
+        analyses: analyses.items ?? [],
+        systems: systems.items ?? [],
+        // The server lists the default analysis (atlas) first.
+        selectedAnalysisId: s.selectedAnalysisId ?? analyses.items?.[0]?.id ?? null,
+        selectedSystemId: s.selectedSystemId ?? systems.items?.[0]?.id ?? null,
+      }))
+    } catch {
+      set({ status: 'offline' })
+    }
+  },
+}))
+
+export const selectedAnalysis = (s: CatalogState): AnalysisSpec | undefined =>
+  s.analyses.find((a) => a.id === s.selectedAnalysisId)
+export const selectedSystem = (s: CatalogState): SystemSpec | undefined =>
+  s.systems.find((sys) => sys.id === s.selectedSystemId)

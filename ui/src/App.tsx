@@ -1,0 +1,56 @@
+import { useEffect } from 'react'
+import { Route, Routes } from 'react-router-dom'
+import { NavRail } from './components/NavRail'
+import { TopBar } from './components/TopBar'
+import { CommandPalette } from './components/CommandPalette'
+import { Toasts } from './components/Toasts'
+import { WorkbenchPage } from './pages/WorkbenchPage'
+import { SystemsPage } from './pages/SystemsPage'
+import { SessionsPage } from './pages/SessionsPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { useCatalogStore } from './store/catalog'
+import { useUiStore } from './store/ui'
+
+export default function App() {
+  // Boot the catalog; keep retrying quietly while the server is unreachable.
+  useEffect(() => {
+    void useCatalogStore.getState().refresh()
+    const timer = setInterval(() => {
+      if (useCatalogStore.getState().status === 'offline') {
+        void useCatalogStore.getState().refresh()
+      }
+    }, 10_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // Global shortcuts: ⌘K / Ctrl+K opens the command palette, Escape closes it.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        useUiStore.getState().setPaletteOpen(true)
+      } else if (e.key === 'Escape') {
+        useUiStore.getState().setPaletteOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  return (
+    <div className="app">
+      <NavRail />
+      <div className="main-col">
+        <TopBar />
+        <Routes>
+          <Route path="/" element={<WorkbenchPage />} />
+          <Route path="/systems" element={<SystemsPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+        </Routes>
+      </div>
+      <CommandPalette />
+      <Toasts />
+    </div>
+  )
+}
