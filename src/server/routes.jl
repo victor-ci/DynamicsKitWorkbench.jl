@@ -16,7 +16,8 @@ end
 function _static_asset_response(path::AbstractString)
     relative = isempty(path) || path == "/" ? "index.html" : lstrip(path, '/')
     relative = relative == "favicon.ico" ? "favicon.svg" : relative
-    relative = startswith(relative, "assets/") ? relative[8:end] : relative
+    # The built app keeps Vite's layout: index.html + favicon.svg at the root
+    # and hashed bundles under assets/ — the tree is served as-is.
     candidate = normpath(joinpath(_WORKBENCH_ASSET_DIR, relative))
     startswith(candidate, _WORKBENCH_ASSET_DIR) || return HTTP.Response(403, "Forbidden")
     isfile(candidate) || return HTTP.Response(404, "Not found")

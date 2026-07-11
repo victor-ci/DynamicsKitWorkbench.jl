@@ -1,9 +1,8 @@
 # DynamicsKit Workbench UI (rewrite)
 
-React + Vite + TypeScript rewrite of the workbench frontend, built to parity
-with the legacy `src/frontend` app against the **same** `/api` contract. The
-legacy app keeps working (and keeps being served from `src/assets`) until this
-one reaches parity; nothing here touches the legacy build pipeline.
+React + Vite + TypeScript workbench frontend. Built to parity with the
+retired legacy app against the **same** `/api` contract; since the
+swap-over the Julia server serves this app's build from `src/assets`.
 
 ## Development
 
@@ -231,5 +230,13 @@ schema labels dropped their section-redundant prefixes; the Branches table
 windows its rows past 120 branches; and overlay CSV exports carry period /
 stability / branch / generation / source / layer columns.
 
+
+**Swap-over: done.** `npm run build` outputs straight to `src/assets`
+(Vite `outDir`), which the Julia server serves verbatim — index.html and
+favicon at the root, hashed bundles under `assets/`. The legacy
+`src/frontend` app and its root-level tooling are retired; this app is
+the workbench frontend. After changing `ui/` code, rebuild
+(`npm run build:ui` at the repo root) or the served app stays stale — the
+:5173 dev server remains the live-reload loop.
 
 

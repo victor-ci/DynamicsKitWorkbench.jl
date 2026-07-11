@@ -36,12 +36,6 @@ using JSON3
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
         @test referenced_keys ⊆ schema_keys
 
-        frontend_html = read(joinpath(@__DIR__, "..", "src", "assets", "index.html"), String)
-        html_ids = Set(String(match.captures[1]) for match in eachmatch(r"""id="([^"]+)""" , frontend_html))
-        schema_field_ids = Set(String(item["fieldId"]) for item in schema if haskey(item, "fieldId") && get(item, "advanced", false) != true && get(item, "compatOnly", false) != true)
-        schema_input_ids = Set(String(item["inputId"]) for item in schema if haskey(item, "inputId") && get(item, "advanced", false) != true && get(item, "compatOnly", false) != true)
-        @test schema_field_ids ⊆ html_ids
-        @test schema_input_ids ⊆ html_ids
         @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema if get(item, "compatOnly", false) != true)
 
         advanced_schema = filter(item -> get(item, "advanced", false) == true, schema)
@@ -55,30 +49,6 @@ using JSON3
         compat_only_schema = filter(item -> get(item, "compatOnly", false) == true, schema)
         @test Set(String(item["key"]) for item in compat_only_schema) == Set(["mapReuseNeighborSeeds"])
 
-        app_source_path = joinpath(@__DIR__, "..", "src", "frontend", "app.ts")
-        app_source = read(app_source_path, String)
-        @test !occursin("formRunConfigTemplate", app_source)
-        visibility_functions = [
-            "updateAnalysisVisibility",
-            "syncGridCacheControls",
-            "syncMapDivergenceControls",
-            "syncMapAdaptiveControls",
-        ]
-        app_lines = readlines(app_source_path)
-        function_block(function_name) = begin
-            start_idx = findfirst(line -> occursin("function $(function_name)(", line), app_lines)
-            @test start_idx !== nothing
-            end_idx = something(findnext(line -> startswith(line, "function "), app_lines, start_idx + 1), length(app_lines) + 1) - 1
-            join(app_lines[start_idx:end_idx], "\n")
-        end
-        for function_name in visibility_functions
-            block = function_block(function_name)
-            @test !occursin(r"analysis === ['\"]", block)
-            @test !occursin(r"analysisType\.value === ['\"]", block)
-        end
-        @test occursin(r"els\.mapSeedMode\.addEventListener\('change', \(\) => \{\s*updateAnalysisVisibility\(\);\s*\}\);"s, app_source)
-        @test occursin(r"els\.mapDivergenceBailout\.addEventListener\('change', \(\) => \{\s*updateAnalysisVisibility\(\);\s*\}\);"s, app_source)
-        @test occursin(r"els\.mapAdaptiveRefinement\.addEventListener\('change', \(\) => \{\s*updateAnalysisVisibility\(\);\s*\}\);"s, app_source)
     end
 
     @testset "Extended support normalization" begin
@@ -1488,48 +1458,34 @@ end
     end
 
     @testset "Workbench assets are served" begin
+        # The server serves the built ui/ app verbatim: index.html + favicon
+        # at the root and Vite's hashed bundles under assets/.
         response = DynamicsKitWorkbench._static_asset_response("/")
         @test response.status == 200
         content_type = only([String(v) for (k, v) in response.headers if lowercase(String(k)) == "content-type"])
         @test occursin("text/html", content_type)
         html_body = String(Vector{UInt8}(response.body))
-        @test occursin("linkedBifurcationParams", html_body)
-        @test occursin("plotModeSelect", html_body)
-        @test occursin("plotXProperty", html_body)
-        @test occursin("exportPlotCsvBtn", html_body)
-        @test occursin("togglePlotFullscreenBtn", html_body)
-        @test occursin("atlasSection", html_body)
-        @test occursin("atlasCoverageSummary", html_body)
-        @test occursin("plotShowAtlasWindows", html_body)
-        @test occursin("plotModeField", html_body)
-        @test occursin("plotShowBruteForceField", html_body)
-        @test occursin("plotLegendPositionField", html_body)
-        @test occursin("plotLegendPosition", html_body)
-        @test occursin("mapALinkedParams", html_body)
-        @test occursin("phasePortraitSection", html_body)
-        @test occursin("discoverMissingPeriods", html_body)
-        @test occursin("extendExistingOnly", html_body)
+        @test occursin("""<div id="root">""", html_body)
 
-        js_response = DynamicsKitWorkbench._static_asset_response("/assets/app.js")
+        script_match = match(r"src=\"(/assets/[^\"]+\.js)\"", html_body)
+        @test script_match !== nothing
+        js_response = DynamicsKitWorkbench._static_asset_response(String(script_match.captures[1]))
         @test js_response.status == 200
         js_content_type = only([String(v) for (k, v) in js_response.headers if lowercase(String(k)) == "content-type"])
         @test occursin("application/javascript", js_content_type)
-        js_body = String(Vector{UInt8}(js_response.body))
-        @test occursin("syncLinkedBifurcationOptions", js_body)
-        @test occursin("exportCurrentPlotCsv", js_body)
-        @test occursin("plotModeSelect", js_body)
-        @test occursin("togglePlotFullscreen", js_body)
-        @test occursin("atlasOverlayShapes", js_body)
-        @test occursin("renderAtlasInsights", js_body)
-        @test occursin("showAtlasSeedPoints", js_body)
-        @test occursin("plotly_deselect", js_body)
-        @test occursin("Select interval", js_body)
-        @test occursin("showBranchLegend", js_body)
-        @test occursin("periodHeatmapColorscale", js_body)
-        @test occursin("updatePlotControlVisibility", js_body)
-        @test occursin("plotLegendPosition", js_body)
-        @test occursin("plotLegendLayout", js_body)
-        @test occursin("discoverMissingPeriods", js_body)
-        @test occursin("extendExistingOnly", js_body)
+
+        css_match = match(r"href=\"(/assets/[^\"]+\.css)\"", html_body)
+        @test css_match !== nothing
+        css_response = DynamicsKitWorkbench._static_asset_response(String(css_match.captures[1]))
+        @test css_response.status == 200
+
+        favicon_response = DynamicsKitWorkbench._static_asset_response("/favicon.ico")
+        @test favicon_response.status == 200
+        favicon_type = only([String(v) for (k, v) in favicon_response.headers if lowercase(String(k)) == "content-type"])
+        @test occursin("image/svg", favicon_type)
+
+        # Path traversal stays refused.
+        escape_response = DynamicsKitWorkbench._static_asset_response("/../Project.toml")
+        @test escape_response.status in (403, 404)
     end
 end

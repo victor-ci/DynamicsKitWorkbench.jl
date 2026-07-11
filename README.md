@@ -28,18 +28,20 @@ re-run with the same config reuses the same file). Override the locations with
 
 ## Develop
 
-The server serves `src/assets/app.js`, but the **source of truth is `src/frontend/app.ts`**. After
-editing TypeScript, rebuild the bundle or the browser keeps running stale code.
+The server serves the **built** frontend from `src/assets`; the source of truth is the React app
+in `ui/`. After editing `ui/` code, rebuild or the served app keeps running stale code (the `ui/`
+dev server on :5173, proxying `/api`, is the live-reload loop).
 
 ```sh
 # Julia
 ./test-pinned.sh                    # full suite against the committed DynamicsKit pin
 ./test-pinned.sh workbench          # focused target against the committed DynamicsKit pin
 
-# Frontend (TypeScript)
-npm install
-npm run verify:ui      # tsc + eslint + vitest + esbuild bundle (the gate)
-npm run build:ui       # rebuild src/assets/app.js from src/frontend/app.ts
+# Frontend (React + Vite + TypeScript, in ui/)
+npm --prefix ui install
+npm run verify:ui      # ui typecheck + vitest + build (the gate)
+npm run build:ui       # rebuild src/assets from ui/
+npm run dev:ui         # dev server on :5173
 ```
 
 Focused Julia test targets: `quality`, `workbench`, `workbench-catalog`, `workbench-cache`,
@@ -89,9 +91,10 @@ src/
 │   ├── sessions.jl  progress.jl  schema.jl  catalog.jl  fingerprint.jl  cache.jl
 │   ├── runtime.jl  payload.jl  export_backend.jl  refinement.jl  skeleton_suggest.jl
 │   └── runner.jl  serialization.jl  routes.jl       # routes.jl exports launch_workbench
-├── frontend/                 # app.ts (canonical) + extracted, unit-tested helper modules + __tests__/
-└── assets/                   # index.html, style.css, built app.js
+└── assets/                   # GENERATED: the built ui/ app (index.html + hashed bundles), served verbatim
 ```
+
+The frontend source lives in `ui/` (React + Vite + TypeScript; see `ui/README.md`).
 
 ## Related repositories
 
