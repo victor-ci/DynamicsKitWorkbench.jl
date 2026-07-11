@@ -240,12 +240,23 @@ function overlaySnapshotTraces(
   // with any other color mode the fixed solid/longdashdot distinction stays.
   const stabilityStyled = controls.colorBy === 'stability'
   const stabilityColors = { stable: controls.stableLineColor, unstable: controls.unstableLineColor }
+  // Source/generation live on the branch summaries, not the traces — the
+  // filter looks them up per branch id (the legacy summary-map pattern).
+  const branchAttrs = new Map<string, { source: string; generation: number }>()
+  for (const branch of snapshot.branches ?? []) {
+    branchAttrs.set(String(branch.id ?? ''), {
+      source: String(branch.source ?? ''),
+      generation: Number(branch.generation) || 0,
+    })
+  }
   const groups = new Map<string, OverlayGroup>()
   for (const trace of snapshot.traces ?? []) {
     const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
     if (stability === 'stable' && !controls.showStable) continue
     if (stability === 'unstable' && !controls.showUnstable) continue
-    if (!branchIsVisible(branchView, String(trace.branchId ?? ''), Number(trace.period) || 0)) continue
+    const branchId = String(trace.branchId ?? '')
+    const attrs = branchAttrs.get(branchId)
+    if (!branchIsVisible(branchView, branchId, Number(trace.period) || 0, attrs?.source, attrs?.generation)) continue
     const xValues = traceNumericArray(snapshot, trace, xProp)
     const yValues = traceNumericArray(snapshot, trace, yProp)
     if (!xValues.length || !yValues.length) continue

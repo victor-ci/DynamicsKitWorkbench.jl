@@ -76,6 +76,14 @@ export function BranchesTab() {
     () => [...new Set(rows.map((row) => row.period))].sort((a, b) => a - b),
     [rows],
   )
+  const allSources = useMemo(
+    () => [...new Set(rows.map((row) => row.source).filter(Boolean))].sort(),
+    [rows],
+  )
+  const allGenerations = useMemo(
+    () => [...new Set(rows.map((row) => row.generation))].sort((a, b) => a - b),
+    [rows],
+  )
 
   if (!session) {
     return (
@@ -132,6 +140,48 @@ export function BranchesTab() {
           </div>
         </>
       )}
+      {allSources.length > 1 && (
+        <>
+          <span className="micro">Sources</span>
+          <div className="chip-row" role="group" aria-label="Source filter">
+            {allSources.map((source) => {
+              const active = !view.selectedSources || view.selectedSources.includes(source)
+              return (
+                <button
+                  key={source}
+                  type="button"
+                  className={'chip mono' + (active ? ' on' : '')}
+                  aria-pressed={active}
+                  onClick={() => view.toggleSource(source, allSources)}
+                >
+                  {source}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+      {allGenerations.length > 1 && (
+        <>
+          <span className="micro">Generations</span>
+          <div className="chip-row" role="group" aria-label="Generation filter">
+            {allGenerations.map((generation) => {
+              const active = !view.selectedGenerations || view.selectedGenerations.includes(generation)
+              return (
+                <button
+                  key={generation}
+                  type="button"
+                  className={'chip mono' + (active ? ' on' : '')}
+                  aria-pressed={active}
+                  onClick={() => view.toggleGeneration(generation, allGenerations)}
+                >
+                  g{generation}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
       <div className="table-scroll">
         <table className="data">
           <thead>
@@ -145,7 +195,7 @@ export function BranchesTab() {
           </thead>
           <tbody>
             {rows.map((row) => {
-              const visible = branchIsVisible(view, row.id, row.period)
+              const visible = branchIsVisible(view, row.id, row.period, row.source, row.generation)
               const stability = stabilityLabel(row)
               return (
                 <tr
@@ -205,6 +255,10 @@ export function BranchesTab() {
         {rows.length} branch{rows.length === 1 ? '' : 'es'}
         {view.isolatedIds ? ' · isolation active' : ''}
         {view.selectedPeriods ? ` · ${view.selectedPeriods.length}/${allPeriods.length} periods shown` : ''}
+        {view.selectedSources ? ` · ${view.selectedSources.length}/${allSources.length} sources shown` : ''}
+        {view.selectedGenerations
+          ? ` · ${view.selectedGenerations.length}/${allGenerations.length} generations shown`
+          : ''}
       </span>
     </>
   )
