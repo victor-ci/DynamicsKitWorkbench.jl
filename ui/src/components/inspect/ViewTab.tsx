@@ -1,4 +1,5 @@
 import { useRunStore } from '../../store/run'
+import { useUiStore } from '../../store/ui'
 import { usePlotControlsStore, type HeatmapViewChoice } from '../../store/plot-controls'
 import { plotAvailableProperties } from '../../plot/build-figure'
 import { availableColorPropertiesForPlot, plotPropertyLabel } from '../../plot/plot-property-utils'
@@ -57,6 +58,7 @@ function NumberControl({
 export function ViewTab() {
   const session = useRunStore((s) => s.session)
   const controls = usePlotControlsStore()
+  const setExportOpen = useUiStore((s) => s.setExportOpen)
 
   if (!session) {
     return (
@@ -182,6 +184,9 @@ export function ViewTab() {
         />
       )}
       <Toggle label="Legend" checked={controls.showLegend} onChange={(v) => controls.set({ showLegend: v })} />
+      <button className="btn primary" onClick={() => setExportOpen(true)}>
+        Export figure…
+      </button>
       <button className="btn ghost" onClick={() => controls.reset()}>
         Reset plot controls
       </button>

@@ -39,6 +39,15 @@ export function CommandPalette() {
         label: 'Stop current run',
         run: () => void useRunStore.getState().abort(),
       },
+      {
+        id: 'export',
+        category: 'Export',
+        label: 'Export figure…',
+        run: () => {
+          if (useRunStore.getState().session) useUiStore.getState().setExportOpen(true)
+          else toast('Run an analysis first — there is nothing to export yet', 'warn')
+        },
+      },
       { id: 'go-workbench', category: 'Go to', label: 'Workbench', run: () => navigate('/') },
       { id: 'go-systems', category: 'Go to', label: 'Systems', run: () => navigate('/systems') },
       { id: 'go-sessions', category: 'Go to', label: 'Sessions', run: () => navigate('/sessions') },

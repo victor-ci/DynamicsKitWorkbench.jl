@@ -97,6 +97,16 @@ Restore via POST /api/runs/:id/restore — restoring swaps the snapshots so
 you can flip back and forth — above the live run tail and the tone-colored
 activity log.
 
-Next phases: viewport cloud LOD, export modal + publication presets,
-sessions, cache, import modal.
+Export modal: WYSIWYG — layers, colors, and visibility come from the current
+View/Branches state; the modal carries only output concerns: PNG/SVG, size
+presets or custom dimensions, pixel density (PNG), theme (match app / light /
+dark), transparent or solid background, one base font size, and an optional
+title. The live preview lays the figure out at the real export dimensions and
+rasterizes at a fractional scale, so fonts and margins preview true — built
+from the already-decimated on-screen traces, never a second full render.
+Heatmap PNGs offer "Render on server (full grid)" (default on) through
+POST /api/runs/:id/export; SVG thins dense clouds to 80k points; a Data (CSV)
+button exports per-trace x/y rows (x,y,z for heatmaps).
+
+Next phases: viewport cloud LOD, sessions, cache, import modal.
 

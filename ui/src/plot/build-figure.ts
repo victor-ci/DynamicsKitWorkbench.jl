@@ -300,6 +300,7 @@ function buildOverlay(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
+  cloudCap: number,
 ): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
@@ -318,7 +319,7 @@ function buildOverlay(
       : (spec.bruteForce?.y ?? [])
     if (cloudX.length && cloudY.length) {
       const periods = Array.isArray(pointData.period) ? (pointData.period as number[]) : null
-      const cloud = sampleXY(cloudX, cloudY, CLOUD_CAP, periods)
+      const cloud = sampleXY(cloudX, cloudY, cloudCap, periods)
       // Color the cloud by per-point period when the branches are also
       // period-colored, so the encoding matches; chaotic points stay grey.
       const colorByPeriod = controls.colorBy === 'period' && !!cloud.extra
@@ -731,11 +732,13 @@ function buildSpectrum(
   }
 }
 
-export interface RefineOverlayOptions {
+export interface FigureBuildOptions {
   /** Staged refinement selection to draw as a dashed region. */
   selection?: SelectionBoundsLike | null
   /** Switch the drag interaction to box select while staging. */
   selectDrag?: boolean
+  /** Override the rendered-cloud cap (vector export thins dense clouds). */
+  cloudCap?: number
 }
 
 /** Dashed rectangle marking the staged refinement selection. Unbounded y
@@ -760,16 +763,16 @@ export function buildPlotFigure(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
-  refine?: RefineOverlayOptions,
+  options?: FigureBuildOptions,
 ): PlotFigure | null {
   const spec = session.plot as PlotSpec | undefined
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
-  const figure = buildFigureForKind(spec, session, theme, controls, branchView)
+  const figure = buildFigureForKind(spec, session, theme, controls, branchView, options?.cloudCap ?? CLOUD_CAP)
   if (!figure) return null
-  if (spec.kind === 'overlay' && refine?.selection) {
-    figure.layout.shapes = [selectionShape(refine.selection)]
+  if (spec.kind === 'overlay' && options?.selection) {
+    figure.layout.shapes = [selectionShape(options.selection)]
   }
-  if (spec.kind === 'overlay' && refine?.selectDrag) {
+  if (spec.kind === 'overlay' && options?.selectDrag) {
     figure.layout.dragmode = 'select'
   }
   return figure
@@ -781,10 +784,11 @@ function buildFigureForKind(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
+  cloudCap: number,
 ): PlotFigure | null {
   switch (spec.kind) {
     case 'overlay':
-      return buildOverlay(spec, session, theme, controls, branchView)
+      return buildOverlay(spec, session, theme, controls, branchView, cloudCap)
     case 'scatter':
       return buildScatter(spec, session, theme, controls)
     case 'heatmap':
