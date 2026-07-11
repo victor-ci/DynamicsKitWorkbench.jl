@@ -60,3 +60,9 @@ export function analysisLabel(analysisTypeId: string | undefined | null): string
 }
 export const selectedSystem = (s: CatalogState): SystemSpec | undefined =>
   s.systems.find((sys) => sys.id === s.selectedSystemId)
+
+/** Capabilities of an analysis id from the loaded catalog. */
+export function analysisCapabilities(analysisTypeId: string | undefined | null) {
+  if (!analysisTypeId) return undefined
+  return useCatalogStore.getState().analyses.find((a) => a.id === analysisTypeId)?.capabilities
+}

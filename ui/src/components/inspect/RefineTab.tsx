@@ -1,5 +1,7 @@
+import { analysisCapabilities } from '../../store/catalog'
 import { useRunStore } from '../../store/run'
 import { useRefineStore, type SelectionMode } from '../../store/refine'
+import { SliceTab } from './SliceTab'
 import { parseOptionalNumber, parseOptionalPositiveInteger, parseOptionalPositiveNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
 import type { OverlayPlotSpec, PlotSpec } from '../../plot/types'
@@ -28,9 +30,12 @@ export function RefineTab() {
     )
   }
   if (!session.supportsRefinement) {
+    if (analysisCapabilities(session.analysisType)?.supportsSlice) {
+      return <SliceTab />
+    }
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Selection-based refinement is available for atlas sessions.</span>
+        <span>Selection-based refinement is available for atlas sessions; 2D maps slice to 1D here.</span>
       </div>
     )
   }

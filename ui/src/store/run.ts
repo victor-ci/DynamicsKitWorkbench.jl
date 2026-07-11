@@ -52,6 +52,10 @@ interface RunState {
   /** Replace the session (refinement preview/apply, refresh) and keep the
    * branch-visibility state coherent with it. */
   setSession: (session: SessionPayload) => void
+  /** Provenance stamped onto the next completed run's uiState (slice
+   * drill-downs record their source map here; consumed once). */
+  pendingDerivedFrom: Record<string, unknown> | null
+  setPendingDerivedFrom: (derived: Record<string, unknown> | null) => void
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -87,6 +91,8 @@ export const useRunStore = create<RunState>((set, get) => ({
   elapsedMs: 0,
   lastRun: null,
   log: [],
+  pendingDerivedFrom: null,
+  setPendingDerivedFrom: (pendingDerivedFrom) => set({ pendingDerivedFrom }),
   addLog: (message, tone = 'info') =>
     set((s) => ({ log: [{ time: timestamp(), message, tone }, ...s.log].slice(0, 200) })),
   setRunError: (runError) => set({ runError }),
@@ -129,7 +135,7 @@ export const useRunStore = create<RunState>((set, get) => ({
       const data = await postRun(request)
       if ('aborted' in data && data.aborted) {
         // Clean abort: the server kept the previous session; leave ours alone.
-        set({ lastRun: { outcome: 'aborted', durationMs: Date.now() - startedAt, cacheHit: false } })
+        set({ lastRun: { outcome: 'aborted', durationMs: Date.now() - startedAt, cacheHit: false }, pendingDerivedFrom: null })
         get().addLog('Analysis stopped before completion.', 'muted')
         toast('Run stopped — previous results kept', 'warn')
         return
@@ -137,6 +143,13 @@ export const useRunStore = create<RunState>((set, get) => ({
       const session = data.session
       const runtime = Number(session.analysisRuntimeMs)
       const durationMs = Number.isFinite(runtime) ? runtime : Date.now() - startedAt
+      // Slice provenance: stamp the source-map pointer onto the session so
+      // the back-to-map chip can round-trip (legacy pendingDerivedFrom).
+      const derived = get().pendingDerivedFrom
+      if (derived) {
+        session.uiState = { ...((session.uiState as Record<string, unknown>) ?? {}), derivedFrom: derived }
+        set({ pendingDerivedFrom: null })
+      }
       syncBranchView(session)
       set({
         session,
@@ -153,6 +166,7 @@ export const useRunStore = create<RunState>((set, get) => ({
       set({
         runError: [message],
         lastRun: { outcome: 'error', durationMs: Date.now() - startedAt, cacheHit: false },
+        pendingDerivedFrom: null,
       })
       get().addLog(message, 'error')
     } finally {

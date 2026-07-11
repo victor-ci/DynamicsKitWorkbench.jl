@@ -858,6 +858,8 @@ export interface FigureBuildOptions {
   cloudTarget?: number
   /** Saved-session snapshot rendered behind the plot at low opacity. */
   referenceSnapshot?: SnapshotPlotSpec | null
+  /** Staged 2D-map slice drawn as a dashed guide line on heatmaps. */
+  sliceLine?: { orientation: 'sweepA' | 'sweepB'; value: number } | null
 }
 
 /** Dashed rectangle marking the staged refinement selection. Unbounded y
@@ -893,6 +895,22 @@ export function buildPlotFigure(
   }
   if (spec.kind === 'overlay' && options?.selectDrag) {
     figure.layout.dragmode = 'select'
+  }
+  if (spec.kind === 'heatmap' && options?.sliceLine) {
+    // sweepA holds B fixed → horizontal guide at y = value; sweepB → vertical.
+    const horizontal = options.sliceLine.orientation === 'sweepA'
+    figure.layout.shapes = [
+      {
+        type: 'line',
+        xref: horizontal ? 'paper' : 'x',
+        yref: horizontal ? 'y' : 'paper',
+        x0: horizontal ? 0 : options.sliceLine.value,
+        x1: horizontal ? 1 : options.sliceLine.value,
+        y0: horizontal ? options.sliceLine.value : 0,
+        y1: horizontal ? options.sliceLine.value : 1,
+        line: { color: '#e8a33c', width: 1.8, dash: 'dash' },
+      },
+    ]
   }
   return figure
 }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import { startAnalysisRun } from '../store/run-action'
+import { useSliceStore } from '../store/slice'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
@@ -42,6 +43,13 @@ export function WorkbenchPage() {
   const abort = useRunStore((s) => s.abort)
 
   const [tab, setTab] = useState<InspectTab>('View')
+  const sliceForwardId = useSliceStore((s) => s.forwardId)
+  const sliceForwardLabel = useSliceStore((s) => s.forwardLabel)
+  const sliceBusyNav = useSliceStore((s) => s.busyNav)
+  const goBackToMap = useSliceStore((s) => s.goBackToMap)
+  const goForwardToSlice = useSliceStore((s) => s.goForwardToSlice)
+  const sessionSupportsSlice = !!analysisCapabilities(session?.analysisType)?.supportsSlice
+  const derivedFrom = (session?.uiState as { derivedFrom?: { sourceMapSessionId?: string; sourceMapLabel?: string } } | undefined)?.derivedFrom
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
   const [plotMeta, setPlotMeta] = useState<PlotMeta>({ subtitle: '', telemetry: '' })
@@ -232,6 +240,26 @@ export function WorkbenchPage() {
             )
           )}
           <div className="grow" />
+          {derivedFrom?.sourceMapSessionId && (
+            <button
+              className="ctx-chip"
+              disabled={sliceBusyNav}
+              title={`Return to ${derivedFrom.sourceMapLabel ?? 'the source 2D map'}`}
+              onClick={() => void goBackToMap()}
+            >
+              ◂ {derivedFrom.sourceMapLabel ?? 'Back to map'}
+            </button>
+          )}
+          {sessionSupportsSlice && sliceForwardId && (
+            <button
+              className="ctx-chip"
+              disabled={sliceBusyNav}
+              title="Return to the 1D slice you ran from this map"
+              onClick={() => void goForwardToSlice()}
+            >
+              {sliceForwardLabel || 'Slice'} ▸
+            </button>
+          )}
           <button className="icon-btn" onClick={toggleRight} title="Toggle inspect panel">
             <IconPanelRight />
           </button>
@@ -292,7 +320,7 @@ export function WorkbenchPage() {
               className={'tab' + (tab === t ? ' active' : '')}
               onClick={() => setTab(t)}
             >
-              {t}
+              {t === 'Refine' && sessionSupportsSlice ? 'Slice' : t}
             </button>
           ))}
         </div>

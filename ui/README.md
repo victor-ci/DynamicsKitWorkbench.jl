@@ -155,5 +155,15 @@ in-memory session archive). Compatibility is the ported
 canOverlayArchivedSession matrix, restricted to candidates that actually
 carry branches.
 
+Slice drill-down: 2D-map sessions turn the Refine tab into a Slice tab —
+click the map to place the slice (a dashed guide line tracks it), pick the
+sweep orientation (labeled with the real parameter names), and the periods
+read along the sliced grid row/column show as chips and are auto-seeded into
+the target run (periods, atlas max period, sweep resolution — the ported
+slice-utils projection). One button stages and runs brute force /
+continuation / atlas with the map's parameters pinned; the finished run
+carries a back-to-map chip in the toolbar, and the map keeps a forward chip
+back to the slice.
+
 
 

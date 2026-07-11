@@ -87,6 +87,9 @@ export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string
     body: JSON.stringify({ scope, payload }),
   })
 
+export const getRun = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}`)
+
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (
   sessionId: string,

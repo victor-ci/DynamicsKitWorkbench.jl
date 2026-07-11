@@ -13,7 +13,10 @@ import { canOverlayReference } from '../plot/overlay-reference'
 import { clickSelection, rangeSelection } from '../plot/selection-utils'
 import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
+import { analysisCapabilities } from '../store/catalog'
+import { usePlotViewStore } from '../store/plot-view'
 import { useReferenceStore } from '../store/reference'
+import { useSliceStore } from '../store/slice'
 import { useRefineStore } from '../store/refine'
 import { useRunStore } from '../store/run'
 
@@ -34,12 +37,6 @@ function readThemeColors(el: HTMLElement): PlotThemeColors {
   }
 }
 
-type AxisRange = [number, number] | null
-interface PlotView {
-  x: AxisRange
-  y: AxisRange
-}
-
 interface PlotlyEventHost extends HTMLDivElement {
   on?: (event: string, handler: (payload: unknown) => void) => void
   layout?: {
@@ -50,8 +47,8 @@ interface PlotlyEventHost extends HTMLDivElement {
 }
 
 /** Current axis window in data coordinates; a null axis means autorange. */
-function readPlotView(host: PlotlyEventHost): PlotView {
-  const axisRange = (axis?: { range?: unknown[]; autorange?: boolean }): AxisRange => {
+function readPlotView(host: PlotlyEventHost): { x: [number, number] | null; y: [number, number] | null } {
+  const axisRange = (axis?: { range?: unknown[]; autorange?: boolean }): [number, number] | null => {
     if (!axis || axis.autorange || !Array.isArray(axis.range) || axis.range.length !== 2) return null
     const lo = Number(axis.range[0])
     const hi = Number(axis.range[1])
@@ -87,12 +84,13 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   // note is appended to.
   const cloudSourceRef = useRef<CloudLODSource | null>(null)
   const cloudIndexRef = useRef(-1)
-  const viewRef = useRef<PlotView>({ x: null, y: null })
   const baseTelemetryRef = useRef('')
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controls = usePlotControlsStore()
   const branchView = useBranchViewStore()
   const referenceSession = useReferenceStore((s) => s.session)
+  const sliceOrientation = useSliceStore((s) => s.orientation)
+  const sliceFixedValue = useSliceStore((s) => s.fixedValue)
   const refineMode = useRefineStore((s) => s.mode)
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
@@ -121,7 +119,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
       if (cancelled || !host) return
       if (sessionIdRef.current !== session.id) {
         sessionIdRef.current = session.id
-        viewRef.current = { x: null, y: null }
+        usePlotViewStore.getState().reset()
       }
       const supportsRefinement = !!session.supportsRefinement
       const referencePlot = referenceSession?.plot as
@@ -131,12 +129,17 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         referenceSession && canOverlayReference(session, referenceSession) && referencePlot?.kind === 'overlay'
           ? (referencePlot.currentSnapshot as import('../plot/types').SnapshotPlotSpec | null)
           : null
+      const supportsSlice = !!analysisCapabilities(session.analysisType)?.supportsSlice
       const figure = buildPlotFigure(session, readThemeColors(host), controls, branchView, {
         selection: supportsRefinement ? refineSelection : null,
         selectDrag: supportsRefinement && (refineMode === 'box' || refineMode === 'range'),
-        view: viewRef.current,
+        view: { x: usePlotViewStore.getState().x, y: usePlotViewStore.getState().y },
         cloudTarget: controls.cloudLodTarget,
         referenceSnapshot,
+        sliceLine:
+          supportsSlice && sliceFixedValue !== null
+            ? { orientation: sliceOrientation, value: sliceFixedValue }
+            : null,
       })
       if (!figure) {
         onMetaRef.current?.({
@@ -183,12 +186,21 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           if (selection) refine.setSelection(selection)
         })
         host.on('plotly_click', (payload) => {
-          const refine = useRefineStore.getState()
-          const runSession = useRunStore.getState().session
-          if (!runSession?.supportsRefinement || refine.mode !== 'click') return
           const event = payload as { points?: { x?: unknown; y?: unknown }[] } | undefined
           const point = event?.points?.[0]
           if (!point) return
+          const runSession = useRunStore.getState().session
+          // 2D maps: a click stages the slice's fixed value.
+          if (runSession && analysisCapabilities(runSession.analysisType)?.supportsSlice) {
+            const x = Number(point.x)
+            const y = Number(point.y)
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+              useSliceStore.getState().setFromClick(x, y)
+            }
+            return
+          }
+          const refine = useRefineStore.getState()
+          if (!runSession?.supportsRefinement || refine.mode !== 'click') return
           const selection = clickSelection(point.x, point.y, refine.clickWidth)
           if (selection) refine.setSelection(selection)
         })
@@ -197,7 +209,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         // trace — the legacy applyCloudLOD path.
         host.on('plotly_relayout', (payload) => {
           const event = payload as Record<string, unknown> | undefined
-          if (!event || !cloudSourceRef.current || cloudIndexRef.current < 0) return
+          if (!event) return
           const touchesAxes =
             'xaxis.range[0]' in event ||
             'yaxis.range[0]' in event ||
@@ -210,12 +222,16 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           lodTimerRef.current = setTimeout(() => {
             lodTimerRef.current = null
             const gd = hostRef.current
+            if (!gd) return
+            // Every plot kind reports its window (slice staging reads it);
+            // the remainder is cloud-LOD-specific.
+            usePlotViewStore.getState().setView(readPlotView(gd))
             const source = cloudSourceRef.current
-            if (!gd || !source || cloudIndexRef.current < 0) return
-            viewRef.current = readPlotView(gd)
+            if (!source || cloudIndexRef.current < 0) return
             const target = usePlotControlsStore.getState().cloudLodTarget
             const pointSize = usePlotControlsStore.getState().pointSize
-            const sample = cloudViewportSample(source, viewRef.current.x, viewRef.current.y, target)
+            const view = usePlotViewStore.getState()
+            const sample = cloudViewportSample(source, view.x, view.y, target)
             void loadPlotly().then((P) =>
               P.restyle(
                 gd,
@@ -245,7 +261,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession])
+  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.
