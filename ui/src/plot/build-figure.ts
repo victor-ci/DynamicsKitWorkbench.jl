@@ -188,6 +188,9 @@ interface OverlayGroup {
   period: number
   stability: string
   branchId: string
+  source: string
+  generation: number
+  layer: string
   name: string
   color: string
   opacity: number
@@ -280,7 +283,10 @@ function overlaySnapshotTraces(
       y: Array.from(yValues),
       period,
       stability,
-      branchId: String(trace.branchId ?? ''),
+      branchId,
+      source: attrs?.source ?? '',
+      generation: attrs?.generation ?? 0,
+      layer,
       name,
       color,
       opacity,
@@ -298,6 +304,14 @@ function overlaySnapshotTraces(
     mode: 'lines+markers',
     x: group.x,
     y: group.y,
+    // Per-branch metadata riding on the trace for the CSV export's
+    // property columns.
+    _period: group.period,
+    _stability: group.stability,
+    _branchId: group.branchId,
+    _source: group.source,
+    _generation: group.generation,
+    _layer: group.layer,
     name: group.name,
     line: {
       color: group.color,

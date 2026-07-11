@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { AnalysisPreset, SystemSpec } from '../api/types'
 import type { AnalysisOptionDescriptor, SystemKind } from '../schema/types'
 import { schemaDefaultRunConfig } from '../schema/schema-utils'
+import { useUiStore } from './ui'
 
 /** The run configuration being edited in the Configure panel. Defaults are
  * the schema's kind-aware defaults with the system's `analysisDefaults`
@@ -20,6 +21,9 @@ function systemDefaults(system: SystemSpec, schema: AnalysisOptionDescriptor[]):
   return {
     ...schemaDefaultRunConfig(schema, systemKindOf(system)),
     ...clone((system.analysisDefaults as Record<string, unknown>) ?? {}),
+    // Machine-level default from Settings → Compute defaults;
+    // a preset or loaded session that pins `threaded` still overrides it.
+    threaded: useUiStore.getState().threadedDefault,
   }
 }
 

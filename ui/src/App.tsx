@@ -12,6 +12,7 @@ import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { useCatalogStore } from './store/catalog'
 import { useRefineStore } from './store/refine'
+import { startAnalysisRun } from './store/run-action'
 import { useUiStore } from './store/ui'
 
 export default function App() {
@@ -26,12 +27,17 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
-  // Global shortcuts: ⌘K / Ctrl+K opens the command palette, Escape closes it.
+  // Global shortcuts: ⌘K / Ctrl+K opens the command palette, ⌘⏎ / Ctrl+Enter
+  // runs the analysis (deliberate chord — plain Enter never runs anything,
+  // the legacy Enter-to-run surprise), Escape closes/clears.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         useUiStore.getState().setPaletteOpen(true)
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault()
+        startAnalysisRun()
       } else if (e.key === 'Escape') {
         const ui = useUiStore.getState()
         if (ui.paletteOpen) {

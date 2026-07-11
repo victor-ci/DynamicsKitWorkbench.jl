@@ -2035,6 +2035,66 @@ end
 
 _register_imported_system(payload::Dict{String, Any}) = only(_register_imported_systems(payload)["systems"])
 
+const _WORKBENCH_UPLOAD_MAX_BYTES = 1_000_000
+const _WORKBENCH_UPLOAD_MAX_FILES = 8
+
+function _validated_upload_name(file_name::AbstractString)
+    base = basename(file_name)
+    (isempty(base) || base != file_name || startswith(base, '.')) &&
+        error("Provide plain file names such as 'my_system.jl' or 'model.json' (got '$(file_name)').")
+    occursin(r"^[A-Za-z0-9._-]+$", base) ||
+        error("File names may only contain letters, digits, dots, dashes, and underscores (got '$(base)').")
+    endswith(lowercase(base), ".jl") || _is_workbench_model_manifest_name(base) ||
+        error("Upload Julia source files (.jl) or a custom model manifest ('model.json' / '*.model.json'); got '$(base)'.")
+    return base
+end
+
+# Uploaded import: the client sends file contents instead of a server-side
+# path (drag-drop in the import modal). The files land together
+# in a fresh directory under the confined uploads dir and then go through the
+# same path-based import machinery — so a dropped model.jl + model.json pair
+# resolves exactly like a manifest on disk. Catalog directories stay path-based.
+function _register_uploaded_system(payload::Dict{String, Any})
+    raw_files = get(payload, "files", Any[])
+    raw_files isa AbstractVector || error("Provide 'files' as a list of {name, content} entries.")
+    isempty(raw_files) && error("Provide at least one file to upload.")
+    length(raw_files) <= _WORKBENCH_UPLOAD_MAX_FILES ||
+        error("Uploads are limited to $(_WORKBENCH_UPLOAD_MAX_FILES) files; import a catalog directory by path instead.")
+
+    entries = Tuple{String, String}[]
+    for raw in raw_files
+        raw isa AbstractDict || error("Each uploaded file must be a {name, content} entry.")
+        entry = _jsonish_dict(raw)
+        name = _validated_upload_name(_as_string(get(entry, "name", ""), ""))
+        content = _as_string(get(entry, "content", ""), "")
+        isempty(strip(content)) && error("Uploaded file '$(name)' is empty.")
+        sizeof(content) <= _WORKBENCH_UPLOAD_MAX_BYTES ||
+            error("Uploaded files are limited to $(div(_WORKBENCH_UPLOAD_MAX_BYTES, 1_000_000)) MB each ('$(name)').")
+        any(existing -> existing[1] == name, entries) && error("Duplicate uploaded file name '$(name)'.")
+        push!(entries, (name, content))
+    end
+
+    upload_dir = joinpath(_workbench_upload_dir(), string(uuid4()))
+    mkpath(upload_dir)
+    for (name, content) in entries
+        write(joinpath(upload_dir, name), content)
+    end
+
+    manifest_index = findfirst(entry -> _is_workbench_model_manifest_name(entry[1]), entries)
+    source_names = [entry[1] for entry in entries if endswith(lowercase(entry[1]), ".jl")]
+    target = if !isnothing(manifest_index)
+        entries[manifest_index][1]
+    elseif length(source_names) == 1
+        only(source_names)
+    else
+        error("Upload one Julia source file (with its constructor name), or include a 'model.json' manifest describing the files.")
+    end
+
+    forwarded = Dict{String, Any}(String(k) => v for (k, v) in pairs(payload) if k != "files")
+    forwarded["filePath"] = joinpath(upload_dir, target)
+    return _register_imported_systems(forwarded)
+end
+
 function _ensure_imported_spec(source::AbstractDict{<:AbstractString, <:Any})
     source_dict = Dict{String, Any}(String(k) => _plain(v) for (k, v) in pairs(source))
     spec_id = _as_string(get(source_dict, "id", ""), "")

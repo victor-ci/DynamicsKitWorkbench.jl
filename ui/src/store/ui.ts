@@ -14,6 +14,7 @@ const THEME_KEY = 'dkw.theme'
 const DENSITY_KEY = 'dkw.density'
 const MOTION_KEY = 'dkw.reducedMotion'
 const FIELD_HELP_KEY = 'dkw.fieldHelp'
+const THREADED_KEY = 'dkw.threadedDefault'
 
 function applyTheme(theme: ThemeChoice) {
   if (theme === 'system') delete document.documentElement.dataset.theme
@@ -47,6 +48,9 @@ interface UiState {
   density: Density
   reducedMotion: boolean
   showFieldHelp: boolean
+  /** Machine-level default for threaded runs (Settings → Compute defaults);
+   * new run configurations inherit it, per-run override under Advanced. */
+  threadedDefault: boolean
   toasts: Toast[]
   toggleLeft: () => void
   toggleRight: () => void
@@ -57,6 +61,7 @@ interface UiState {
   setDensity: (density: Density) => void
   setReducedMotion: (reduced: boolean) => void
   setShowFieldHelp: (show: boolean) => void
+  setThreadedDefault: (threaded: boolean) => void
   toast: (message: string, kind?: ToastKind) => void
   dismissToast: (id: number) => void
 }
@@ -73,6 +78,7 @@ export const useUiStore = create<UiState>((set) => ({
   density: readInitial(DENSITY_KEY, ['compact', 'comfortable'] as const, 'compact'),
   reducedMotion: readInitial(MOTION_KEY, ['true', 'false'] as const, 'false') === 'true',
   showFieldHelp: readInitial(FIELD_HELP_KEY, ['true', 'false'] as const, 'true') === 'true',
+  threadedDefault: readInitial(THREADED_KEY, ['true', 'false'] as const, 'true') === 'true',
   toasts: [],
   toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
   toggleRight: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
@@ -113,6 +119,14 @@ export const useUiStore = create<UiState>((set) => ({
       /* non-fatal */
     }
     set({ showFieldHelp })
+  },
+  setThreadedDefault: (threadedDefault) => {
+    try {
+      localStorage.setItem(THREADED_KEY, String(threadedDefault))
+    } catch {
+      /* non-fatal */
+    }
+    set({ threadedDefault })
   },
   toast: (message, kind = 'success') => {
     const id = ++toastId

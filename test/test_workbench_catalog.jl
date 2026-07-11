@@ -641,6 +641,111 @@ end
         end
     end
 
+    @testset "Uploaded imports (content instead of paths)" begin
+        imported_ids = String[]
+        mktempdir() do dir
+            error_message(f) = try
+                f()
+                nothing
+            catch err
+                sprint(showerror, err)
+            end
+
+            source_text = """
+function uploaded_demo_model(; damping::Float64=0.2)
+    f! = function(du, u, p, t)
+        x, y = u
+        a = p[1]
+        b = length(p) >= 2 ? p[2] : 0.4
+        d = length(p) >= 3 ? p[3] : damping
+        du[1] = y
+        du[2] = -a * x - b * y + d * (1 - x^2) * y
+        nothing
+    end
+    section = PoincareSection(
+        (u, t, integrator) -> u[2];
+        direction=:up,
+        projection=[1],
+        template=[0.0, 0.0]
+    )
+    ContinuousODE(
+        f!, 2, section, [:a, :b, :d], "Uploaded demo oscillator";
+        tspan_hint=20.0,
+        default_initial_state=[0.1, 0.0],
+        default_params=[1.2, 0.4, damping]
+    )
+end
+"""
+
+            withenv("BIFURCATIONEXPLORER_WORKBENCH_UPLOAD_DIR" => joinpath(dir, "uploads")) do
+                # Direct .jl upload with the constructor contract.
+                uploaded = DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [Dict("name" => "uploaded_demo.jl", "content" => source_text)],
+                    "constructorName" => "uploaded_demo_model",
+                    "label" => "Uploaded demo"
+                ))
+                @test uploaded["importedCount"] == 1
+                spec = only(uploaded["systems"])
+                push!(imported_ids, spec["id"])
+                @test spec["label"] == "Uploaded demo"
+                # The written file is confined to the uploads dir.
+                source_path = lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+                    DynamicsKitWorkbench._WORKBENCH_IMPORTED_SPECS[spec["id"]]["importSource"]["filePath"]
+                end
+                @test startswith(normpath(abspath(source_path)), normpath(abspath(joinpath(dir, "uploads"))))
+
+                # A dropped model.jl + model.json pair resolves like a manifest on disk.
+                pair = DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [
+                        Dict("name" => "model.jl", "content" => source_text),
+                        Dict("name" => "model.json", "content" => String(JSON3.write(Dict(
+                            "id" => "uploaded-manifest-demo",
+                            "label" => "Uploaded manifest demo",
+                            "sourceFile" => "model.jl",
+                            "constructorName" => "uploaded_demo_model"
+                        ))))
+                    ]
+                ))
+                @test pair["importedCount"] == 1
+                pair_spec = only(pair["systems"])
+                push!(imported_ids, pair_spec["id"])
+                @test pair_spec["id"] == "imported:uploaded-manifest-demo"
+
+                # Sandboxing and contract errors.
+                msg = error_message(() -> DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [Dict("name" => "../escape.jl", "content" => source_text)],
+                    "constructorName" => "uploaded_demo_model"
+                )))
+                @test occursin("plain file names", something(msg, ""))
+
+                msg = error_message(() -> DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [Dict("name" => "notes.txt", "content" => "hello")]
+                )))
+                @test occursin("Julia source files", something(msg, ""))
+
+                msg = error_message(() -> DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [Dict("name" => "a.jl", "content" => "f() = 1"), Dict("name" => "b.jl", "content" => "g() = 2")]
+                )))
+                @test occursin("one Julia source file", something(msg, ""))
+
+                msg = error_message(() -> DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
+                    "files" => [Dict("name" => "big.jl", "content" => repeat("x", 1_000_001))],
+                    "constructorName" => "f"
+                )))
+                @test occursin("limited to", something(msg, ""))
+
+                msg = error_message(() -> DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}()))
+                @test occursin("at least one file", something(msg, ""))
+            end
+        end
+
+        lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            for spec_id in unique(imported_ids)
+                pop!(DynamicsKitWorkbench._WORKBENCH_IMPORTED_SPECS, spec_id, nothing)
+            end
+        end
+    end
+
     @testset "Selection normalization and period batching" begin
         selection = DynamicsKitWorkbench._normalize_selection(Dict(
             "xMin" => 0.42,

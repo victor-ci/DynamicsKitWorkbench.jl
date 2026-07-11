@@ -86,6 +86,22 @@ export const postImportSystems = (body: {
     errors?: { path?: string; error?: string }[]
   }>('/api/systems/import', { method: 'POST', body: JSON.stringify(body) })
 
+export const postImportUpload = (body: {
+  files: { name: string; content: string }[]
+  constructorName?: string
+  label?: string
+  description?: string
+  constructorKwargs?: Record<string, unknown>
+}) =>
+  api<{
+    system?: import('./types').SystemSpec
+    systems?: import('./types').SystemSpec[]
+    items?: import('./types').SystemSpec[]
+    importedCount?: number
+    skippedCount?: number
+    errors?: { path?: string; error?: string }[]
+  }>('/api/systems/import-upload', { method: 'POST', body: JSON.stringify(body) })
+
 export const getCacheStats = () => api<import('./types').CacheStats>('/api/cache/stats')
 export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string, unknown>) =>
   api<import('./types').CacheClearResult>('/api/cache/clear', {

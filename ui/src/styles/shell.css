@@ -429,6 +429,22 @@
   gap: 4px;
 }
 
+/* Import modal drop zone */
+.drop-zone {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 22px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.drop-zone:hover,
+.drop-zone.over {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* Per-period label steppers (View tab) */
 .label-counts {
   display: flex;
@@ -803,6 +819,11 @@ textarea.invalid {
 }
 .ctx-chip:disabled {
   opacity: 0.5;
+}
+.ctx-chip.danger {
+  border-style: solid;
+  color: var(--crit);
+  border-color: var(--crit);
 }
 .plot-area {
   flex: 1;

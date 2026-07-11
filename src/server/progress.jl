@@ -81,4 +81,5 @@ _workbench_skeleton_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_
 _workbench_grid_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "grids"))
 _workbench_sweep_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "sweeps"))
 _workbench_session_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR", joinpath(_workbench_var_dir(), "output", "sessions"))
+_workbench_upload_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_UPLOAD_DIR", joinpath(_workbench_var_dir(), "output", "uploads"))
 

@@ -73,6 +73,18 @@ function _api_handler(req::HTTP.Request)
                 "skippedCount" => _as_int(get(imported, "skippedCount", 0), 0),
                 "items" => _workbench_system_specs()
             ))
+        elseif req.method == "POST" && path == "/api/systems/import-upload"
+            payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
+            imported = _register_uploaded_system(payload)
+            systems = Vector{Any}(get(imported, "systems", Any[]))
+            return _api_response(Dict(
+                "system" => first(systems),
+                "systems" => systems,
+                "errors" => get(imported, "errors", Dict{String, Any}[]),
+                "importedCount" => _as_int(get(imported, "importedCount", length(systems)), length(systems)),
+                "skippedCount" => _as_int(get(imported, "skippedCount", 0), 0),
+                "items" => _workbench_system_specs()
+            ))
         elseif req.method == "POST" && path == "/api/cache/clear"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             scope = _as_string(get(payload, "scope", "matching"), "matching")

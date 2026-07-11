@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { postImportSystems } from '../api/client'
+import { useRef, useState } from 'react'
+import { postImportSystems, postImportUpload } from '../api/client'
 import { useCatalogStore } from '../store/catalog'
 import { useRunStore } from '../store/run'
 import { useUiStore } from '../store/ui'
@@ -9,9 +9,17 @@ interface ImportError {
   error?: string
 }
 
-/** Import custom system models. The server reads from its own filesystem:
- * a Julia source file (plus constructor details), a model.json manifest, or
- * a catalog directory of manifests — same contract as the legacy Tools form. */
+interface UploadFile {
+  name: string
+  content: string
+}
+
+const UPLOAD_ACCEPT = /\.(jl|json)$/i
+
+/** Import custom system models: drop/browse the files themselves (uploaded
+ * into the server's confined uploads directory), or point the server at a
+ * path on its own filesystem — a Julia source file (plus constructor
+ * details), a model.json manifest, or a catalog directory of manifests. */
 export function ImportModal() {
   const open = useUiStore((s) => s.importOpen)
   const setOpen = useUiStore((s) => s.setImportOpen)
@@ -20,6 +28,9 @@ export function ImportModal() {
   const refresh = useCatalogStore((s) => s.refresh)
   const selectSystem = useCatalogStore((s) => s.selectSystem)
 
+  const [mode, setMode] = useState<'upload' | 'path'>('upload')
+  const [files, setFiles] = useState<UploadFile[]>([])
+  const [dragOver, setDragOver] = useState(false)
   const [filePath, setFilePath] = useState('')
   const [constructorName, setConstructorName] = useState('')
   const [label, setLabel] = useState('')
@@ -28,6 +39,7 @@ export function ImportModal() {
   const [errors, setErrors] = useState<ImportError[]>([])
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
 
@@ -37,8 +49,28 @@ export function ImportModal() {
     setFormError(null)
   }
 
+  const addFiles = async (list: FileList | File[]) => {
+    const added: UploadFile[] = []
+    for (const file of Array.from(list)) {
+      if (!UPLOAD_ACCEPT.test(file.name)) {
+        setFormError(`'${file.name}' skipped — upload .jl sources or model.json manifests.`)
+        continue
+      }
+      added.push({ name: file.name, content: await file.text() })
+    }
+    if (added.length) {
+      setFormError(null)
+      setFiles((current) => [
+        ...current.filter((f) => !added.some((a) => a.name === f.name)),
+        ...added,
+      ])
+    }
+  }
+
+  const ready = mode === 'upload' ? files.length > 0 : filePath.trim() !== ''
+
   const doImport = async () => {
-    if (!filePath.trim() || busy) return
+    if (!ready || busy) return
     let constructorKwargs: Record<string, unknown> = {}
     const rawKwargs = kwargsJson.trim()
     if (rawKwargs) {
@@ -57,13 +89,21 @@ export function ImportModal() {
     setFormError(null)
     setBusy(true)
     try {
-      const data = await postImportSystems({
-        filePath: filePath.trim(),
-        constructorName: constructorName.trim(),
-        label: label.trim(),
-        description: description.trim(),
-        constructorKwargs,
-      })
+      // Blank optionals are omitted, not sent as '' — the server keeps empty
+      // strings verbatim (an empty label would blank the catalog card).
+      const shared: {
+        constructorName?: string
+        label?: string
+        description?: string
+        constructorKwargs: Record<string, unknown>
+      } = { constructorKwargs }
+      if (constructorName.trim()) shared.constructorName = constructorName.trim()
+      if (label.trim()) shared.label = label.trim()
+      if (description.trim()) shared.description = description.trim()
+      const data =
+        mode === 'upload'
+          ? await postImportUpload({ files, ...shared })
+          : await postImportSystems({ filePath: filePath.trim(), ...shared })
       const importedCount = Number(data.importedCount) || (data.system ? 1 : 0)
       const importErrors = Array.isArray(data.errors) ? data.errors : []
       const skippedCount = Number(data.skippedCount) || importErrors.length
@@ -93,6 +133,7 @@ export function ImportModal() {
       }
       close()
       setFilePath('')
+      setFiles([])
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -110,22 +151,100 @@ export function ImportModal() {
           </button>
         </div>
         <div className="modal-body">
-          <div className="field wide">
-            <label htmlFor="impPath">Path on the server</label>
-            <input
-              id="impPath"
-              className="mono-input"
-              placeholder="/path/to/model.jl · model.json · catalog directory"
-              value={filePath}
-              onChange={(e) => setFilePath(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void doImport()}
-            />
+          <div className="seg" role="group" aria-label="Import source">
+            <button
+              type="button"
+              className={mode === 'upload' ? 'on' : undefined}
+              aria-pressed={mode === 'upload'}
+              onClick={() => setMode('upload')}
+            >
+              Upload files
+            </button>
+            <button
+              type="button"
+              className={mode === 'path' ? 'on' : undefined}
+              aria-pressed={mode === 'path'}
+              onClick={() => setMode('path')}
+            >
+              Path on the server
+            </button>
           </div>
-          <span className="set-note">
-            The Julia server reads the file from its own machine: a Julia source file (fill in the
-            constructor below), a <span className="mono">model.json</span> manifest, or a catalog
-            directory containing one or more manifests.
-          </span>
+          {mode === 'upload' ? (
+            <>
+              <div
+                className={'drop-zone' + (dragOver ? ' over' : '')}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragOver(true)
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragOver(false)
+                  void addFiles(e.dataTransfer.files)
+                }}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && fileInputRef.current?.click()}
+              >
+                {files.length === 0
+                  ? 'Drop a .jl source here (or model.jl + model.json together) — or click to browse'
+                  : 'Drop more files or click to browse'}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".jl,.json"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files) void addFiles(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+              {files.length > 0 && (
+                <div className="chip-row" aria-label="Files to upload">
+                  {files.map((file) => (
+                    <button
+                      key={file.name}
+                      type="button"
+                      className="chip mono on"
+                      title="Remove"
+                      onClick={() => setFiles((current) => current.filter((f) => f.name !== file.name))}
+                    >
+                      {file.name} ✕
+                    </button>
+                  ))}
+                </div>
+              )}
+              <span className="set-note">
+                Files upload into the server&rsquo;s confined imports directory. A lone{' '}
+                <span className="mono">.jl</span> needs the constructor below; a{' '}
+                <span className="mono">model.json</span> manifest dropped with its source describes
+                itself.
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="field wide">
+                <label htmlFor="impPath">Path on the server</label>
+                <input
+                  id="impPath"
+                  className="mono-input"
+                  placeholder="/path/to/model.jl · model.json · catalog directory"
+                  value={filePath}
+                  onChange={(e) => setFilePath(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void doImport()}
+                />
+              </div>
+              <span className="set-note">
+                The Julia server reads the file from its own machine: a Julia source file (fill in
+                the constructor below), a <span className="mono">model.json</span> manifest, or a
+                catalog directory containing one or more manifests.
+              </span>
+            </>
+          )}
           <span className="micro">Direct .jl imports</span>
           <div className="field wide">
             <label htmlFor="impCtor">Constructor function name</label>
@@ -188,8 +307,8 @@ export function ImportModal() {
           <button className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!filePath.trim() || busy} onClick={() => void doImport()}>
-            {busy ? 'Importing…' : 'Import'}
+          <button className="btn primary" disabled={!ready || busy} onClick={() => void doImport()}>
+            {busy ? 'Importing…' : mode === 'upload' ? 'Upload & import' : 'Import'}
           </button>
         </div>
       </div>

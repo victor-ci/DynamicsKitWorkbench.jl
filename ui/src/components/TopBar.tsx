@@ -77,7 +77,7 @@ export function TopBar() {
           title={
             invalidFieldCount > 0
               ? `Fix ${invalidFieldCount} invalid input${invalidFieldCount === 1 ? '' : 's'} in the Configure panel first`
-              : undefined
+              : 'Run the analysis (⌘⏎ / Ctrl+Enter)'
           }
         >
           <IconRun />

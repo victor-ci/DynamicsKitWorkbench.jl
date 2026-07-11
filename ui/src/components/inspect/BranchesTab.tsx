@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useRunStore } from '../../store/run'
 import { branchIsVisible, useBranchViewStore } from '../../store/branch-view'
 import { usePlotControlsStore } from '../../store/plot-controls'
@@ -48,10 +48,18 @@ const eyeOffPath = (
   </svg>
 )
 
+// Refined atlases can carry very many branches; past this count the table
+// windows its rows on scroll instead of mounting them all.
+const VIRTUALIZE_THRESHOLD = 120
+const ROW_HEIGHT = 33
+const OVERSCAN = 12
+
 export function BranchesTab() {
   const session = useRunStore((s) => s.session)
   const view = useBranchViewStore()
   const colorBy = usePlotControlsStore((s) => s.colorBy)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
 
   const spec = session?.plot as PlotSpec | undefined
   const overlay = spec && typeof spec === 'object' && spec.kind === 'overlay' ? (spec as OverlayPlotSpec) : null
@@ -105,6 +113,18 @@ export function BranchesTab() {
   }
 
   const hasPreview = rows.some((row) => row.layer === 'preview')
+
+  // Row windowing for very large tables: render only the scrolled-to slice
+  // between two spacer rows sized to the hidden row counts.
+  const virtualize = rows.length > VIRTUALIZE_THRESHOLD
+  const viewportHeight = scrollRef.current?.clientHeight ?? 480
+  const windowStart = virtualize
+    ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)
+    : 0
+  const windowEnd = virtualize
+    ? Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN)
+    : rows.length
+  const visibleRows = rows.slice(windowStart, windowEnd)
 
   return (
     <>
@@ -182,7 +202,13 @@ export function BranchesTab() {
           </div>
         </>
       )}
-      <div className="table-scroll">
+      <div
+        className="table-scroll"
+        ref={scrollRef}
+        onScroll={(e) => {
+          if (rows.length > VIRTUALIZE_THRESHOLD) setScrollTop(e.currentTarget.scrollTop)
+        }}
+      >
         <table className="data">
           <thead>
             <tr>
@@ -194,7 +220,12 @@ export function BranchesTab() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {windowStart > 0 && (
+              <tr aria-hidden="true">
+                <td colSpan={5} style={{ height: windowStart * ROW_HEIGHT, padding: 0, border: 0 }} />
+              </tr>
+            )}
+            {visibleRows.map((row) => {
               const visible = branchIsVisible(view, row.id, row.period, row.source, row.generation)
               const stability = stabilityLabel(row)
               return (
@@ -248,6 +279,14 @@ export function BranchesTab() {
                 </tr>
               )
             })}
+            {windowEnd < rows.length && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={5}
+                  style={{ height: (rows.length - windowEnd) * ROW_HEIGHT, padding: 0, border: 0 }}
+                />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

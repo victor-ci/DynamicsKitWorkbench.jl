@@ -208,5 +208,21 @@ adds Stable/Unstable line color and line style controls (persisted with the
 plot controls, WYSIWYG into exports), replacing the legacy per-plot
 stability styling override. In other color modes the fixed encoding stays.
 
+Upload import: the import modal defaults to an Upload tab — drop or browse
+.jl sources (a lone source takes the constructor fields; a model.jl +
+model.json pair describes itself) and they land in the server's confined
+uploads directory via POST /api/systems/import-upload before running
+through the same import machinery. The path form stays as the second tab
+for manifests and catalog directories on the server's filesystem.
+
+⌘⏎ / Ctrl+Enter runs the analysis
+from anywhere; a "✕ Clear session" chip (two-click confirm) lives in the
+plot toolbar; Settings → Compute defaults holds the threaded default with
+the per-run override under Solver & compute → Advanced; a "Bifurcation
+points" layer toggle hides the fold/PD/Hopf markers and their legend;
+schema labels dropped their section-redundant prefixes; the Branches table
+windows its rows past 120 branches; and overlay CSV exports carry period /
+stability / branch / generation / source / layer columns.
+
 
 

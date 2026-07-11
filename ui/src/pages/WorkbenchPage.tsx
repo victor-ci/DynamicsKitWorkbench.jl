@@ -60,6 +60,7 @@ export function WorkbenchPage() {
   const derivedFrom = (session?.uiState as { derivedFrom?: { sourceMapSessionId?: string; sourceMapLabel?: string } } | undefined)?.derivedFrom
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
+  const [confirmClear, setConfirmClear] = useState(false)
   const [plotMeta, setPlotMeta] = useState<PlotMeta>({ subtitle: '', telemetry: '' })
   const onPlotMeta = useCallback(
     (meta: PlotMeta) =>
@@ -277,6 +278,25 @@ export function WorkbenchPage() {
               onClick={() => void goForwardToSlice()}
             >
               {sliceForwardLabel || 'Slice'} ▸
+            </button>
+          )}
+          {session && (
+            <button
+              className={'ctx-chip' + (confirmClear ? ' danger' : '')}
+              disabled={runPhase !== 'idle'}
+              title="Clear the session view — the plot empties; the server keeps the session and a re-run restores it"
+              onClick={() => {
+                if (!confirmClear) {
+                  setConfirmClear(true)
+                  window.setTimeout(() => setConfirmClear(false), 4000)
+                  return
+                }
+                setConfirmClear(false)
+                useRunStore.getState().clearSession()
+                useRunStore.getState().addLog('Cleared the session view (the server keeps the session).')
+              }}
+            >
+              {confirmClear ? 'Really clear?' : '✕ Clear session'}
             </button>
           )}
           <button

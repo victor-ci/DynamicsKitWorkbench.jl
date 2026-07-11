@@ -161,19 +161,25 @@ export function figureToCsv(traces: Record<string, unknown>[]): string {
     }
     return lines.join('\n')
   }
-  lines.push('trace,x,y')
+  // Branch traces carry per-branch metadata; when any is present the CSV
+  // gains the legacy property columns (constant per branch trace).
+  const withProperties = traces.some((t) => '_branchId' in t)
+  lines.push(withProperties ? 'trace,x,y,period,stability,branch,generation,source,layer' : 'trace,x,y')
   for (const trace of traces) {
     const xs = trace.x as unknown[] | undefined
     const ys = trace.y as unknown[] | undefined
     if (!Array.isArray(xs) || !Array.isArray(ys)) continue
     const name = escape(trace.name ?? 'trace')
+    const properties = withProperties
+      ? `,${trace._period ?? ''},${escape(trace._stability ?? '')},${escape(trace._branchId ?? '')},${trace._generation ?? ''},${escape(trace._source ?? '')},${escape(trace._layer ?? '')}`
+      : ''
     const count = Math.min(xs.length, ys.length)
     for (let index = 0; index < count; index += 1) {
       const x = xs[index]
       const y = ys[index]
       // NaN pairs are the coalesced-segment separators, not data.
       if (typeof x === 'number' && Number.isNaN(x)) continue
-      lines.push(`${name},${x},${y}`)
+      lines.push(`${name},${x},${y}${properties}`)
     }
   }
   return lines.join('\n')

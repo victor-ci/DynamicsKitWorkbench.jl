@@ -153,6 +153,8 @@ export function SettingsPage() {
     setReducedMotion,
     showFieldHelp,
     setShowFieldHelp,
+    threadedDefault,
+    setThreadedDefault,
   } = useUiStore()
 
   return (
@@ -213,9 +215,21 @@ export function SettingsPage() {
         </div>
         <div className="set-card">
           <h3>Compute defaults</h3>
+          <div className="field">
+            <label htmlFor="setThreaded">Threaded runs</label>
+            <label className="switch">
+              <input
+                id="setThreaded"
+                type="checkbox"
+                checked={threadedDefault}
+                onChange={(e) => setThreadedDefault(e.target.checked)}
+              />
+              <span className="track" />
+            </label>
+          </div>
           <p className="set-note">
-            Threads, default solver, and Newton tolerances move here from the per-run Solver
-            section. They port together with the settings sections.
+            Applies to newly initialized run configurations. A per-run override lives in the
+            Configure panel under Solver &amp; compute → Advanced.
           </p>
         </div>
         <CacheCard />
