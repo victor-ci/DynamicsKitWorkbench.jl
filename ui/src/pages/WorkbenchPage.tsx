@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
-import { startAnalysisRun } from '../store/run-action'
 import { useSliceStore } from '../store/slice'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
@@ -40,7 +39,6 @@ export function WorkbenchPage() {
   const elapsedMs = useRunStore((s) => s.elapsedMs)
   const session = useRunStore((s) => s.session)
   const lastRun = useRunStore((s) => s.lastRun)
-  const abort = useRunStore((s) => s.abort)
 
   const [tab, setTab] = useState<InspectTab>('View')
   const sliceForwardId = useSliceStore((s) => s.forwardId)
@@ -102,41 +100,22 @@ export function WorkbenchPage() {
         collapsed={leftCollapsed}
         onToggle={toggleLeft}
         footer={
-          <>
-            {runError && runError.length > 0 && (
-              <div className="run-error" role="alert">
-                {runError.length === 1 ? (
-                  runError[0]
-                ) : (
-                  <ul>
-                    {runError.map((issue, i) => (
-                      <li key={i}>{issue}</li>
-                    ))}
-                  </ul>
-                )}
-                <button className="run-error-dismiss" onClick={() => setRunError(null)} aria-label="Dismiss">
-                  ✕
-                </button>
-              </div>
-            )}
-            <div className="run-hint">
-              <span className={'dot' + (online ? ' ok' : '')} />
-              {online ? 'Server connected' : 'Start the Julia server for live data'}
+          runError && runError.length > 0 ? (
+            <div className="run-error" role="alert">
+              {runError.length === 1 ? (
+                runError[0]
+              ) : (
+                <ul>
+                  {runError.map((issue, i) => (
+                    <li key={i}>{issue}</li>
+                  ))}
+                </ul>
+              )}
+              <button className="run-error-dismiss" onClick={() => setRunError(null)} aria-label="Dismiss">
+                ✕
+              </button>
             </div>
-            {runPhase === 'idle' ? (
-              <button className="btn primary" onClick={startAnalysisRun} disabled={!online}>
-                Run analysis
-              </button>
-            ) : (
-              <button
-                className="btn danger"
-                onClick={() => void abort()}
-                disabled={runPhase === 'stopping'}
-              >
-                {runPhase === 'stopping' ? 'Stopping…' : 'Stop analysis'}
-              </button>
-            )}
-          </>
+          ) : undefined
         }
       >
         <div className="cfg-top">
@@ -240,20 +219,6 @@ export function WorkbenchPage() {
             )
           )}
           <div className="grow" />
-          {leftCollapsed &&
-            (runPhase === 'idle' ? (
-              <button className="btn sm primary" onClick={startAnalysisRun} disabled={!online}>
-                Run
-              </button>
-            ) : (
-              <button
-                className="btn sm danger"
-                onClick={() => void abort()}
-                disabled={runPhase === 'stopping'}
-              >
-                {runPhase === 'stopping' ? 'Stopping…' : 'Stop'}
-              </button>
-            ))}
           {derivedFrom?.sourceMapSessionId && (
             <button
               className="ctx-chip"

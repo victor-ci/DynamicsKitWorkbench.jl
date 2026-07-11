@@ -1,7 +1,9 @@
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useRunStore } from '../store/run'
+import { startAnalysisRun } from '../store/run-action'
 import { useUiStore, type ThemeChoice } from '../store/ui'
-import { IconMoon, IconSearch, IconSun, IconThemeAuto } from './Icons'
+import { IconMoon, IconRun, IconSearch, IconSun, IconThemeAuto } from './Icons'
+import { Tip } from './Tip'
 
 const THEME_CYCLE: Record<ThemeChoice, ThemeChoice> = {
   system: 'dark',
@@ -21,25 +23,29 @@ export function TopBar() {
   const { theme, setTheme, setPaletteOpen } = useUiStore()
   const runPhase = useRunStore((s) => s.phase)
   const elapsedMs = useRunStore((s) => s.elapsedMs)
+  const abort = useRunStore((s) => s.abort)
 
   const ThemeIcon = theme === 'dark' ? IconMoon : theme === 'light' ? IconSun : IconThemeAuto
 
+  // The chip reports run state; server connectivity lives in the dot by the
+  // Run button (hover/focus for detail).
   let chipClass = 'status-chip'
   let chipText: string
-  if (status === 'offline') {
-    chipClass += ' offline'
-    chipText = 'Server offline'
-  } else if (runPhase === 'stopping') {
+  if (runPhase === 'stopping') {
     chipClass += ' running'
     chipText = 'Stopping…'
   } else if (runPhase === 'running') {
     chipClass += ' running'
     chipText = `Running · ${Math.floor(elapsedMs / 1000)}s`
-  } else if (status === 'connecting') {
-    chipText = 'Connecting…'
   } else {
     chipText = 'Idle'
   }
+  const connText =
+    status === 'online'
+      ? 'Server connected'
+      : status === 'connecting'
+        ? 'Connecting to the Julia server…'
+        : 'Server offline — start it with examples/workbench.jl; the app retries every 10s.'
 
   return (
     <header className="topbar">
@@ -58,6 +64,19 @@ export function TopBar() {
         <span className="dot" />
         <span className="num">{chipText}</span>
       </span>
+      <Tip text={connText}>
+        <span className={`conn-dot ${status}`} tabIndex={0} aria-label={connText} />
+      </Tip>
+      {runPhase === 'idle' ? (
+        <button className="btn primary" onClick={startAnalysisRun} disabled={status !== 'online'}>
+          <IconRun />
+          Run
+        </button>
+      ) : (
+        <button className="btn danger" onClick={() => void abort()} disabled={runPhase === 'stopping'}>
+          {runPhase === 'stopping' ? 'Stopping…' : 'Stop'}
+        </button>
+      )}
       <button
         className="icon-btn"
         title={THEME_TITLE[theme]}

@@ -11,6 +11,7 @@ import {
 } from '../../schema/section-map'
 import { useConfigStore } from '../../store/config'
 import { useUiStore } from '../../store/ui'
+import { Tip } from '../Tip'
 import { DraftInput } from './DraftInput'
 
 interface OptionFieldProps {
@@ -23,9 +24,11 @@ export function DocDot({ doc }: { doc?: string }) {
   const show = useUiStore((s) => s.showFieldHelp)
   if (!doc || !show) return null
   return (
-    <span className="doc-dot" title={doc} tabIndex={0} aria-label={doc}>
-      ?
-    </span>
+    <Tip text={doc}>
+      <span className="doc-dot" tabIndex={0} aria-label={doc}>
+        ?
+      </span>
+    </Tip>
   )
 }
 
