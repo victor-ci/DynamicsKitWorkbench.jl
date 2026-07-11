@@ -1,3 +1,9 @@
+import { useEffect, useState } from 'react'
+import { getSessions } from '../../api/client'
+import type { SessionListItem } from '../../api/types'
+import { canOverlayReference } from '../../plot/overlay-reference'
+import { useCatalogStore } from '../../store/catalog'
+import { useReferenceStore } from '../../store/reference'
 import { useRunStore } from '../../store/run'
 import { useUiStore } from '../../store/ui'
 import { usePlotControlsStore, type HeatmapViewChoice } from '../../store/plot-controls'
@@ -52,6 +58,74 @@ function NumberControl({
         }}
       />
     </div>
+  )
+}
+
+/** Reference overlay: render a compatible saved session's branches behind
+ * the plot at low opacity (legacy overlay-reference feature, fed by the
+ * sessions listing instead of the in-memory archive). */
+function ReferenceControl() {
+  const session = useRunStore((s) => s.session)
+  const status = useCatalogStore((s) => s.status)
+  const reference = useReferenceStore()
+  const [items, setItems] = useState<SessionListItem[]>([])
+
+  useEffect(() => {
+    if (status !== 'online' || !session) return
+    let cancelled = false
+    void getSessions().then(
+      (data) => {
+        if (!cancelled) setItems(data.items ?? [])
+      },
+      () => undefined,
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [status, session])
+
+  if (!session) return null
+  const compatible = items.filter((item) =>
+    canOverlayReference(session, { systemKey: item.systemKey, analysisType: item.analysisType }),
+  )
+  if (!compatible.length && !reference.session) return null
+
+  return (
+    <>
+      <span className="micro">Reference overlay</span>
+      <div className="field">
+        <label htmlFor="viewReference">Saved session</label>
+        <select
+          id="viewReference"
+          value={reference.filePath}
+          disabled={reference.busy}
+          onChange={(e) => {
+            const filePath = e.target.value
+            if (!filePath) {
+              reference.clear()
+              return
+            }
+            const item = compatible.find((entry) => entry.filePath === filePath)
+            if (item) void reference.activate(item)
+          }}
+        >
+          <option value="">Off</option>
+          {compatible.map((item) => (
+            <option key={item.filePath} value={item.filePath}>
+              {item.name}
+            </option>
+          ))}
+          {reference.filePath && !compatible.some((item) => item.filePath === reference.filePath) && (
+            <option value={reference.filePath}>{reference.label}</option>
+          )}
+        </select>
+      </div>
+      {reference.session && (
+        <span className="set-note">
+          “{reference.label}” renders behind the plot at low opacity{reference.busy ? ' (loading…)' : ''}.
+        </span>
+      )}
+    </>
   )
 }
 
@@ -170,6 +244,8 @@ export function ViewTab() {
           <Toggle label="Unstable branches" checked={controls.showUnstable} onChange={(v) => controls.set({ showUnstable: v })} />
         </>
       )}
+
+      {(isOverlay || session.analysisType === 'brute_force') && <ReferenceControl />}
 
       <span className="micro">Style</span>
       <NumberControl label="Point size" value={controls.pointSize} min={0.5} max={14} onCommit={(v) => controls.set({ pointSize: v })} />

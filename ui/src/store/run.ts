@@ -3,6 +3,7 @@ import { getActiveProgress, postAbort, postRun } from '../api/client'
 import type { RunRequest, SessionPayload } from '../api/types'
 import type { BranchLike } from '../plot/branch-visibility-utils'
 import { useBranchViewStore } from './branch-view'
+import { analysisLabel } from './catalog'
 import { useUiStore } from './ui'
 
 /** Keep the branch-visibility state coherent with the session that just
@@ -96,7 +97,7 @@ export const useRunStore = create<RunState>((set, get) => ({
   run: async (request) => {
     if (get().phase !== 'idle') return
     const toast = useUiStore.getState().toast
-    get().addLog(`Starting ${request.analysisType} analysis…`)
+    get().addLog(`Starting ${analysisLabel(request.analysisType)} run…`)
     set({ phase: 'running', runError: null, progressLabel: null, progressTail: [], elapsedMs: 0 })
 
     const startedAt = Date.now()
@@ -143,10 +144,10 @@ export const useRunStore = create<RunState>((set, get) => ({
       })
       const cacheSuffix = session.cacheHit ? ' (cached)' : ''
       get().addLog(
-        `Analysis complete: ${session.analysisType} for ${session.systemLabel ?? session.systemKey} in ${formatDurationMs(durationMs)}${cacheSuffix}.`,
+        `Analysis complete: ${analysisLabel(session.analysisType)} for ${session.systemLabel ?? session.systemKey} in ${formatDurationMs(durationMs)}${cacheSuffix}.`,
         'success',
       )
-      toast(`${session.analysisType} complete in ${formatDurationMs(durationMs)}${cacheSuffix}`)
+      toast(`${analysisLabel(session.analysisType)} complete in ${formatDurationMs(durationMs)}${cacheSuffix}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       set({

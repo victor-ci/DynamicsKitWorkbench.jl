@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { getSessions, postDeleteSession, postLoadSession, postSaveSession } from '../api/client'
 import type { SessionListItem } from '../api/types'
-import { useCatalogStore } from '../store/catalog'
+import { analysisLabel, useCatalogStore } from '../store/catalog'
 import { useRunStore } from '../store/run'
 import { adoptSession, plotControlsSnapshot } from '../store/session-actions'
 import { useUiStore } from '../store/ui'
@@ -177,7 +177,7 @@ export function SessionsPage() {
                     <b>{item.name}</b>
                   </td>
                   <td>{item.systemLabel ?? item.systemKey ?? '—'}</td>
-                  <td>{item.analysisType ?? '—'}</td>
+                  <td>{item.analysisType ? analysisLabel(item.analysisType) : '—'}</td>
                   <td className="num" style={{ textAlign: 'right' }}>
                     {item.historyLength !== undefined ? item.historyLength + 1 : '—'}
                   </td>

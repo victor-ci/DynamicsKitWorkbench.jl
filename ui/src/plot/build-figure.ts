@@ -211,9 +211,11 @@ function overlayTraceColor(
 /** Coalesce snapshot branch traces per (layer, branchId, phase, stability),
  * joining gap-separated segments with NaN — the legacy trace-count guard that
  * keeps refined atlas sessions responsive. */
+const LAYER_SUFFIX: Record<string, string> = { current: '', preview: ' · preview', reference: ' · reference' }
+
 function overlaySnapshotTraces(
   snapshot: SnapshotPlotSpec,
-  layer: 'current' | 'preview',
+  layer: 'current' | 'preview' | 'reference',
   opacity: number,
   legendKeys: Set<string>,
   controls: PlotControlsState,
@@ -242,7 +244,7 @@ function overlaySnapshotTraces(
       continue
     }
     const { color, legendValue } = overlayTraceColor(trace, controls.colorBy, registry)
-    const name = `${legendValue}${controls.colorBy === 'period' && stability === 'unstable' ? ' (unstable)' : ''}${layer === 'preview' ? ' · preview' : ''}`
+    const name = `${legendValue}${controls.colorBy === 'period' && stability === 'unstable' ? ' (unstable)' : ''}${LAYER_SUFFIX[layer] ?? ''}`
     const legendKey = `${layer}:${legendValue}:${controls.colorBy === 'period' ? stability : ''}`
     const showLegend = !legendKeys.has(legendKey)
     if (showLegend) legendKeys.add(legendKey)
@@ -385,6 +387,11 @@ function buildOverlay(
 
   const showPreview = !!spec.previewSnapshot && controls.showPreview
   const legendKeys = new Set<string>()
+  if (options.referenceSnapshot) {
+    traces.push(
+      ...overlaySnapshotTraces(options.referenceSnapshot, 'reference', 0.42, legendKeys, controls, xProp, yProp, registry, branchView),
+    )
+  }
   if (spec.currentSnapshot && controls.showCurrent) {
     traces.push(
       ...overlaySnapshotTraces(
@@ -430,6 +437,7 @@ function buildScatter(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   options: FigureBuildOptions,
+  branchView: BranchViewState,
 ): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
@@ -471,6 +479,21 @@ function buildScatter(
         hovertemplate: '%{x:.5f}, %{y:.5f}<extra></extra>',
         showlegend: true,
       })
+      if (options.referenceSnapshot) {
+        traces.push(
+          ...overlaySnapshotTraces(
+            options.referenceSnapshot,
+            'reference',
+            0.42,
+            new Set<string>(),
+            controls,
+            'param',
+            'x1',
+            createPaletteRegistry(),
+            branchView,
+          ),
+        )
+      }
       return {
         traces,
         layout,
@@ -833,6 +856,8 @@ export interface FigureBuildOptions {
   view?: { x: [number, number] | null; y: [number, number] | null }
   /** Detail target for the viewport-LOD cloud. */
   cloudTarget?: number
+  /** Saved-session snapshot rendered behind the plot at low opacity. */
+  referenceSnapshot?: SnapshotPlotSpec | null
 }
 
 /** Dashed rectangle marking the staged refinement selection. Unbounded y
@@ -884,7 +909,7 @@ function buildFigureForKind(
     case 'overlay':
       return buildOverlay(spec, session, theme, controls, branchView, options)
     case 'scatter':
-      return buildScatter(spec, session, theme, controls, options)
+      return buildScatter(spec, session, theme, controls, options, branchView)
     case 'heatmap':
       return buildHeatmap(spec, session, theme, controls)
     case 'phase_portrait':

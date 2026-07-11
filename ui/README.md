@@ -147,6 +147,13 @@ descriptive (snapshot, coverage, view) while point/cell counts, LOD state,
 and decimation notes live in the bottom status strip alongside run timing
 and server status.
 
-Next phases: overlay reference.
+Reference overlay: a compatible saved session (same system, branch-producing
+analysis) renders behind the current overlay or brute-force plot at low
+opacity with "· reference" legend entries — selected from the View tab's
+Reference overlay control, fed by the sessions listing (replacing the legacy
+in-memory session archive). Compatibility is the ported
+canOverlayArchivedSession matrix, restricted to candidates that actually
+carry branches.
+
 
 

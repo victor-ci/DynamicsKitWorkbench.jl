@@ -12,6 +12,7 @@ import {
   type ExportTheme,
 } from '../plot/export-figure'
 import { useBranchViewStore } from '../store/branch-view'
+import { analysisLabel } from '../store/catalog'
 import { usePlotControlsStore } from '../store/plot-controls'
 import { useRunStore } from '../store/run'
 import { useUiStore } from '../store/ui'
@@ -95,7 +96,7 @@ export function ExportModal() {
     if (open && session) {
       setOptions((o) => ({
         ...o,
-        title: o.title || `${session.systemLabel ?? session.systemKey} — ${session.analysisType}`,
+        title: o.title || `${session.systemLabel ?? session.systemKey} — ${analysisLabel(session.analysisType)}`,
       }))
     }
     if (!open) {

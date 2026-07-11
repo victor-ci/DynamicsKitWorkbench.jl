@@ -48,5 +48,15 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
 
 export const selectedAnalysis = (s: CatalogState): AnalysisSpec | undefined =>
   s.analyses.find((a) => a.id === s.selectedAnalysisId)
+
+/** Human-readable label for an analysis id ("phase_portrait" → "Phase
+ * portrait"), preferring the catalog's label when the server is reachable. */
+export function analysisLabel(analysisTypeId: string | undefined | null): string {
+  if (!analysisTypeId) return ''
+  const spec = useCatalogStore.getState().analyses.find((a) => a.id === analysisTypeId)
+  if (spec?.label) return spec.label
+  const words = analysisTypeId.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
 export const selectedSystem = (s: CatalogState): SystemSpec | undefined =>
   s.systems.find((sys) => sys.id === s.selectedSystemId)

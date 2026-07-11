@@ -9,9 +9,11 @@ import {
   CLOUD_GREY,
   type CloudLODSource,
 } from '../plot/cloud-lod'
+import { canOverlayReference } from '../plot/overlay-reference'
 import { clickSelection, rangeSelection } from '../plot/selection-utils'
 import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
+import { useReferenceStore } from '../store/reference'
 import { useRefineStore } from '../store/refine'
 import { useRunStore } from '../store/run'
 
@@ -72,6 +74,12 @@ interface PlotSurfaceProps {
 
 export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const hostRef = useRef<PlotlyEventHost>(null)
+  // The meta callback is intentionally NOT an effect dependency: an unstable
+  // (inline) callback would re-run the figure effect, whose onMeta call
+  // re-renders the parent and mints another callback — an infinite rebuild
+  // loop on large plots. The ref always holds the latest callback instead.
+  const onMetaRef = useRef(onMeta)
+  onMetaRef.current = onMeta
   const handlersAttached = useRef(false)
   const sessionIdRef = useRef<string | null>(null)
   // Viewport-LOD state: the full cloud source, the cloud's trace index in the
@@ -84,6 +92,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controls = usePlotControlsStore()
   const branchView = useBranchViewStore()
+  const referenceSession = useReferenceStore((s) => s.session)
   const refineMode = useRefineStore((s) => s.mode)
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
@@ -115,14 +124,22 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         viewRef.current = { x: null, y: null }
       }
       const supportsRefinement = !!session.supportsRefinement
+      const referencePlot = referenceSession?.plot as
+        | { kind?: string; currentSnapshot?: unknown }
+        | undefined
+      const referenceSnapshot =
+        referenceSession && canOverlayReference(session, referenceSession) && referencePlot?.kind === 'overlay'
+          ? (referencePlot.currentSnapshot as import('../plot/types').SnapshotPlotSpec | null)
+          : null
       const figure = buildPlotFigure(session, readThemeColors(host), controls, branchView, {
         selection: supportsRefinement ? refineSelection : null,
         selectDrag: supportsRefinement && (refineMode === 'box' || refineMode === 'range'),
         view: viewRef.current,
         cloudTarget: controls.cloudLodTarget,
+        referenceSnapshot,
       })
       if (!figure) {
-        onMeta?.({
+        onMetaRef.current?.({
           subtitle: 'This analysis returned a plot payload the renderer does not recognize yet.',
           telemetry: '',
         })
@@ -139,7 +156,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
               cloudSourceRef.current.xFull.length,
             )
           : ''
-      onMeta?.({
+      onMetaRef.current?.({
         subtitle: figure.subtitle,
         telemetry: [figure.telemetry, cloudNote].filter(Boolean).join(' · '),
       })
@@ -212,7 +229,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
                 [cloudIndexRef.current],
               ),
             )
-            onMeta?.({
+            onMetaRef.current?.({
               subtitle: '',
               telemetry: [
                 baseTelemetryRef.current,
@@ -228,7 +245,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, onMeta, controls, branchView, refineMode, refineSelection, clickWidth])
+  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import { startAnalysisRun } from '../store/run-action'
@@ -45,6 +45,18 @@ export function WorkbenchPage() {
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
   const [plotMeta, setPlotMeta] = useState<PlotMeta>({ subtitle: '', telemetry: '' })
+  const onPlotMeta = useCallback(
+    (meta: PlotMeta) =>
+      setPlotMeta((prev) => {
+        const next = {
+          subtitle: meta.subtitle || prev.subtitle,
+          telemetry: meta.telemetry,
+        }
+        // No-op guard: identical meta must not trigger a re-render.
+        return next.subtitle === prev.subtitle && next.telemetry === prev.telemetry ? prev : next
+      }),
+    [],
+  )
 
   // (Re)initialize the run config whenever the selected system changes.
   useEffect(() => {
@@ -205,7 +217,7 @@ export function WorkbenchPage() {
           </button>
           <span className="plot-title">
             {session
-              ? `${session.analysisType} — ${session.systemLabel ?? session.systemKey}`
+              ? `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`
               : analysis && system
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}
@@ -226,15 +238,7 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            <PlotSurface
-              session={session}
-              onMeta={(meta) =>
-                setPlotMeta((prev) => ({
-                  subtitle: meta.subtitle || prev.subtitle,
-                  telemetry: meta.telemetry,
-                }))
-              }
-            />
+            <PlotSurface session={session} onMeta={onPlotMeta} />
           ) : (
             <div className="empty-state">
               <IconPlot />
