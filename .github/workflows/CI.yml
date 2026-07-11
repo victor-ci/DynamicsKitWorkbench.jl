@@ -30,14 +30,14 @@ jobs:
     env:
       JULIA_PKG_USE_CLI_GIT: 'true'
     steps:
-      - uses: actions/checkout@v4
-      - uses: webfactory/ssh-agent@v0.9.0
+      - uses: actions/checkout@v7
+      - uses: webfactory/ssh-agent@v0.10.0
         with:
           ssh-private-key: ${{ secrets.DYNAMICSKIT_DEPLOY_KEY }}
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
@@ -54,12 +54,13 @@ jobs:
     name: Frontend (verify:ui)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
-      - run: npm ci
-      # Type-check, lint, unit-test, rebuild the bundle, and fail if the committed
-      # src/assets/app.js is stale relative to src/frontend/app.ts.
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci
+      # Type-check, unit-test, rebuild the app, and fail if the committed
+      # src/assets build is stale relative to ui/.
       - run: npm run verify:ui:ci
