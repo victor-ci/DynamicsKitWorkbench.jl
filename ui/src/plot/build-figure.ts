@@ -1,9 +1,9 @@
-/** Build Plotly traces + layout from a session's plot payload. The trace
- * construction mirrors the legacy renderPlot's default presentation: color by
- * period, both stabilities visible, brute-force cloud on, NaN-coalesced
- * branch groups per (layer, branchId, phase, stability). The View-tab
- * controls (properties, styling, filters, small multiples) layer on in a
- * later phase. */
+/** Build Plotly traces + layout from a session's plot payload, shaped by the
+ * View-tab controls. The trace construction mirrors the legacy renderPlot:
+ * color-by modes, layer/stability toggles, property switching against the
+ * payload's availableProperties, NaN-coalesced branch groups per
+ * (layer, branchId, phase, stability), and the discrete period heatmap
+ * colorscale with the optional Lyapunov views. */
 import type { SessionPayload } from '../api/types'
 import type {
   HeatmapPlotSpec,
@@ -14,9 +14,17 @@ import type {
   SnapshotPlotSpec,
   SpectrumPlotSpec,
 } from './types'
+import type { PlotControlsState } from '../store/plot-controls'
 import { forEachSampledIndex } from './decimation'
-import { categoricalColor, createPaletteRegistry, periodColor, periodHeatmapColor } from './color-utils'
-import { resolveHeatmapView } from './heatmap-utils'
+import {
+  categoricalColor,
+  createPaletteRegistry,
+  periodColor,
+  periodHeatmapColor,
+  type PaletteRegistry,
+} from './color-utils'
+import { resolveHeatmapView, sampleHeatmapGridForContours } from './heatmap-utils'
+import { plotPropertyLabel } from './plot-property-utils'
 import { normalizeSpecialPointTypeKey, specialPointStyle } from './special-points'
 import { traceNumericArray } from './trace-data'
 
@@ -37,17 +45,42 @@ const CLOUD_CAP = 150_000
 const SERIES_CAP = 150_000
 
 const CLOUD_GREY = 'rgba(148, 163, 184, 0.55)'
+const STABLE_COLOR = '#60a5fa'
+const UNSTABLE_COLOR = '#f87171'
 
-function baseLayout(spec: PlotSpec, session: SessionPayload, theme: PlotThemeColors) {
+/** Fall back to a default when the chosen property isn't served by this
+ * payload, so a stale View-tab choice never blanks the plot. */
+function resolveProperty(requested: string, available: string[], fallback: string): string {
+  if (requested && available.includes(requested)) return requested
+  return fallback
+}
+
+function baseLayout(
+  spec: PlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+) {
   const layout = spec.layout ?? {}
   return {
     margin: { l: 58, r: 18, t: 28, b: 46 },
-    xaxis: { title: { text: layout.xTitle ?? 'x' }, gridcolor: theme.grid, zeroline: false },
-    yaxis: { title: { text: layout.yTitle ?? 'y' }, gridcolor: theme.grid, zeroline: false },
+    xaxis: {
+      title: { text: layout.xTitle ?? 'x' },
+      gridcolor: theme.grid,
+      zeroline: false,
+      type: controls.logX ? 'log' : undefined,
+    },
+    yaxis: {
+      title: { text: layout.yTitle ?? 'y' },
+      gridcolor: theme.grid,
+      zeroline: false,
+      type: controls.logY ? 'log' : undefined,
+    },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
     font: { color: theme.font, size: 12 },
     hovermode: 'closest',
+    showlegend: controls.showLegend,
     legend: { orientation: 'h', x: 0, y: 1, yanchor: 'bottom', bgcolor: 'rgba(0,0,0,0)', borderwidth: 0 },
     // Preserves zoom/pan across re-renders of the same session; resets on a
     // new session id (the idiomatic replacement for the legacy plotViews map).
@@ -89,7 +122,7 @@ function periodHeatmapTicks(maxPeriod: number, zeroLabel = '0 / chaotic') {
   }
 }
 
-function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined) {
+function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey: string, yKey: string) {
   const points = snapshot?.specialPoints ?? []
   if (!points.length) return []
   const groups = new Map<
@@ -97,8 +130,8 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined) {
     { x: number[]; y: number[]; periods: number[]; style: ReturnType<typeof specialPointStyle> }
   >()
   for (const sp of points) {
-    const x = Number(sp.param)
-    const y = Number(sp.x1)
+    const x = Number(sp[xKey])
+    const y = Number(sp[yKey])
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue
     const type = String(sp.type ?? '')
     const typeKey = normalizeSpecialPointTypeKey(type)
@@ -141,6 +174,29 @@ interface OverlayGroup {
   showLegend: boolean
 }
 
+function overlayTraceColor(
+  trace: { period?: number; stability?: string; branchId?: string },
+  colorBy: string,
+  registry: PaletteRegistry,
+): { color: string; legendValue: string } {
+  if (colorBy === 'stability') {
+    const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
+    return {
+      color: stability === 'unstable' ? UNSTABLE_COLOR : STABLE_COLOR,
+      legendValue: stability,
+    }
+  }
+  if (colorBy === 'branchId') {
+    const branchId = String(trace.branchId ?? 'branch')
+    return {
+      color: categoricalColor(branchId, registry),
+      legendValue: `branch ${branchId.slice(0, 8)}`,
+    }
+  }
+  const period = Number(trace.period) || 0
+  return { color: periodColor(period), legendValue: `P${period}` }
+}
+
 /** Coalesce snapshot branch traces per (layer, branchId, phase, stability),
  * joining gap-separated segments with NaN — the legacy trace-count guard that
  * keeps refined atlas sessions responsive. */
@@ -149,14 +205,20 @@ function overlaySnapshotTraces(
   layer: 'current' | 'preview',
   opacity: number,
   legendKeys: Set<string>,
+  controls: PlotControlsState,
+  xProp: string,
+  yProp: string,
+  registry: PaletteRegistry,
 ) {
   const groups = new Map<string, OverlayGroup>()
   for (const trace of snapshot.traces ?? []) {
-    const xValues = traceNumericArray(snapshot, trace, 'param')
-    const yValues = traceNumericArray(snapshot, trace, 'x1')
+    const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
+    if (stability === 'stable' && !controls.showStable) continue
+    if (stability === 'unstable' && !controls.showUnstable) continue
+    const xValues = traceNumericArray(snapshot, trace, xProp)
+    const yValues = traceNumericArray(snapshot, trace, yProp)
     if (!xValues.length || !yValues.length) continue
     const period = Number(trace.period) || 0
-    const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
     const groupKey = `${layer}::${trace.branchId}::${trace.phase}::${stability}`
     const existing = groups.get(groupKey)
     if (existing) {
@@ -166,8 +228,9 @@ function overlaySnapshotTraces(
       existing.y.push(...yValues)
       continue
     }
-    const name = `P${period}${stability === 'unstable' ? ' (unstable)' : ''}${layer === 'preview' ? ' · preview' : ''}`
-    const legendKey = `${layer}:P${period}:${stability}`
+    const { color, legendValue } = overlayTraceColor(trace, controls.colorBy, registry)
+    const name = `${legendValue}${controls.colorBy === 'period' && stability === 'unstable' ? ' (unstable)' : ''}${layer === 'preview' ? ' · preview' : ''}`
+    const legendKey = `${layer}:${legendValue}:${controls.colorBy === 'period' ? stability : ''}`
     const showLegend = !legendKeys.has(legendKey)
     if (showLegend) legendKeys.add(legendKey)
     groups.set(groupKey, {
@@ -176,7 +239,7 @@ function overlaySnapshotTraces(
       period,
       stability,
       name,
-      color: periodColor(period),
+      color,
       opacity,
       legendKey,
       showLegend,
@@ -190,12 +253,12 @@ function overlaySnapshotTraces(
     name: group.name,
     line: {
       color: group.color,
-      width: 2 + (group.stability === 'unstable' ? 0.4 : 0),
+      width: controls.lineWidth + (group.stability === 'unstable' ? 0.4 : 0),
       // Thicker dash pattern keeps unstable branches legible across the wide
       // point spacing of smooth continuations (legacy longdashdot choice).
       dash: group.stability === 'unstable' ? 'longdashdot' : 'solid',
     },
-    marker: { color: group.color, size: 3.5, opacity: group.opacity },
+    marker: { color: group.color, size: controls.pointSize, opacity: group.opacity },
     opacity: group.opacity,
     legendgroup: group.legendKey,
     showlegend: group.showLegend,
@@ -203,49 +266,97 @@ function overlaySnapshotTraces(
   }))
 }
 
-function buildOverlay(spec: OverlayPlotSpec, session: SessionPayload, theme: PlotThemeColors): PlotFigure {
+/** Properties a payload can drive the X/Y selects with. */
+export function plotAvailableProperties(session: SessionPayload): string[] {
+  const spec = session.plot as PlotSpec | undefined
+  if (!spec || typeof spec !== 'object' || !('kind' in spec)) return []
+  if (spec.kind === 'overlay') {
+    const props = (spec.currentSnapshot?.availableProperties as string[] | undefined) ?? []
+    return props.length ? props : ['param', 'x1']
+  }
+  if (spec.kind === 'scatter') {
+    return ((spec as ScatterPlotSpec).availableProperties as string[] | undefined) ?? []
+  }
+  if (spec.kind === 'phase_portrait') {
+    const labels = (spec as PhasePlotSpec).stateLabels ?? []
+    return labels.length >= 3 ? [] : ['t', ...labels]
+  }
+  return []
+}
+
+function buildOverlay(
+  spec: OverlayPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
+  const available = plotAvailableProperties(session)
+  const xProp = resolveProperty(controls.xProperty, available, 'param')
+  const yProp = resolveProperty(controls.yProperty, available, 'x1')
+  const registry = createPaletteRegistry()
 
-  const cloudX = spec.bruteForce?.x ?? []
-  const cloudY = spec.bruteForce?.y ?? []
-  if (cloudX.length && cloudY.length) {
-    const periods = Array.isArray(spec.bruteForce?.pointData?.period)
-      ? (spec.bruteForce!.pointData!.period as number[])
-      : null
-    const cloud = sampleXY(cloudX, cloudY, CLOUD_CAP, periods)
-    // Color the cloud by per-point period so the encoding matches the branch
-    // overlays (the legacy colorBy=period default); chaotic points stay grey.
-    const colors = cloud.extra
-      ? cloud.extra.map((p) => (Number(p) >= 1 ? periodColor(p) : CLOUD_GREY))
-      : CLOUD_GREY
-    traces.push({
-      type: 'scattergl',
-      mode: 'markers',
-      x: cloud.x,
-      y: cloud.y,
-      name: 'Brute force',
-      marker: { color: colors, size: 2.2, opacity: 0.5 },
-      customdata: cloud.extra ?? undefined,
-      hovertemplate: cloud.extra
-        ? '%{x:.5f}, %{y:.5f}<br>P%{customdata}<extra>Brute force</extra>'
-        : '%{x:.5f}, %{y:.5f}<extra>Brute force</extra>',
-      showlegend: true,
-    })
-    if (cloud.x.length < cloud.total) {
-      notes.push(`cloud ${cloud.x.length.toLocaleString()}/${cloud.total.toLocaleString()} pts`)
+  if (controls.showBruteForce) {
+    const pointData = spec.bruteForce?.pointData ?? {}
+    const cloudX = Array.isArray(pointData[xProp])
+      ? (pointData[xProp] as number[])
+      : (spec.bruteForce?.x ?? [])
+    const cloudY = Array.isArray(pointData[yProp])
+      ? (pointData[yProp] as number[])
+      : (spec.bruteForce?.y ?? [])
+    if (cloudX.length && cloudY.length) {
+      const periods = Array.isArray(pointData.period) ? (pointData.period as number[]) : null
+      const cloud = sampleXY(cloudX, cloudY, CLOUD_CAP, periods)
+      // Color the cloud by per-point period when the branches are also
+      // period-colored, so the encoding matches; chaotic points stay grey.
+      const colorByPeriod = controls.colorBy === 'period' && !!cloud.extra
+      const colors = colorByPeriod
+        ? cloud.extra!.map((p) => (Number(p) >= 1 ? periodColor(p) : CLOUD_GREY))
+        : CLOUD_GREY
+      traces.push({
+        type: 'scattergl',
+        mode: 'markers',
+        x: cloud.x,
+        y: cloud.y,
+        name: 'Brute force',
+        marker: { color: colors, size: 2.2, opacity: controls.bruteForceOpacity },
+        customdata: colorByPeriod ? cloud.extra : undefined,
+        hovertemplate: colorByPeriod
+          ? '%{x:.5f}, %{y:.5f}<br>P%{customdata}<extra>Brute force</extra>'
+          : '%{x:.5f}, %{y:.5f}<extra>Brute force</extra>',
+        showlegend: true,
+      })
+      if (cloud.x.length < cloud.total) {
+        notes.push(`cloud ${cloud.x.length.toLocaleString()}/${cloud.total.toLocaleString()} pts`)
+      }
     }
   }
 
-  const showPreview = !!spec.previewSnapshot
+  const showPreview = !!spec.previewSnapshot && controls.showPreview
   const legendKeys = new Set<string>()
-  if (spec.currentSnapshot) {
-    traces.push(...overlaySnapshotTraces(spec.currentSnapshot, 'current', showPreview ? 0.35 : 0.96, legendKeys))
+  if (spec.currentSnapshot && controls.showCurrent) {
+    traces.push(
+      ...overlaySnapshotTraces(
+        spec.currentSnapshot,
+        'current',
+        showPreview ? 0.35 : 0.96,
+        legendKeys,
+        controls,
+        xProp,
+        yProp,
+        registry,
+      ),
+    )
   }
-  if (spec.previewSnapshot) {
-    traces.push(...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys))
+  if (spec.previewSnapshot && controls.showPreview) {
+    traces.push(
+      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry),
+    )
   }
-  traces.push(...specialPointTraces(spec.currentSnapshot))
+  if (controls.showCurrent) {
+    traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp))
+  }
 
   let subtitle = showPreview
     ? `Previewing refined snapshot: ${spec.previewSnapshot?.label ?? ''}`
@@ -256,12 +367,54 @@ function buildOverlay(spec: OverlayPlotSpec, session: SessionPayload, theme: Plo
   }
   if (notes.length) subtitle += ` · Decimated ${notes.join(', ')}`
 
-  return { traces, layout: baseLayout(spec, session, theme), subtitle }
+  const layout = baseLayout(spec, session, theme, controls)
+  if (xProp !== 'param') (layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
+  if (yProp !== 'x1') (layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
+  return { traces, layout, subtitle }
 }
 
-function buildScatter(spec: ScatterPlotSpec, session: SessionPayload, theme: PlotThemeColors): PlotFigure {
+function buildScatter(
+  spec: ScatterPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
+  const available = plotAvailableProperties(session)
+  const pointData = spec.pointData ?? {}
+  const layout = baseLayout(spec, session, theme, controls)
+
+  // Property overrides rebuild from pointData (the legacy scatter path);
+  // otherwise the server's pre-shaped series render as-is.
+  const xOverride = resolveProperty(controls.xProperty, available, '')
+  const yOverride = resolveProperty(controls.yProperty, available, '')
+  if ((xOverride || yOverride) && Object.keys(pointData).length) {
+    const xProp = xOverride || available[0] || 'param'
+    const yProp = yOverride || available[1] || available[0] || 'param'
+    const xValues = Array.isArray(pointData[xProp]) ? (pointData[xProp] as number[]) : []
+    const yValues = Array.isArray(pointData[yProp]) ? (pointData[yProp] as number[]) : []
+    const sampled = sampleXY(xValues, yValues, SERIES_CAP)
+    const dense = sampled.total > 5_000
+    traces.push({
+      type: 'scattergl',
+      mode: 'markers',
+      x: sampled.x,
+      y: sampled.y,
+      name: `${plotPropertyLabel(yProp)} vs ${plotPropertyLabel(xProp)}`,
+      marker: { color: dense ? CLOUD_GREY : STABLE_COLOR, size: dense ? 2.4 : controls.pointSize + 1.8, opacity: dense ? 0.55 : 0.9 },
+      hovertemplate: '%{x:.5f}, %{y:.5f}<extra></extra>',
+      showlegend: true,
+    })
+    ;(layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
+    ;(layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
+    let subtitle = `${sampled.total.toLocaleString()} points · ${plotPropertyLabel(yProp)} vs ${plotPropertyLabel(xProp)}.`
+    if (sampled.x.length < sampled.total) {
+      subtitle += ` Rendered ${sampled.x.length.toLocaleString()}.`
+    }
+    return { traces, layout, subtitle }
+  }
+
   let totalPoints = 0
   for (const [index, series] of (spec.series ?? []).entries()) {
     const sampled = sampleXY(series.x ?? [], series.y ?? [], SERIES_CAP)
@@ -278,7 +431,7 @@ function buildScatter(spec: ScatterPlotSpec, session: SessionPayload, theme: Plo
       name: series.name ?? `Series ${index + 1}`,
       marker: {
         color: series.markerColor ?? (dense ? CLOUD_GREY : periodColor(index + 1)),
-        size: dense ? 2.4 : 5,
+        size: dense ? 2.4 : controls.pointSize + 1.8,
         opacity: dense ? 0.55 : 0.9,
       },
       hovertemplate: `${series.name ?? ''}<br>%{x:.5f}, %{y:.5f}<extra></extra>`,
@@ -287,13 +440,23 @@ function buildScatter(spec: ScatterPlotSpec, session: SessionPayload, theme: Plo
   }
   let subtitle = `${totalPoints.toLocaleString()} points across ${(spec.series ?? []).length} series.`
   if (notes.length) subtitle += ` Decimated ${notes.join(', ')}.`
-  return { traces, layout: baseLayout(spec, session, theme), subtitle }
+  return { traces, layout, subtitle }
 }
 
-function buildHeatmap(spec: HeatmapPlotSpec, session: SessionPayload, theme: PlotThemeColors): PlotFigure {
-  // The Lyapunov field's z IS the exponent grid, so it defaults to the
-  // diverging Lyapunov view; other heatmaps default to the period view.
-  const requestedView = session.analysisType === 'lyapunov_field' ? 'lyapunov' : 'period'
+function buildHeatmap(
+  spec: HeatmapPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
+  // The Lyapunov field's z IS the exponent grid, so 'auto' resolves to the
+  // diverging Lyapunov view there; other heatmaps default to the period view.
+  const requestedView =
+    controls.heatmapView === 'auto'
+      ? session.analysisType === 'lyapunov_field'
+        ? 'lyapunov'
+        : 'period'
+      : controls.heatmapView
   const view = resolveHeatmapView(
     { x: spec.x, z: spec.z ?? [], maxPeriod: spec.maxPeriod, lyapunovLayer: spec.lyapunovLayer ?? null },
     requestedView,
@@ -315,13 +478,30 @@ function buildHeatmap(spec: HeatmapPlotSpec, session: SessionPayload, theme: Plo
       zmid: view.isLyapunovView ? 0 : undefined,
       colorscale: view.isLyapunovView ? 'RdBu' : periodHeatmapColorscale(view.maxPeriod),
       colorbar: {
-        title: { text: spec.colorbarTitle ?? '' },
+        title: { text: view.isLyapunovView ? (spec.lyapunovLayer?.colorbarTitle ?? spec.colorbarTitle ?? '') : (spec.colorbarTitle ?? '') },
         tickfont: { color: theme.font },
         ...tickConfig,
       },
       hovertemplate: view.hoverTemplate,
     },
   ]
+  if (view.showZeroContour && spec.lyapunovLayer) {
+    // Contour tracing over huge grids is slow, so the zero-exponent contour
+    // uses the evenly sampled grid (the legacy sampleHeatmapGridForContours cap).
+    const grid = sampleHeatmapGridForContours(spec.x ?? [], spec.y ?? [], view.zValues)
+    traces.push({
+      type: 'contour',
+      x: grid.x,
+      y: grid.y,
+      z: grid.z,
+      contours: { start: 0, end: 0, size: 1, coloring: 'none' },
+      line: { color: '#111827', width: 2.2 },
+      hoverinfo: 'skip',
+      showscale: false,
+      name: spec.lyapunovLayer.zeroContourLabel ?? 'Zero exponent',
+      showlegend: true,
+    })
+  }
   for (const [index, curve] of (spec.curveOverlays ?? []).entries()) {
     traces.push({
       type: 'scattergl',
@@ -331,7 +511,7 @@ function buildHeatmap(spec: HeatmapPlotSpec, session: SessionPayload, theme: Plo
       name: curve.name ?? `Curve ${index + 1}`,
       line: {
         color: curve.lineColor ?? periodColor(curve.period ?? index + 1),
-        width: 1.9,
+        width: controls.lineWidth,
         dash: curve.lineDash ?? 'solid',
       },
       hovertemplate: `${curve.name ?? `Curve ${index + 1}`}<br>%{x:.5f}, %{y:.5f}<extra>${curve.bifurcationKind ?? 'Codim-2 curve'}</extra>`,
@@ -340,23 +520,28 @@ function buildHeatmap(spec: HeatmapPlotSpec, session: SessionPayload, theme: Plo
   }
   const rows = spec.z?.length ?? 0
   const cols = spec.z?.[0]?.length ?? 0
-  const subtitle = `${cols}×${rows} grid · ${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
-  return { traces, layout: baseLayout(spec, session, theme), subtitle }
+  const subtitle = `${cols}×${rows} grid · ${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
+  return { traces, layout: baseLayout(spec, session, theme, controls), subtitle }
 }
 
-function buildPhasePortrait(spec: PhasePlotSpec, session: SessionPayload, theme: PlotThemeColors): PlotFigure {
+function buildPhasePortrait(
+  spec: PhasePlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
   const trajectory = spec.trajectory ?? {}
-  const x = trajectory.x ?? []
-  const y = trajectory.y ?? []
-  const z = trajectory.z ?? null
-  const t = trajectory.t ?? null
-  const timeColorable = !!t && t.length === x.length && x.length > 1
   const labels = spec.stateLabels ?? []
-  const is3d = !!z && z.length > 0 && labels.length >= 3
+  const is3d = !!trajectory.z && trajectory.z.length > 0 && labels.length >= 3
   const traces: Record<string, unknown>[] = []
-  const layout = baseLayout(spec, session, theme)
+  const layout = baseLayout(spec, session, theme, controls)
 
   if (is3d) {
+    const x = trajectory.x ?? []
+    const y = trajectory.y ?? []
+    const z = trajectory.z ?? []
+    const t = trajectory.t ?? null
+    const timeColorable = !!t && t.length === x.length && x.length > 1
     traces.push({
       type: 'scatter3d',
       mode: 'lines+markers',
@@ -367,7 +552,7 @@ function buildPhasePortrait(spec: PhasePlotSpec, session: SessionPayload, theme:
       line: { color: 'rgba(148, 163, 184, 0.4)', width: 1.5 },
       marker: timeColorable
         ? { color: t, colorscale: 'Viridis', size: 2, showscale: true, colorbar: { title: { text: 'Time' }, thickness: 12, len: 0.6 } }
-        : { color: '#60a5fa', size: 2 },
+        : { color: STABLE_COLOR, size: 2 },
       hovertemplate: `${labels[0]}=%{x:.4g}<br>${labels[1]}=%{y:.4g}<br>${labels[2]}=%{z:.4g}<extra>Trajectory</extra>`,
       showlegend: true,
     })
@@ -399,6 +584,14 @@ function buildPhasePortrait(spec: PhasePlotSpec, session: SessionPayload, theme:
     }
   }
 
+  const pointData = spec.pointData ?? {}
+  const available = plotAvailableProperties(session)
+  const xKey = resolveProperty(controls.xProperty, available, labels[0] ?? 'x1')
+  const yKey = resolveProperty(controls.yProperty, available, labels[1] ?? labels[0] ?? 'x1')
+  const x = Array.isArray(pointData[xKey]) ? (pointData[xKey] as number[]) : (trajectory.x ?? [])
+  const y = Array.isArray(pointData[yKey]) ? (pointData[yKey] as number[]) : (trajectory.y ?? [])
+  const t = trajectory.t ?? null
+  const timeColorable = !!t && t.length === x.length && x.length > 1
   traces.push(
     timeColorable
       ? {
@@ -411,7 +604,7 @@ function buildPhasePortrait(spec: PhasePlotSpec, session: SessionPayload, theme:
           marker: {
             color: t,
             colorscale: 'Viridis',
-            size: 3,
+            size: controls.pointSize,
             showscale: true,
             colorbar: { title: { text: 'Time' }, thickness: 12, len: 0.6 },
           },
@@ -425,33 +618,42 @@ function buildPhasePortrait(spec: PhasePlotSpec, session: SessionPayload, theme:
           x,
           y,
           name: 'Trajectory tail',
-          line: { color: '#60a5fa', width: 1.6 },
+          line: { color: STABLE_COLOR, width: controls.lineWidth },
           hovertemplate: '%{x:.5f}, %{y:.5f}<extra>Trajectory</extra>',
           showlegend: true,
         },
   )
+  // The Poincaré overlay only lines up with the default state-pair axes.
+  const canShowPoincare = xKey === (labels[0] ?? 'x1') && yKey === (labels[1] ?? 'x2')
   const px = spec.poincare?.x ?? []
   const py = spec.poincare?.y ?? []
-  if (px.length && py.length) {
+  if (canShowPoincare && px.length && py.length) {
     traces.push({
       type: 'scattergl',
       mode: 'markers',
       x: px,
       y: py,
       name: 'Poincaré crossings',
-      marker: { color: '#ef4444', size: 6 },
+      marker: { color: '#ef4444', size: Math.max(5, controls.pointSize + 1.8) },
       hovertemplate: '%{x:.5f}, %{y:.5f}<extra>Poincaré</extra>',
       showlegend: true,
     })
   }
+  ;(layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xKey) }
+  ;(layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yKey) }
   return {
     traces,
     layout,
-    subtitle: `Trajectory tail with ${px.length} Poincaré crossing${px.length === 1 ? '' : 's'}.`,
+    subtitle: `Trajectory tail with ${canShowPoincare ? px.length : 0} Poincaré crossing${px.length === 1 ? '' : 's'}.`,
   }
 }
 
-function buildSpectrum(spec: SpectrumPlotSpec, session: SessionPayload, theme: PlotThemeColors): PlotFigure {
+function buildSpectrum(
+  spec: SpectrumPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
   const runs = spec.runs ?? []
   const registry = createPaletteRegistry()
   const traces: Record<string, unknown>[] = []
@@ -483,7 +685,8 @@ function buildSpectrum(spec: SpectrumPlotSpec, session: SessionPayload, theme: P
       },
     )
   }
-  const layout = baseLayout(spec, session, theme)
+  const layout = baseLayout(spec, session, theme, controls)
+  // Log toggles apply to the FFT pane, where they matter (power spans decades).
   layout.xaxis = {
     title: { text: spec.timeTitle ?? 'Time' },
     gridcolor: theme.grid,
@@ -500,12 +703,14 @@ function buildSpectrum(spec: SpectrumPlotSpec, session: SessionPayload, theme: P
     gridcolor: theme.grid,
     zeroline: false,
     domain: [0.54, 1],
+    type: controls.logX ? 'log' : undefined,
   }
   layout.yaxis2 = {
     title: { text: spec.powerTitle ?? 'Power' },
     gridcolor: theme.grid,
     zeroline: false,
     anchor: 'x2',
+    type: controls.logY ? 'log' : undefined,
   }
   return {
     traces,
@@ -514,20 +719,24 @@ function buildSpectrum(spec: SpectrumPlotSpec, session: SessionPayload, theme: P
   }
 }
 
-export function buildPlotFigure(session: SessionPayload, theme: PlotThemeColors): PlotFigure | null {
+export function buildPlotFigure(
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure | null {
   const spec = session.plot as PlotSpec | undefined
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
   switch (spec.kind) {
     case 'overlay':
-      return buildOverlay(spec, session, theme)
+      return buildOverlay(spec, session, theme, controls)
     case 'scatter':
-      return buildScatter(spec, session, theme)
+      return buildScatter(spec, session, theme, controls)
     case 'heatmap':
-      return buildHeatmap(spec, session, theme)
+      return buildHeatmap(spec, session, theme, controls)
     case 'phase_portrait':
-      return buildPhasePortrait(spec, session, theme)
+      return buildPhasePortrait(spec, session, theme, controls)
     case 'spectrum':
-      return buildSpectrum(spec, session, theme)
+      return buildSpectrum(spec, session, theme, controls)
     default:
       return null
   }

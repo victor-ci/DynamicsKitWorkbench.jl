@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell + configure + runner + plot phase
+## Status: shell + configure + runner + plot + view-controls phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -63,6 +63,15 @@ persists across re-renders per session (`uirevision`), the figure re-themes
 live on light/dark switches, and dense clouds are sampled to a 150k cap
 (viewport LOD ports with the View-tab phase).
 
-Next phases: View-tab plot controls (properties, styling, filters, export),
-branches/refine/history tabs, sessions, cache, import/export modals.
+View tab: live plot controls wired through the figure builder — X/Y property
+switching against the payload's availableProperties (with safe fallback when
+a choice doesn't apply to the current plot), color-by period/stability/branch
+for overlays, layer toggles (cloud, current, preview, stable/unstable), log
+axes (mapped to the FFT pane for spectra), heatmap view switching
+(period/Lyapunov/zero-contour when a Lyapunov layer exists), point size, line
+width, cloud opacity, legend toggle, and reset. Defaults mirror the legacy
+resetPlotControlState.
+
+Next phases: branches/refine/history tabs, viewport cloud LOD, export
+modal + publication presets, sessions, cache, import modal.
 

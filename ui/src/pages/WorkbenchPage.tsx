@@ -7,13 +7,13 @@ import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
 import { PlotSurface } from '../components/PlotSurface'
+import { ViewTab } from '../components/inspect/ViewTab'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
 
-const TAB_PLACEHOLDER: Record<Exclude<InspectTab, 'History'>, string> = {
-  View: 'Plot mode, axis properties, styling, and export controls render here once plot rendering ports.',
+const TAB_PLACEHOLDER: Record<Exclude<InspectTab, 'History' | 'View'>, string> = {
   Branches: 'The branch table (visibility, stability, filters) ports with the analysis phase.',
   Refine: 'Selection-based refinement (stage → preview → apply) ports with the analysis phase.',
 }
@@ -318,6 +318,8 @@ export function WorkbenchPage() {
         <div className="tabpane">
           {tab === 'History' ? (
             <HistoryTab />
+          ) : tab === 'View' ? (
+            <ViewTab />
           ) : (
             <div className="empty-state" style={{ margin: '18px auto' }}>
               <span>{TAB_PLACEHOLDER[tab]}</span>
