@@ -108,5 +108,16 @@ Heatmap PNGs offer "Render on server (full grid)" (default on) through
 POST /api/runs/:id/export; SVG thins dense clouds to 80k points; a Data (CSV)
 button exports per-trace x/y rows (x,y,z for heatmaps).
 
-Next phases: viewport cloud LOD, sessions, cache, import modal.
+Sessions: named saves land in the server's session directory
+(`var/output/sessions`, overridable via
+`BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR`) with a JSON sidecar so the new
+`GET /api/sessions` endpoint lists them without opening JLD2 files. The
+Sessions page saves the active session by name (persisting the plot-control
+state in uiState), lists saved sessions with system/analysis/snapshot/size
+metadata, loads one back into the workbench (restoring catalog selection,
+the Configure panel's run config, and plot controls), deletes with a
+two-click confirm (server-side confined to the session directory), and still
+loads arbitrary .jld2 paths for parity.
+
+Next phases: viewport cloud LOD, cache, import modal, overlay reference.
 

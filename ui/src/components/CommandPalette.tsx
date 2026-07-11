@@ -48,6 +48,15 @@ export function CommandPalette() {
           else toast('Run an analysis first — there is nothing to export yet', 'warn')
         },
       },
+      {
+        id: 'save-session',
+        category: 'Session',
+        label: 'Save session…',
+        run: () => {
+          if (useRunStore.getState().session) navigate('/sessions')
+          else toast('Run an analysis first — there is nothing to save yet', 'warn')
+        },
+      },
       { id: 'go-workbench', category: 'Go to', label: 'Workbench', run: () => navigate('/') },
       { id: 'go-systems', category: 'Go to', label: 'Systems', run: () => navigate('/systems') },
       { id: 'go-sessions', category: 'Go to', label: 'Sessions', run: () => navigate('/sessions') },

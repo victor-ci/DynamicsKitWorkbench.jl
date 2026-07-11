@@ -260,5 +260,50 @@ with_temp_workbench_dirs() do _paths
         @test isempty(rebuilt.params)
         @test rebuilt.param_name == :a
     end
+
+    @testset "Named saves, listing sidecars, and guarded deletes" begin
+        # Reuses the temp-dir sandbox: the payload matches the first testset's
+        # run, so this resolves from the result cache instead of recomputing.
+        session = DynamicsKitWorkbench._run_workbench_analysis(henon_atlas_payload())
+
+        @test_throws Exception DynamicsKitWorkbench._workbench_session_path_for_name("../evil")
+        @test_throws Exception DynamicsKitWorkbench._workbench_session_path_for_name("")
+
+        named_path = DynamicsKitWorkbench._workbench_session_path_for_name("cascade sweep_v1")
+        @test dirname(named_path) == DynamicsKitWorkbench._workbench_session_dir()
+
+        DynamicsKitWorkbench._save_workbench_session(session, named_path)
+        DynamicsKitWorkbench._write_workbench_session_sidecar(session, named_path)
+        @test isfile(named_path)
+        @test isfile(DynamicsKitWorkbench._workbench_session_sidecar_path(named_path))
+
+        items = DynamicsKitWorkbench._list_workbench_sessions()
+        @test length(items) == 1
+        entry = items[1]
+        @test entry["name"] == "cascade sweep_v1"
+        @test entry["filePath"] == named_path
+        @test entry["systemKey"] == session.system_key
+        @test entry["analysisType"] == "atlas"
+        @test entry["historyLength"] == length(session.history)
+        @test entry["sizeBytes"] > 0
+
+        loaded = DynamicsKitWorkbench._load_workbench_session(entry["filePath"])
+        @test loaded.analysis_type == "atlas"
+        @test loaded.system_key == session.system_key
+
+        # Sidecars are only written inside the session directory.
+        outside_path = joinpath(_paths.root, "outside-session.jld2")
+        DynamicsKitWorkbench._save_workbench_session(session, outside_path)
+        DynamicsKitWorkbench._write_workbench_session_sidecar(session, outside_path)
+        @test !isfile(DynamicsKitWorkbench._workbench_session_sidecar_path(outside_path))
+
+        # Deletes are confined to the session directory.
+        @test_throws Exception DynamicsKitWorkbench._delete_workbench_session(outside_path)
+        @test isfile(outside_path)
+        DynamicsKitWorkbench._delete_workbench_session(named_path)
+        @test !isfile(named_path)
+        @test !isfile(DynamicsKitWorkbench._workbench_session_sidecar_path(named_path))
+        @test isempty(DynamicsKitWorkbench._list_workbench_sessions())
+    end
 end
 end

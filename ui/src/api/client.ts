@@ -63,3 +63,23 @@ export const postRestoreSnapshot = (sessionId: string, snapshotId: string) =>
     method: 'POST',
     body: JSON.stringify({ snapshotId }),
   })
+
+export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
+export const postSaveSession = (
+  sessionId: string,
+  body: { name?: string; filePath?: string; uiState?: Record<string, unknown> },
+) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/save`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+export const postLoadSession = (filePath: string) =>
+  api<{ session: import('./types').SessionPayload }>('/api/sessions/load', {
+    method: 'POST',
+    body: JSON.stringify({ filePath }),
+  })
+export const postDeleteSession = (filePath: string) =>
+  api<{ deleted: boolean; items: import('./types').SessionListItem[] }>('/api/sessions/delete', {
+    method: 'POST',
+    body: JSON.stringify({ filePath }),
+  })

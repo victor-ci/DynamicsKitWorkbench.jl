@@ -43,6 +43,13 @@ interface ConfigState {
   setAnalysisParam: (name: string, value: number) => void
   setSystemOption: (name: string, value: unknown) => void
   applyPreset: (system: SystemSpec, preset: AnalysisPreset, schema: AnalysisOptionDescriptor[]) => void
+  /** Initialize from a loaded session's stored run config (defaults + the
+   * session's values, parameter-wise analysisParams merge like presets). */
+  adoptRunConfig: (
+    system: SystemSpec,
+    runConfig: Record<string, unknown>,
+    schema: AnalysisOptionDescriptor[],
+  ) => void
 }
 
 export const useConfigStore = create<ConfigState>((set, get) => ({
@@ -75,5 +82,19 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       ...((overrides.analysisParams as Record<string, number>) ?? {}),
     }
     set({ systemId: system.id, runConfig: merged })
+  },
+  adoptRunConfig: (system, runConfig, schema) => {
+    const base = systemDefaults(system, schema)
+    const overrides = clone(runConfig ?? {})
+    const merged: Record<string, unknown> = { ...base, ...overrides }
+    merged.analysisParams = {
+      ...((base.analysisParams as Record<string, number>) ?? {}),
+      ...((overrides.analysisParams as Record<string, number>) ?? {}),
+    }
+    set({
+      systemId: system.id,
+      runConfig: merged,
+      systemOptions: constructorDefaults(system),
+    })
   },
 }))

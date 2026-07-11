@@ -44,6 +44,14 @@ function _api_handler(req::HTTP.Request)
         if req.method == "GET" && path == "/api/runs/active-progress"
             return _api_response(_workbench_active_progress())
         end
+        if req.method == "GET" && path == "/api/sessions"
+            return _api_response(Dict("items" => _list_workbench_sessions()))
+        end
+        if req.method == "POST" && path == "/api/sessions/delete"
+            payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
+            _delete_workbench_session(_as_string(get(payload, "filePath", ""), ""))
+            return _api_response(Dict("deleted" => true, "items" => _list_workbench_sessions()))
+        end
         if req.method == "POST" && path == "/api/runs/abort"
             aborted = _request_workbench_abort()
             return _api_response(Dict("requested" => aborted))
@@ -102,10 +110,15 @@ function _api_handler(req::HTTP.Request)
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "save"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             file_path = _as_string(get(payload, "filePath", ""), "")
-            isempty(file_path) && error("Provide a file path for the session save operation.")
+            if isempty(file_path)
+                name = _as_string(get(payload, "name", ""), "")
+                isempty(name) && error("Provide a session name or file path for the save operation.")
+                file_path = _workbench_session_path_for_name(name)
+            end
             session = _session_from_path(parts)
             session.ui_state = _jsonish_dict(get(payload, "uiState", session.ui_state))
             _save_workbench_session(session, file_path)
+            _write_workbench_session_sidecar(session, file_path)
             return _api_response(Dict("session" => _session_payload(session)))
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "export"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))

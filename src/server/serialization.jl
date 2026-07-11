@@ -601,6 +601,81 @@ function _save_workbench_session(session::WorkbenchSession, file_path::String)
     return file_path
 end
 
+# Named sessions live in the workbench session directory so the UI can list
+# them without asking for file paths. Names are constrained to a filesystem-
+# safe subset; arbitrary-path saves/loads remain supported for parity.
+const _WORKBENCH_SESSION_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$"
+
+function _workbench_session_path_for_name(name::AbstractString)
+    trimmed = strip(name)
+    occursin(_WORKBENCH_SESSION_NAME_RE, trimmed) ||
+        error("Session names may use letters, digits, spaces, dots, underscores, and dashes (max 80 characters).")
+    return joinpath(_workbench_session_dir(), string(trimmed, ".jld2"))
+end
+
+_workbench_session_sidecar_path(file_path::AbstractString) = string(file_path, ".meta.json")
+
+_path_inside_session_dir(file_path::AbstractString) =
+    startswith(normpath(abspath(file_path)), string(normpath(abspath(_workbench_session_dir())), '/'))
+
+"""Write the cheap-listing metadata next to a saved session so `GET
+/api/sessions` never has to open JLD2 files. Only written for files inside the
+session directory — arbitrary-path saves stay a single file."""
+function _write_workbench_session_sidecar(session::WorkbenchSession, file_path::AbstractString)
+    _path_inside_session_dir(file_path) || return nothing
+    sidecar = Dict{String, Any}(
+        "systemKey" => session.system_key,
+        "systemLabel" => session.system_label,
+        "analysisType" => session.analysis_type,
+        "historyLength" => length(session.history),
+        "savedAt" => string(Dates.now()),
+    )
+    open(_workbench_session_sidecar_path(file_path), "w") do io
+        JSON3.write(io, sidecar)
+    end
+    return nothing
+end
+
+function _list_workbench_sessions()
+    dir = _workbench_session_dir()
+    isdir(dir) || return Any[]
+    items = Any[]
+    for file in readdir(dir)
+        endswith(file, ".jld2") || continue
+        path = joinpath(dir, file)
+        info = stat(path)
+        entry = Dict{String, Any}(
+            "name" => String(first(splitext(file))),
+            "filePath" => path,
+            "sizeBytes" => info.size,
+            "modifiedAt" => string(Dates.unix2datetime(info.mtime)),
+        )
+        sidecar_path = _workbench_session_sidecar_path(path)
+        if isfile(sidecar_path)
+            try
+                meta = _plain(JSON3.read(read(sidecar_path, String)))
+                meta isa AbstractDict && merge!(entry, Dict{String, Any}(String(k) => v for (k, v) in pairs(meta)))
+            catch
+                # A corrupt sidecar degrades to file info only.
+            end
+        end
+        push!(items, entry)
+    end
+    sort!(items; by=item -> String(get(item, "modifiedAt", "")), rev=true)
+    return items
+end
+
+function _delete_workbench_session(file_path::AbstractString)
+    isempty(file_path) && error("Provide the file path of the session to delete.")
+    _path_inside_session_dir(file_path) ||
+        error("Only sessions inside the workbench session directory can be deleted.")
+    isfile(file_path) || error("No session file at '$(file_path)'.")
+    rm(file_path)
+    sidecar = _workbench_session_sidecar_path(file_path)
+    isfile(sidecar) && rm(sidecar)
+    return nothing
+end
+
 function _load_workbench_session(file_path::String)
     raw = JLD2.load(file_path, "session")
     session = _deserialize_workbench_session(raw)

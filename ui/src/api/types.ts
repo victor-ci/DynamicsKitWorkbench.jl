@@ -103,6 +103,21 @@ export interface ProgressPayload {
   tail: string[]
 }
 
+/** GET /api/sessions entries (src/server/serialization.jl sidecar metadata;
+ * files saved without a sidecar carry file info only). */
+export interface SessionListItem {
+  name: string
+  filePath: string
+  sizeBytes: number
+  modifiedAt: string
+  systemKey?: string
+  systemLabel?: string
+  analysisType?: string
+  historyLength?: number
+  savedAt?: string
+  [extra: string]: unknown
+}
+
 export interface SystemsResponse {
   items: SystemSpec[]
 }
