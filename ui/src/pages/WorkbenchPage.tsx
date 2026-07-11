@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
+import { formatDurationMs, useRunStore } from '../store/run'
+import { startAnalysisRun } from '../store/run-action'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
@@ -9,11 +11,40 @@ import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
 
-const TAB_PLACEHOLDER: Record<InspectTab, string> = {
+const TAB_PLACEHOLDER: Record<Exclude<InspectTab, 'History'>, string> = {
   View: 'Plot mode, axis properties, styling, and export controls render here once plot rendering ports.',
   Branches: 'The branch table (visibility, stability, filters) ports with the analysis phase.',
   Refine: 'Selection-based refinement (stage → preview → apply) ports with the analysis phase.',
-  History: 'Snapshots and the activity log port with the session phase.',
+}
+
+function HistoryTab() {
+  const log = useRunStore((s) => s.log)
+  const progressTail = useRunStore((s) => s.progressTail)
+  const phase = useRunStore((s) => s.phase)
+  return (
+    <>
+      {phase !== 'idle' && progressTail.length > 0 && (
+        <>
+          <span className="micro">Live log</span>
+          <div className="log">{progressTail.join('\n')}</div>
+        </>
+      )}
+      <span className="micro">Activity</span>
+      {log.length === 0 ? (
+        <div className="empty-state" style={{ margin: '18px auto' }}>
+          <span>No runs yet this session.</span>
+        </div>
+      ) : (
+        <div className="log">
+          {log.map((line, i) => (
+            <div key={i} className={`log-line ${line.tone}`}>
+              <span className="num">{line.time}</span>  {line.message}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
 }
 
 export function WorkbenchPage() {
@@ -32,14 +63,23 @@ export function WorkbenchPage() {
   const initFromSystem = useConfigStore((s) => s.initFromSystem)
   const applyPreset = useConfigStore((s) => s.applyPreset)
 
+  const runPhase = useRunStore((s) => s.phase)
+  const runError = useRunStore((s) => s.runError)
+  const setRunError = useRunStore((s) => s.setRunError)
+  const progressLabel = useRunStore((s) => s.progressLabel)
+  const elapsedMs = useRunStore((s) => s.elapsedMs)
+  const session = useRunStore((s) => s.session)
+  const lastRun = useRunStore((s) => s.lastRun)
+  const abort = useRunStore((s) => s.abort)
+
   const [tab, setTab] = useState<InspectTab>('View')
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
 
   // (Re)initialize the run config whenever the selected system changes.
   useEffect(() => {
-    if (system && system.id !== configSystemId) initFromSystem(system)
-  }, [system, configSystemId, initFromSystem])
+    if (system && system.id !== configSystemId) initFromSystem(system, optionSchema)
+  }, [system, configSystemId, initFromSystem, optionSchema])
 
   // Presets belonging to the selected system, narrowed to the selected
   // analysis when the preset declares one.
@@ -60,7 +100,7 @@ export function WorkbenchPage() {
     if (preset.analysisType && preset.analysisType !== analysis?.id) {
       selectAnalysis(preset.analysisType)
     }
-    applyPreset(system, preset)
+    applyPreset(system, preset, optionSchema)
     toast(`Applied preset “${preset.label}”`)
   }
 
@@ -73,16 +113,39 @@ export function WorkbenchPage() {
         onToggle={toggleLeft}
         footer={
           <>
+            {runError && runError.length > 0 && (
+              <div className="run-error" role="alert">
+                {runError.length === 1 ? (
+                  runError[0]
+                ) : (
+                  <ul>
+                    {runError.map((issue, i) => (
+                      <li key={i}>{issue}</li>
+                    ))}
+                  </ul>
+                )}
+                <button className="run-error-dismiss" onClick={() => setRunError(null)} aria-label="Dismiss">
+                  ✕
+                </button>
+              </div>
+            )}
             <div className="run-hint">
               <span className={'dot' + (online ? ' ok' : '')} />
-              {online ? 'Config ready — runner ports next' : 'Start the Julia server for live data'}
+              {online ? 'Server connected' : 'Start the Julia server for live data'}
             </div>
-            <button
-              className="btn primary"
-              onClick={() => toast('The analysis runner ports in the next phase', 'warn')}
-            >
-              Run analysis
-            </button>
+            {runPhase === 'idle' ? (
+              <button className="btn primary" onClick={startAnalysisRun} disabled={!online}>
+                Run analysis
+              </button>
+            ) : (
+              <button
+                className="btn danger"
+                onClick={() => void abort()}
+                disabled={runPhase === 'stopping'}
+              >
+                {runPhase === 'stopping' ? 'Stopping…' : 'Stop analysis'}
+              </button>
+            )}
           </>
         }
       >
@@ -182,27 +245,68 @@ export function WorkbenchPage() {
           </button>
         </div>
         <div className="plot-area">
-          <div className="empty-state">
-            <IconPlot />
-            <span>
-              <b>No analysis run yet.</b>
-            </span>
-            <span>
-              Plot rendering ports in the analysis phase. This surface hosts Plotly with the same
-              decimated/LOD trace pipeline as the legacy app.
-            </span>
-          </div>
+          {session ? (
+            <div className="empty-state">
+              <IconPlot />
+              <span>
+                <b>
+                  {session.analysisType} — {session.systemLabel ?? session.systemKey}
+                </b>
+              </span>
+              <span className="num">
+                Completed in {formatDurationMs(Number(session.analysisRuntimeMs))}
+                {session.cacheHit ? ' (cache hit)' : ''}
+                {typeof session.atlasWindowCount === 'number'
+                  ? ` · ${session.atlasWindowCount} windows, ${session.atlasGapCount ?? 0} gaps`
+                  : ''}
+                {typeof session.historyLength === 'number' && session.historyLength > 0
+                  ? ` · ${session.historyLength} snapshot${session.historyLength === 1 ? '' : 's'} in history`
+                  : ''}
+              </span>
+              <span>Session loaded — plot rendering ports in the next phase.</span>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <IconPlot />
+              <span>
+                <b>No analysis run yet.</b>
+              </span>
+              <span>
+                Configure on the left and press Run. Plot rendering ports in the next phase; results
+                land here as a session summary meanwhile.
+              </span>
+            </div>
+          )}
         </div>
         <div className="status-strip num">
-          <span>No results</span>
-          <div className="grow" />
-          <span>
-            {status === 'online'
-              ? 'server connected'
-              : status === 'connecting'
-                ? 'connecting to 127.0.0.1:9384…'
-                : 'server offline — dev proxy target 127.0.0.1:9384'}
-          </span>
+          {runPhase !== 'idle' ? (
+            <>
+              <span>{progressLabel ?? 'Running…'}</span>
+              <div className="grow" />
+              <span>{Math.floor(elapsedMs / 1000)}s elapsed</span>
+              <div className="progress-indet" />
+            </>
+          ) : (
+            <>
+              <span>
+                {lastRun
+                  ? lastRun.outcome === 'complete'
+                    ? `last run: ${formatDurationMs(lastRun.durationMs)}${lastRun.cacheHit ? ' · cache hit' : ''}`
+                    : lastRun.outcome === 'aborted'
+                      ? 'last run: stopped'
+                      : 'last run: failed'
+                  : 'No results'}
+              </span>
+              <div className="grow" />
+              <span>
+                {status === 'online'
+                  ? 'server connected'
+                  : status === 'connecting'
+                    ? 'connecting to 127.0.0.1:9384…'
+                    : 'server offline — dev proxy target 127.0.0.1:9384'}
+              </span>
+            </>
+          )}
         </div>
       </section>
 
@@ -221,9 +325,13 @@ export function WorkbenchPage() {
           ))}
         </div>
         <div className="tabpane">
-          <div className="empty-state" style={{ margin: '18px auto' }}>
-            <span>{TAB_PLACEHOLDER[tab]}</span>
-          </div>
+          {tab === 'History' ? (
+            <HistoryTab />
+          ) : (
+            <div className="empty-state" style={{ margin: '18px auto' }}>
+              <span>{TAB_PLACEHOLDER[tab]}</span>
+            </div>
+          )}
         </div>
       </SidePanel>
     </main>

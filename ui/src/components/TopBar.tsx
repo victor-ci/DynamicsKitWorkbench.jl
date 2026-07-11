@@ -1,4 +1,6 @@
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { useRunStore } from '../store/run'
+import { startAnalysisRun } from '../store/run-action'
 import { useUiStore, type ThemeChoice } from '../store/ui'
 import { IconMoon, IconRun, IconSearch, IconSun, IconThemeAuto } from './Icons'
 
@@ -13,19 +15,33 @@ const THEME_TITLE: Record<ThemeChoice, string> = {
   light: 'Theme: light',
 }
 
-function statusLabel(status: 'connecting' | 'online' | 'offline') {
-  if (status === 'online') return 'Idle'
-  if (status === 'connecting') return 'Connecting…'
-  return 'Server offline'
-}
-
 export function TopBar() {
   const status = useCatalogStore((s) => s.status)
   const system = useCatalogStore(selectedSystem)
   const analysis = useCatalogStore(selectedAnalysis)
-  const { theme, setTheme, setPaletteOpen, toast } = useUiStore()
+  const { theme, setTheme, setPaletteOpen } = useUiStore()
+  const runPhase = useRunStore((s) => s.phase)
+  const elapsedMs = useRunStore((s) => s.elapsedMs)
+  const abort = useRunStore((s) => s.abort)
 
   const ThemeIcon = theme === 'dark' ? IconMoon : theme === 'light' ? IconSun : IconThemeAuto
+
+  let chipClass = 'status-chip'
+  let chipText: string
+  if (status === 'offline') {
+    chipClass += ' offline'
+    chipText = 'Server offline'
+  } else if (runPhase === 'stopping') {
+    chipClass += ' running'
+    chipText = 'Stopping…'
+  } else if (runPhase === 'running') {
+    chipClass += ' running'
+    chipText = `Running · ${Math.floor(elapsedMs / 1000)}s`
+  } else if (status === 'connecting') {
+    chipText = 'Connecting…'
+  } else {
+    chipText = 'Idle'
+  }
 
   return (
     <header className="topbar">
@@ -40,17 +56,20 @@ export function TopBar() {
         Search or run a command
         <kbd>⌘K</kbd>
       </button>
-      <span className={'status-chip' + (status === 'offline' ? ' offline' : '')}>
+      <span className={chipClass}>
         <span className="dot" />
-        <span>{statusLabel(status)}</span>
+        <span className="num">{chipText}</span>
       </span>
-      <button
-        className="btn primary"
-        onClick={() => toast('The analysis runner ports in the next phase', 'warn')}
-      >
-        <IconRun />
-        Run
-      </button>
+      {runPhase === 'idle' ? (
+        <button className="btn primary" onClick={startAnalysisRun} disabled={status !== 'online'}>
+          <IconRun />
+          Run
+        </button>
+      ) : (
+        <button className="btn danger" onClick={() => void abort()} disabled={runPhase === 'stopping'}>
+          {runPhase === 'stopping' ? 'Stopping…' : 'Stop'}
+        </button>
+      )}
       <button
         className="icon-btn"
         title={THEME_TITLE[theme]}

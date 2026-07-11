@@ -1,4 +1,10 @@
-import type { AnalysesResponse, SystemsResponse } from './types'
+import type {
+  AnalysesResponse,
+  ProgressPayload,
+  RunRequest,
+  RunResponse,
+  SystemsResponse,
+} from './types'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -7,17 +13,34 @@ export class ApiError extends Error {
   }
 }
 
+/** The server reports failures as `{error: message}` (routes.jl `_api_error`),
+ * usually with a 4xx status; surface that message verbatim like the legacy UI. */
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  })
-  if (!res.ok) {
-    throw new ApiError(res.status, `${init?.method ?? 'GET'} ${path} → ${res.status}`)
+  let res: Response
+  try {
+    res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...init,
+    })
+  } catch {
+    throw new ApiError(0, 'Server unreachable — is the Julia workbench running?')
   }
-  return res.json() as Promise<T>
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  if (!res.ok || data?.error) {
+    const message = data?.error
+      ? String(data.error)
+      : `${init?.method ?? 'GET'} ${path} → ${res.status}`
+    throw new ApiError(res.status, message)
+  }
+  return data as T
 }
 
 export const getHealth = () => api<{ ok: boolean }>('/api/health')
 export const getAnalyses = () => api<AnalysesResponse>('/api/analyses')
 export const getSystems = () => api<SystemsResponse>('/api/systems')
+
+export const postRun = (request: RunRequest) =>
+  api<RunResponse>('/api/runs', { method: 'POST', body: JSON.stringify(request) })
+export const getActiveProgress = () => api<ProgressPayload>('/api/runs/active-progress')
+export const postAbort = () =>
+  api<{ requested: boolean }>('/api/runs/abort', { method: 'POST', body: '{}' })

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCatalogStore } from '../store/catalog'
+import { useRunStore } from '../store/run'
+import { startAnalysisRun } from '../store/run-action'
 import { useUiStore } from '../store/ui'
 
 interface Command {
@@ -29,7 +31,13 @@ export function CommandPalette() {
         category: 'Run',
         label: 'Run analysis',
         hint: '⏎',
-        run: () => toast('The analysis runner ports in the next phase', 'warn'),
+        run: startAnalysisRun,
+      },
+      {
+        id: 'stop',
+        category: 'Run',
+        label: 'Stop current run',
+        run: () => void useRunStore.getState().abort(),
       },
       { id: 'go-workbench', category: 'Go to', label: 'Workbench', run: () => navigate('/') },
       { id: 'go-systems', category: 'Go to', label: 'Systems', run: () => navigate('/systems') },

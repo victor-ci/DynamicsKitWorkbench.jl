@@ -62,6 +62,47 @@ export interface AnalysesResponse {
   optionSchema?: AnalysisOptionDescriptor[]
 }
 
+/** Body of POST /api/runs (src/server/runner.jl `_run_workbench_analysis`). */
+export interface RunRequest {
+  analysisType: string
+  systemKey: string
+  systemOptions: Record<string, unknown>
+  runConfig: Record<string, unknown>
+}
+
+/** Subset of `_session_payload` (src/server/refinement.jl) the UI consumes so
+ * far; the full plot payload is typed with the plot-rendering phase. */
+export interface SessionPayload {
+  id: string
+  analysisType: string
+  systemKey: string
+  systemLabel?: string
+  paramNames?: string[]
+  analysisRuntimeMs?: number
+  cacheHit?: boolean
+  historyLength?: number
+  history?: Record<string, unknown>[]
+  supportsRefinement?: boolean
+  runConfig?: Record<string, unknown>
+  diagnostics?: Record<string, unknown>
+  logFile?: string
+  atlasWindowCount?: number | null
+  atlasGapCount?: number | null
+  plot?: unknown
+  currentSnapshot?: Record<string, unknown> | null
+  uiState?: Record<string, unknown>
+  [extra: string]: unknown
+}
+
+export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }
+
+/** GET /api/runs/active-progress (src/server/progress.jl). */
+export interface ProgressPayload {
+  active: boolean
+  phase: string
+  tail: string[]
+}
+
 export interface SystemsResponse {
   items: SystemSpec[]
 }

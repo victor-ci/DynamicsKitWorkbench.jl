@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell + configure phase
+## Status: shell + configure + runner phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -42,7 +42,15 @@ working preset application, and live settings search. The schema
 interpretation logic (`src/schema/`) is ported unchanged from the legacy
 frontend and covered by the ported vitest suite (`npm test`).
 
-Next phases: run + progress polling, Plotly plot surface with the
-decimated/LOD trace pipeline, branches/refine/history tabs, sessions, cache,
-import/export modals.
+Runner: POST /api/runs with the legacy payload shape (applicable options only;
+the server merges the rest), pre-run validation ported from
+run-validation-utils plus the cross-field rules (ranges, transient <
+iterations, distinct map parameters, spectrum dt), 5s progress polling of the
+phase-tagged log tail, abort via /api/runs/abort with the
+stopping-until-checkpoint state machine, cache-hit reporting, an activity log
+in the History tab, and the session summary surfaced until plot rendering
+ports.
+
+Next phases: Plotly plot surface with the decimated/LOD trace pipeline,
+branches/refine/history tabs, sessions, cache, import/export modals.
 

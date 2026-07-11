@@ -1,16 +1,26 @@
 import { create } from 'zustand'
 import type { AnalysisPreset, SystemSpec } from '../api/types'
+import type { AnalysisOptionDescriptor, SystemKind } from '../schema/types'
+import { schemaDefaultRunConfig } from '../schema/schema-utils'
 
-/** The run configuration being edited in the Configure panel. The server
- * pre-merges schema defaults into each system's `analysisDefaults`
- * (per system kind), so initialization is a straight copy of those. */
+/** The run configuration being edited in the Configure panel. Defaults are
+ * the schema's kind-aware defaults with the system's `analysisDefaults`
+ * layered on top — the same resolution the legacy app used to populate its
+ * inputs (a system overrides only a subset of schema keys). */
 
 function clone<T>(value: T): T {
   return value === undefined ? value : structuredClone(value)
 }
 
-function systemDefaults(system: SystemSpec): Record<string, unknown> {
-  return clone((system.analysisDefaults as Record<string, unknown>) ?? {})
+function systemKindOf(system: SystemSpec): SystemKind | undefined {
+  return system.kind === 'continuous' || system.kind === 'discrete' ? system.kind : undefined
+}
+
+function systemDefaults(system: SystemSpec, schema: AnalysisOptionDescriptor[]): Record<string, unknown> {
+  return {
+    ...schemaDefaultRunConfig(schema, systemKindOf(system)),
+    ...clone((system.analysisDefaults as Record<string, unknown>) ?? {}),
+  }
 }
 
 function constructorDefaults(system: SystemSpec): Record<string, unknown> {
@@ -28,21 +38,21 @@ interface ConfigState {
   runConfig: Record<string, unknown>
   /** Values for the system's constructorOptions (model options). */
   systemOptions: Record<string, unknown>
-  initFromSystem: (system: SystemSpec) => void
+  initFromSystem: (system: SystemSpec, schema: AnalysisOptionDescriptor[]) => void
   setOption: (key: string, value: unknown) => void
   setAnalysisParam: (name: string, value: number) => void
   setSystemOption: (name: string, value: unknown) => void
-  applyPreset: (system: SystemSpec, preset: AnalysisPreset) => void
+  applyPreset: (system: SystemSpec, preset: AnalysisPreset, schema: AnalysisOptionDescriptor[]) => void
 }
 
 export const useConfigStore = create<ConfigState>((set, get) => ({
   systemId: null,
   runConfig: {},
   systemOptions: {},
-  initFromSystem: (system) =>
+  initFromSystem: (system, schema) =>
     set({
       systemId: system.id,
-      runConfig: systemDefaults(system),
+      runConfig: systemDefaults(system, schema),
       systemOptions: constructorDefaults(system),
     }),
   setOption: (key, value) =>
@@ -54,8 +64,8 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   },
   setSystemOption: (name, value) =>
     set((s) => ({ systemOptions: { ...s.systemOptions, [name]: value } })),
-  applyPreset: (system, preset) => {
-    const base = systemDefaults(system)
+  applyPreset: (system, preset, schema) => {
+    const base = systemDefaults(system, schema)
     const overrides = clone((preset.runConfig as Record<string, unknown>) ?? {})
     const merged: Record<string, unknown> = { ...base, ...overrides }
     // analysisParams merge parameter-wise so a preset that pins only some

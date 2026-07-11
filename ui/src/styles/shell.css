@@ -522,6 +522,72 @@ textarea.invalid {
   color: var(--ink-3);
 }
 
+/* run error banner / progress / activity log */
+.run-error {
+  position: relative;
+  border: 1px solid var(--crit);
+  border-radius: 7px;
+  padding: 8px 26px 8px 10px;
+  font-size: 12px;
+  color: var(--crit);
+  background: color-mix(in srgb, var(--crit) 8%, transparent);
+}
+.run-error ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.run-error-dismiss {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  color: var(--crit);
+  font-size: 11px;
+  padding: 2px;
+}
+.progress-indet {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 30%;
+  background: var(--accent);
+  animation: indet 1.2s ease-in-out infinite alternate;
+}
+@keyframes indet {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(233%);
+  }
+}
+.log {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--ink-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log-line.success {
+  color: var(--good);
+}
+.log-line.error {
+  color: var(--crit);
+}
+.log-line.muted {
+  opacity: 0.75;
+}
+
 .run-hint {
   font-size: 11px;
   color: var(--ink-3);
