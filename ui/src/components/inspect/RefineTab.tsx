@@ -36,7 +36,7 @@ export function RefineTab() {
     }
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Selection-based refinement is available for atlas sessions; 2D maps slice to 1D here.</span>
+        <span>Selection-based refinement is available for atlas sessions; bifurcation maps slice to 1D here.</span>
       </div>
     )
   }

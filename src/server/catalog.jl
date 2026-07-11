@@ -284,7 +284,7 @@ end
 function _henon_bif_map_preset()
     return Dict(
         "id" => "henon-map-a-b",
-        "label" => "2D map: (a, b) periodicity diagram",
+        "label" => "Bifurcation map: (a, b) periodicity diagram",
         "description" => "Classic two-parameter Hénon periodicity map sweeping the nonlinearity a against the dissipation b. The periodic tongues and the chaotic sea reproduce the textbook (a, b) diagram for the Hénon family.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -445,7 +445,7 @@ end
 function _buck_bif_map_preset()
     Dict(
         "id" => "buck-map-iref-ein",
-        "label" => "2D map: (Iref, Ein)",
+        "label" => "Bifurcation map: (Iref, Ein)",
         "description" => "Two-parameter periodicity map sweeping the reference current Iref against the input voltage Ein, showing how the period-doubling structure shifts with supply voltage.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -706,7 +706,7 @@ end
 function _vilnius_bif_map_preset()
     Dict(
         "id" => "vilnius-map-a-b",
-        "label" => "2D map: (a, b) at ε=0.2",
+        "label" => "Bifurcation map: (a, b) at ε=0.2",
         "description" => "Two-parameter periodicity map sweeping the feedback parameter a against the bias b with ε = 0.2 fixed, mapping how the cascade structure shifts with the z-subsystem bias.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1055,7 +1055,7 @@ end
 function _ikeda_bif_map_preset()
     Dict(
         "id" => "ikeda-map-u-b",
-        "label" => "2D map: (u, b) at a=0.4",
+        "label" => "Bifurcation map: (u, b) at a=0.4",
         "description" => "Two-parameter periodicity map sweeping the loss u against the phase-law denominator b, with a = 0.4 held fixed.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1246,7 +1246,7 @@ end
 function _rossler_bif_map_preset()
     Dict(
         "id" => "rossler-map-c-a",
-        "label" => "2D map: (c, a) at b=0.2",
+        "label" => "Bifurcation map: (c, a) at b=0.2",
         "description" => "Two-parameter periodicity map sweeping c against a with b = 0.2 fixed. The bottom of the panel (small a) is mostly periodic; the upper-right corner is the developed chaotic regime.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1438,7 +1438,7 @@ end
 function _mdb_bif_map_preset()
     Dict(
         "id" => "mdb-map-a-k",
-        "label" => "2D map: (a, k) periodicity",
+        "label" => "Bifurcation map: (a, k) periodicity",
         "description" => "Two-parameter periodicity map sweeping a = R²C/L against the BPF feedback ratio k = R_i/R_f at fixed c = 6.02e-6. Reveals how the period/chaos structure of the a-route shifts with the filter gain. Uses the stiff-aware auto solver.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1462,7 +1462,7 @@ end
 function _mdb_neighbor_preview_preset()
     Dict(
         "id" => "mdb-map-a-k-neighbor-preview",
-        "label" => "2D map preview: (a, k) neighbour continuation",
+        "label" => "Bifurcation map preview: (a, k) neighbour continuation",
         "description" => "Traversal-dependent preview of the (a, k) periodicity map using neighbour-seeded accelerated continuation with deterministic 4×4 tiles. Validated on threaded smoke benchmarks as a much faster exploratory branch-following view than the fixed-seed map, but it should not be interpreted as identical to the fixed-initial-condition classification in multistable regions.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1682,7 +1682,7 @@ end
 function _buck_vm_bif_map_preset()
     Dict(
         "id" => "buck_vm-map-gain-E",
-        "label" => "2D map: (gain, E) Neimark–Sacker boundary",
+        "label" => "Bifurcation map: (gain, E) Neimark–Sacker boundary",
         "description" => "Two-parameter periodicity map sweeping loop gain against input voltage E at fixed R = 22 Ω, Vref = 11.3 V. The lower band (gain ≲ 1.46) is the regulated period-1 region; above it the Neimark–Sacker boundary gives way to quasiperiodic (period-0) and mode-locked behaviour. Uses 4000 iterations per grid point for settling.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1843,7 +1843,7 @@ end
 function _boost_bif_map_preset()
     Dict(
         "id" => "boost-map-iref-sc",
-        "label" => "2D map: (Iref, Sc) slope-compensation stabilisation",
+        "label" => "Bifurcation map: (Iref, Sc) slope-compensation stabilisation",
         "description" => "Two-parameter periodicity map sweeping the peak-current reference Iref against the slope-compensation rate Sc at fixed E = 10 V, R = 20 Ω. At Sc = 0 the Iref axis shows the full period-1 → 2 → 4 → chaos cascade; increasing Sc widens the period-1 region, the textbook stabilisation of the current-mode subharmonic instability. Uses 2000 iterations per grid point for settling.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(

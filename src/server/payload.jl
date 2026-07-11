@@ -1231,7 +1231,7 @@ function _plot_layout_payload(session::WorkbenchSession)
         return Dict(
             "xTitle" => param_name,
             "yTitle" => "x (Poincaré section)",
-            "title" => "$(session.system_label) — Continuation branches"
+            "title" => "$(session.system_label) — Continuation"
         )
     elseif analysis_type == "brute_force"
         bf = session.data["brute_force"]
@@ -1305,7 +1305,7 @@ function _plot_layout_payload(session::WorkbenchSession)
         return Dict(
             "xTitle" => _axis_sweep_label(session.system, a_index, a_linked),
             "yTitle" => _axis_sweep_label(session.system, b_index, b_linked),
-            "title" => "$(session.system_label) — 2D bifurcation map"
+            "title" => "$(session.system_label) — Bifurcation map"
         )
     end
 

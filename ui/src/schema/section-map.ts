@@ -3,19 +3,23 @@
  * legacy markup rather than the schema, and the keys whose options derive
  * from the selected system's parameter list. */
 
+// Section titles name the CONCERN the fields govern, not the analysis that
+// owns them (the analysis is already selected above): the sweep resolution,
+// the parameter plane, the state-space grid. Field labels inside rely on
+// these headings for context, so rename both together.
 export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'analysis', title: 'Analysis parameters' },
   { group: 'skeleton', title: 'Skeleton & seeding' },
-  { group: 'atlas', title: 'Atlas' },
+  { group: 'atlas', title: 'Windows & recovery' },
   { group: 'continuation', title: 'Continuation numerics' },
-  { group: 'brute_force', title: 'Brute force' },
-  { group: 'lyapunov', title: 'Lyapunov' },
-  { group: 'codim2', title: 'Codim-2 curves' },
-  { group: 'spectrum', title: 'Power spectrum' },
-  { group: 'basins', title: 'Basins' },
-  { group: 'map', title: '2D map' },
-  { group: 'phase', title: 'Phase portrait' },
-  { group: 'solver', title: 'Solver & compute' },
+  { group: 'brute_force', title: 'Parameter sweep' },
+  { group: 'lyapunov', title: 'Exponent sweep' },
+  { group: 'codim2', title: 'Curve tracing' },
+  { group: 'spectrum', title: 'Signal & FFT' },
+  { group: 'basins', title: 'State-space grid' },
+  { group: 'map', title: 'Parameter plane' },
+  { group: 'phase', title: 'Trajectory & section' },
+  { group: 'solver', title: 'Solver & tolerances' },
 ]
 
 export function sectionTitle(group: string): string {

@@ -264,7 +264,7 @@ export function WorkbenchPage() {
             <button
               className="ctx-chip"
               disabled={sliceBusyNav}
-              title={`Return to ${derivedFrom.sourceMapLabel ?? 'the source 2D map'}`}
+              title={`Return to ${derivedFrom.sourceMapLabel ?? 'the source bifurcation map'}`}
               onClick={() => void goBackToMap()}
             >
               ◂ {derivedFrom.sourceMapLabel ?? 'Back to map'}
