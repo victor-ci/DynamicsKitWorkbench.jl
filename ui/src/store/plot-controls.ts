@@ -22,6 +22,8 @@ export interface PlotControlsState {
   pointSize: number
   lineWidth: number
   bruteForceOpacity: number
+  /** Viewport-LOD detail target for dense brute-force clouds. */
+  cloudLodTarget: number
 }
 
 interface PlotControlsStore extends PlotControlsState {
@@ -45,6 +47,7 @@ const DEFAULTS: PlotControlsState = {
   pointSize: 3.2,
   lineWidth: 2.1,
   bruteForceOpacity: 0.35,
+  cloudLodTarget: 50_000,
 }
 
 export const usePlotControlsStore = create<PlotControlsStore>((set) => ({

@@ -125,5 +125,15 @@ grids, sweeps — with a stacked meter), clears matching artifacts using the
 same payload a run would send, and clears everything behind a two-click
 confirm.
 
-Next phases: viewport cloud LOD, import modal, overlay reference.
+Cloud LOD: dense brute-force clouds render under viewport level-of-detail —
+the full cloud stays in memory, and the points inside the current axis window
+are sampled to a detail target (default 50k, adjustable in the View tab) in
+two passes: coverage (one representative per occupied grid cell, so populated
+regions can't vanish or alias) then density fill. Zoom/pan resamples
+(debounced 120ms) via a surgical restyle of just the cloud trace, so zooming
+into a chaotic band reveals every point there; the subtitle live-reports
+rendered/total. Marker size adapts to rendered density. Raster exports keep
+every point; SVG keeps the 80k vector cap.
+
+Next phases: import modal, overlay reference.
 

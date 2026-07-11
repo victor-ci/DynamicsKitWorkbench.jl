@@ -174,14 +174,23 @@ export function ViewTab() {
       <span className="micro">Style</span>
       <NumberControl label="Point size" value={controls.pointSize} min={0.5} max={14} onCommit={(v) => controls.set({ pointSize: v })} />
       <NumberControl label="Line width" value={controls.lineWidth} min={0.4} max={8} onCommit={(v) => controls.set({ lineWidth: v })} />
-      {isOverlay && (
-        <NumberControl
-          label="Cloud opacity"
-          value={controls.bruteForceOpacity}
-          min={0.02}
-          max={1}
-          onCommit={(v) => controls.set({ bruteForceOpacity: v })}
-        />
+      {(isOverlay || session.analysisType === 'brute_force') && (
+        <>
+          <NumberControl
+            label="Cloud opacity"
+            value={controls.bruteForceOpacity}
+            min={0.02}
+            max={1}
+            onCommit={(v) => controls.set({ bruteForceOpacity: v })}
+          />
+          <NumberControl
+            label="Cloud detail (points)"
+            value={controls.cloudLodTarget}
+            min={1000}
+            max={600000}
+            onCommit={(v) => controls.set({ cloudLodTarget: Math.round(v) })}
+          />
+        </>
       )}
       <Toggle label="Legend" checked={controls.showLegend} onChange={(v) => controls.set({ showLegend: v })} />
       <button className="btn primary" onClick={() => setExportOpen(true)}>

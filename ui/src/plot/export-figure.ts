@@ -79,7 +79,9 @@ export function buildExportFigure(
 ): { data: Record<string, unknown>[]; layout: Record<string, unknown> } | null {
   const palette = resolveExportPalette(options.theme)
   const figure = buildPlotFigure(session, palette, controls, branchView, {
-    cloudCap: options.format === 'svg' ? SVG_CLOUD_CAP : undefined,
+    // Vector output builds a node per point, so SVG thins dense clouds;
+    // raster export keeps every point (the legacy guarantee).
+    cloudCap: options.format === 'svg' ? SVG_CLOUD_CAP : Number.MAX_SAFE_INTEGER,
   })
   if (!figure) return null
   const layout = { ...figure.layout }

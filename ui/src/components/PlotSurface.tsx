@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionPayload } from '../api/types'
 import { buildPlotFigure, type PlotThemeColors } from '../plot/build-figure'
+import {
+  cloudCountNote,
+  cloudMarkerSize,
+  cloudViewportSample,
+  extractCloudSource,
+  CLOUD_GREY,
+  type CloudLODSource,
+} from '../plot/cloud-lod'
 import { clickSelection, rangeSelection } from '../plot/selection-utils'
 import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
@@ -24,9 +32,30 @@ function readThemeColors(el: HTMLElement): PlotThemeColors {
   }
 }
 
+type AxisRange = [number, number] | null
+interface PlotView {
+  x: AxisRange
+  y: AxisRange
+}
+
 interface PlotlyEventHost extends HTMLDivElement {
   on?: (event: string, handler: (payload: unknown) => void) => void
+  layout?: {
+    xaxis?: { range?: unknown[]; autorange?: boolean }
+    yaxis?: { range?: unknown[]; autorange?: boolean }
+  }
   _fullLayout?: unknown
+}
+
+/** Current axis window in data coordinates; a null axis means autorange. */
+function readPlotView(host: PlotlyEventHost): PlotView {
+  const axisRange = (axis?: { range?: unknown[]; autorange?: boolean }): AxisRange => {
+    if (!axis || axis.autorange || !Array.isArray(axis.range) || axis.range.length !== 2) return null
+    const lo = Number(axis.range[0])
+    const hi = Number(axis.range[1])
+    return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null
+  }
+  return { x: axisRange(host.layout?.xaxis), y: axisRange(host.layout?.yaxis) }
 }
 
 interface PlotSurfaceProps {
@@ -37,6 +66,15 @@ interface PlotSurfaceProps {
 export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
   const hostRef = useRef<PlotlyEventHost>(null)
   const handlersAttached = useRef(false)
+  const sessionIdRef = useRef<string | null>(null)
+  // Viewport-LOD state: the full cloud source, the cloud's trace index in the
+  // current figure, the current axis window, and the subtitle base the cloud
+  // note is appended to.
+  const cloudSourceRef = useRef<CloudLODSource | null>(null)
+  const cloudIndexRef = useRef(-1)
+  const viewRef = useRef<PlotView>({ x: null, y: null })
+  const baseSubtitleRef = useRef('')
+  const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controls = usePlotControlsStore()
   const branchView = useBranchViewStore()
   const refineMode = useRefineStore((s) => s.mode)
@@ -65,16 +103,29 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
       const Plotly = await loadPlotly()
       const host = hostRef.current
       if (cancelled || !host) return
+      if (sessionIdRef.current !== session.id) {
+        sessionIdRef.current = session.id
+        viewRef.current = { x: null, y: null }
+      }
       const supportsRefinement = !!session.supportsRefinement
       const figure = buildPlotFigure(session, readThemeColors(host), controls, branchView, {
         selection: supportsRefinement ? refineSelection : null,
         selectDrag: supportsRefinement && (refineMode === 'box' || refineMode === 'range'),
+        view: viewRef.current,
+        cloudTarget: controls.cloudLodTarget,
       })
       if (!figure) {
         onSubtitle?.('This analysis returned a plot payload the renderer does not recognize yet.')
         return
       }
-      onSubtitle?.(figure.subtitle)
+      cloudSourceRef.current = extractCloudSource(session, controls)
+      cloudIndexRef.current = figure.traces.findIndex((t) => t._bruteForceCloud === true)
+      baseSubtitleRef.current = figure.subtitle
+      onSubtitle?.(
+        figure.cloudInfo && cloudSourceRef.current
+          ? `${figure.subtitle} · ${cloudCountNote(figure.cloudInfo.rendered, cloudSourceRef.current.xFull.length)}`
+          : figure.subtitle,
+      )
       await Plotly.react(host, figure.traces, figure.layout, {
         responsive: true,
         displaylogo: false,
@@ -82,11 +133,11 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
       })
       if (cancelled) return
       setEngineReady(true)
-      // Selection staging: read the refine store at event time so mode
-      // changes don't need handler reattachment (Plotly keeps handlers on
-      // the div across react() calls).
       if (!handlersAttached.current && host.on) {
         handlersAttached.current = true
+        // Selection staging: read the refine store at event time so mode
+        // changes don't need handler reattachment (Plotly keeps handlers on
+        // the div across react() calls).
         host.on('plotly_selected', (payload) => {
           const refine = useRefineStore.getState()
           const runSession = useRunStore.getState().session
@@ -106,6 +157,48 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
           if (!point) return
           const selection = clickSelection(point.x, point.y, refine.clickWidth)
           if (selection) refine.setSelection(selection)
+        })
+        // Viewport cloud LOD: on any axis-range change, resample the full
+        // cloud inside the new window (debounced) and restyle just the cloud
+        // trace — the legacy applyCloudLOD path.
+        host.on('plotly_relayout', (payload) => {
+          const event = payload as Record<string, unknown> | undefined
+          if (!event || !cloudSourceRef.current || cloudIndexRef.current < 0) return
+          const touchesAxes =
+            'xaxis.range[0]' in event ||
+            'yaxis.range[0]' in event ||
+            'xaxis.range' in event ||
+            'yaxis.range' in event ||
+            'xaxis.autorange' in event ||
+            'yaxis.autorange' in event
+          if (!touchesAxes) return
+          if (lodTimerRef.current) clearTimeout(lodTimerRef.current)
+          lodTimerRef.current = setTimeout(() => {
+            lodTimerRef.current = null
+            const gd = hostRef.current
+            const source = cloudSourceRef.current
+            if (!gd || !source || cloudIndexRef.current < 0) return
+            viewRef.current = readPlotView(gd)
+            const target = usePlotControlsStore.getState().cloudLodTarget
+            const pointSize = usePlotControlsStore.getState().pointSize
+            const sample = cloudViewportSample(source, viewRef.current.x, viewRef.current.y, target)
+            void loadPlotly().then((P) =>
+              P.restyle(
+                gd,
+                {
+                  x: [sample.x],
+                  y: [sample.y],
+                  customdata: [source.colorByPeriod ? sample.periods : null],
+                  'marker.color': [source.colorByPeriod ? sample.color : CLOUD_GREY],
+                  'marker.size': cloudMarkerSize(sample.count, pointSize),
+                },
+                [cloudIndexRef.current],
+              ),
+            )
+            onSubtitle?.(
+              `${baseSubtitleRef.current} · ${cloudCountNote(sample.count, source.xFull.length)}`,
+            )
+          }, 120)
         })
       }
     })()
@@ -132,6 +225,7 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
 
   useEffect(
     () => () => {
+      if (lodTimerRef.current) clearTimeout(lodTimerRef.current)
       const host = hostRef.current
       if (host) void loadPlotly().then((Plotly) => Plotly.purge(host))
     },

@@ -24,6 +24,7 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     pointSize: s.pointSize,
     lineWidth: s.lineWidth,
     bruteForceOpacity: s.bruteForceOpacity,
+    cloudLodTarget: s.cloudLodTarget,
   }
   return snapshot as unknown as Record<string, unknown>
 }

@@ -16,6 +16,12 @@ import type {
 } from './types'
 import type { PlotControlsState } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
+import {
+  CLOUD_GREY,
+  CLOUD_LOD_DEFAULT_TARGET,
+  cloudMarkerSize,
+  cloudViewportSample,
+} from './cloud-lod'
 import type { SelectionBoundsLike } from './selection-utils'
 import { forEachSampledIndex } from './decimation'
 import {
@@ -40,13 +46,12 @@ export interface PlotFigure {
   traces: Record<string, unknown>[]
   layout: Record<string, unknown>
   subtitle: string
+  /** Set when a viewport-LOD cloud rendered: sampled vs in-window counts. */
+  cloudInfo?: { rendered: number; windowTotal: number } | null
 }
 
-/** Rendered-point caps (the legacy cloud target before viewport LOD kicks in). */
-const CLOUD_CAP = 150_000
 const SERIES_CAP = 150_000
 
-const CLOUD_GREY = 'rgba(148, 163, 184, 0.55)'
 const STABLE_COLOR = '#60a5fa'
 const UNSTABLE_COLOR = '#f87171'
 
@@ -300,10 +305,11 @@ function buildOverlay(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
-  cloudCap: number,
+  options: FigureBuildOptions,
 ): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
+  let cloudInfo: PlotFigure['cloudInfo'] = null
   const available = plotAvailableProperties(session)
   const xProp = resolveProperty(controls.xProperty, available, 'param')
   const yProp = resolveProperty(controls.yProperty, available, 'x1')
@@ -319,29 +325,57 @@ function buildOverlay(
       : (spec.bruteForce?.y ?? [])
     if (cloudX.length && cloudY.length) {
       const periods = Array.isArray(pointData.period) ? (pointData.period as number[]) : null
-      const cloud = sampleXY(cloudX, cloudY, cloudCap, periods)
       // Color the cloud by per-point period when the branches are also
       // period-colored, so the encoding matches; chaotic points stay grey.
-      const colorByPeriod = controls.colorBy === 'period' && !!cloud.extra
-      const colors = colorByPeriod
-        ? cloud.extra!.map((p) => (Number(p) >= 1 ? periodColor(p) : CLOUD_GREY))
-        : CLOUD_GREY
+      const colorByPeriod = controls.colorBy === 'period' && !!periods
+      let cloudTrace: Record<string, unknown>
+      if (options.cloudCap !== undefined) {
+        // Export mode: deterministic stride cap over the full cloud.
+        const cloud = sampleXY(cloudX, cloudY, options.cloudCap, periods)
+        const colors = colorByPeriod && cloud.extra
+          ? cloud.extra.map((p) => (Number(p) >= 1 ? periodColor(p) : CLOUD_GREY))
+          : CLOUD_GREY
+        cloudTrace = {
+          x: cloud.x,
+          y: cloud.y,
+          marker: { color: colors, size: cloudMarkerSize(cloud.x.length, controls.pointSize), opacity: controls.bruteForceOpacity },
+          customdata: colorByPeriod && cloud.extra ? cloud.extra : undefined,
+        }
+        if (cloud.x.length < cloud.total) {
+          notes.push(`cloud ${cloud.x.length.toLocaleString()}/${cloud.total.toLocaleString()} pts`)
+        }
+      } else {
+        // Interactive mode: viewport LOD — sample inside the current axis
+        // window so zooming reveals full detail where you look.
+        const sample = cloudViewportSample(
+          { xFull: cloudX, yFull: cloudY, periodFull: periods, colorByPeriod, baseOpacity: controls.bruteForceOpacity },
+          options.view?.x ?? null,
+          options.view?.y ?? null,
+          options.cloudTarget ?? CLOUD_LOD_DEFAULT_TARGET,
+        )
+        cloudInfo = { rendered: sample.count, windowTotal: sample.windowTotal }
+        cloudTrace = {
+          x: sample.x,
+          y: sample.y,
+          marker: {
+            color: colorByPeriod ? sample.color : CLOUD_GREY,
+            size: cloudMarkerSize(sample.count, controls.pointSize),
+            opacity: controls.bruteForceOpacity,
+          },
+          customdata: colorByPeriod ? sample.periods : undefined,
+        }
+      }
       traces.push({
         type: 'scattergl',
         mode: 'markers',
-        x: cloud.x,
-        y: cloud.y,
         name: 'Brute force',
-        marker: { color: colors, size: 2.2, opacity: controls.bruteForceOpacity },
-        customdata: colorByPeriod ? cloud.extra : undefined,
+        _bruteForceCloud: true,
         hovertemplate: colorByPeriod
           ? '%{x:.5f}, %{y:.5f}<br>P%{customdata}<extra>Brute force</extra>'
           : '%{x:.5f}, %{y:.5f}<extra>Brute force</extra>',
         showlegend: true,
+        ...cloudTrace,
       })
-      if (cloud.x.length < cloud.total) {
-        notes.push(`cloud ${cloud.x.length.toLocaleString()}/${cloud.total.toLocaleString()} pts`)
-      }
     }
   }
 
@@ -383,7 +417,7 @@ function buildOverlay(
   const layout = baseLayout(spec, session, theme, controls)
   if (xProp !== 'param') (layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
   if (yProp !== 'x1') (layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
-  return { traces, layout, subtitle }
+  return { traces, layout, subtitle, cloudInfo }
 }
 
 function buildScatter(
@@ -391,12 +425,56 @@ function buildScatter(
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
+  options: FigureBuildOptions,
 ): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
   const available = plotAvailableProperties(session)
   const pointData = spec.pointData ?? {}
   const layout = baseLayout(spec, session, theme, controls)
+
+  // The plain brute-force diagram is one dense cloud: manage it under the
+  // same viewport LOD as the atlas overlay (legacy single-group fast path).
+  if (
+    session.analysisType === 'brute_force' &&
+    options.cloudCap === undefined &&
+    !controls.xProperty &&
+    !controls.yProperty &&
+    (spec.series ?? []).length === 1
+  ) {
+    const series = (spec.series ?? [])[0]
+    const xFull = series.x ?? []
+    const yFull = series.y ?? []
+    if (xFull.length && yFull.length) {
+      const sample = cloudViewportSample(
+        { xFull, yFull, periodFull: null, colorByPeriod: false, baseOpacity: controls.bruteForceOpacity },
+        options.view?.x ?? null,
+        options.view?.y ?? null,
+        options.cloudTarget ?? CLOUD_LOD_DEFAULT_TARGET,
+      )
+      traces.push({
+        type: 'scattergl',
+        mode: 'markers',
+        name: series.name ?? 'Brute force',
+        _bruteForceCloud: true,
+        x: sample.x,
+        y: sample.y,
+        marker: {
+          color: series.markerColor ?? STABLE_COLOR,
+          size: cloudMarkerSize(sample.count, controls.pointSize),
+          opacity: controls.bruteForceOpacity + 0.2,
+        },
+        hovertemplate: '%{x:.5f}, %{y:.5f}<extra></extra>',
+        showlegend: true,
+      })
+      return {
+        traces,
+        layout,
+        subtitle: `${xFull.length.toLocaleString()} points.`,
+        cloudInfo: { rendered: sample.count, windowTotal: sample.windowTotal },
+      }
+    }
+  }
 
   // Property overrides rebuild from pointData (the legacy scatter path);
   // otherwise the server's pre-shaped series render as-is.
@@ -737,8 +815,13 @@ export interface FigureBuildOptions {
   selection?: SelectionBoundsLike | null
   /** Switch the drag interaction to box select while staging. */
   selectDrag?: boolean
-  /** Override the rendered-cloud cap (vector export thins dense clouds). */
+  /** Export mode: stride-cap the cloud instead of viewport sampling
+   * (SVG thins to 80k; raster exports keep every point). */
   cloudCap?: number
+  /** Current axis window for viewport-LOD cloud sampling (null axes = full extent). */
+  view?: { x: [number, number] | null; y: [number, number] | null }
+  /** Detail target for the viewport-LOD cloud. */
+  cloudTarget?: number
 }
 
 /** Dashed rectangle marking the staged refinement selection. Unbounded y
@@ -767,7 +850,7 @@ export function buildPlotFigure(
 ): PlotFigure | null {
   const spec = session.plot as PlotSpec | undefined
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
-  const figure = buildFigureForKind(spec, session, theme, controls, branchView, options?.cloudCap ?? CLOUD_CAP)
+  const figure = buildFigureForKind(spec, session, theme, controls, branchView, options ?? {})
   if (!figure) return null
   if (spec.kind === 'overlay' && options?.selection) {
     figure.layout.shapes = [selectionShape(options.selection)]
@@ -784,13 +867,13 @@ function buildFigureForKind(
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
-  cloudCap: number,
+  options: FigureBuildOptions,
 ): PlotFigure | null {
   switch (spec.kind) {
     case 'overlay':
-      return buildOverlay(spec, session, theme, controls, branchView, cloudCap)
+      return buildOverlay(spec, session, theme, controls, branchView, options)
     case 'scatter':
-      return buildScatter(spec, session, theme, controls)
+      return buildScatter(spec, session, theme, controls, options)
     case 'heatmap':
       return buildHeatmap(spec, session, theme, controls)
     case 'phase_portrait':
