@@ -15,6 +15,7 @@ import type {
   SpectrumPlotSpec,
 } from './types'
 import type { PlotControlsState } from '../store/plot-controls'
+import { branchIsVisible, type BranchViewState } from '../store/branch-view'
 import { forEachSampledIndex } from './decimation'
 import {
   categoricalColor,
@@ -167,6 +168,7 @@ interface OverlayGroup {
   y: number[]
   period: number
   stability: string
+  branchId: string
   name: string
   color: string
   opacity: number
@@ -209,12 +211,14 @@ function overlaySnapshotTraces(
   xProp: string,
   yProp: string,
   registry: PaletteRegistry,
+  branchView: BranchViewState,
 ) {
   const groups = new Map<string, OverlayGroup>()
   for (const trace of snapshot.traces ?? []) {
     const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
     if (stability === 'stable' && !controls.showStable) continue
     if (stability === 'unstable' && !controls.showUnstable) continue
+    if (!branchIsVisible(branchView, String(trace.branchId ?? ''), Number(trace.period) || 0)) continue
     const xValues = traceNumericArray(snapshot, trace, xProp)
     const yValues = traceNumericArray(snapshot, trace, yProp)
     if (!xValues.length || !yValues.length) continue
@@ -238,6 +242,7 @@ function overlaySnapshotTraces(
       y: Array.from(yValues),
       period,
       stability,
+      branchId: String(trace.branchId ?? ''),
       name,
       color,
       opacity,
@@ -253,7 +258,11 @@ function overlaySnapshotTraces(
     name: group.name,
     line: {
       color: group.color,
-      width: controls.lineWidth + (group.stability === 'unstable' ? 0.4 : 0),
+      width:
+        controls.lineWidth +
+        (group.stability === 'unstable' ? 0.4 : 0) +
+        // Branch-table hover highlight (legacy bumped the hovered branch).
+        (branchView.hoveredBranchId === group.branchId ? 1.4 : 0),
       // Thicker dash pattern keeps unstable branches legible across the wide
       // point spacing of smooth continuations (legacy longdashdot choice).
       dash: group.stability === 'unstable' ? 'longdashdot' : 'solid',
@@ -289,6 +298,7 @@ function buildOverlay(
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
+  branchView: BranchViewState,
 ): PlotFigure {
   const traces: Record<string, unknown>[] = []
   const notes: string[] = []
@@ -346,12 +356,13 @@ function buildOverlay(
         xProp,
         yProp,
         registry,
+        branchView,
       ),
     )
   }
   if (spec.previewSnapshot && controls.showPreview) {
     traces.push(
-      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry),
+      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView),
     )
   }
   if (controls.showCurrent) {
@@ -723,12 +734,13 @@ export function buildPlotFigure(
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
+  branchView: BranchViewState,
 ): PlotFigure | null {
   const spec = session.plot as PlotSpec | undefined
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
   switch (spec.kind) {
     case 'overlay':
-      return buildOverlay(spec, session, theme, controls)
+      return buildOverlay(spec, session, theme, controls, branchView)
     case 'scatter':
       return buildScatter(spec, session, theme, controls)
     case 'heatmap':

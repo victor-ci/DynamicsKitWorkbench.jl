@@ -8,15 +8,11 @@ import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
 import { PlotSurface } from '../components/PlotSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
+import { BranchesTab } from '../components/inspect/BranchesTab'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
-
-const TAB_PLACEHOLDER: Record<Exclude<InspectTab, 'History' | 'View'>, string> = {
-  Branches: 'The branch table (visibility, stability, filters) ports with the analysis phase.',
-  Refine: 'Selection-based refinement (stage → preview → apply) ports with the analysis phase.',
-}
 
 function HistoryTab() {
   const log = useRunStore((s) => s.log)
@@ -320,9 +316,11 @@ export function WorkbenchPage() {
             <HistoryTab />
           ) : tab === 'View' ? (
             <ViewTab />
+          ) : tab === 'Branches' ? (
+            <BranchesTab />
           ) : (
             <div className="empty-state" style={{ margin: '18px auto' }}>
-              <span>{TAB_PLACEHOLDER[tab]}</span>
+              <span>Selection-based refinement (stage → preview → apply) ports with the refine phase.</span>
             </div>
           )}
         </div>

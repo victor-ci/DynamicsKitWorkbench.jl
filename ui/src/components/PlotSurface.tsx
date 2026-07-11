@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionPayload } from '../api/types'
 import { buildPlotFigure, type PlotThemeColors } from '../plot/build-figure'
+import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
 
 // Plotly is ~1 MB gzipped, so it loads as its own chunk on first use instead
@@ -28,6 +29,7 @@ interface PlotSurfaceProps {
 export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const controls = usePlotControlsStore()
+  const branchView = useBranchViewStore()
   const [engineReady, setEngineReady] = useState(false)
   // Bumped when the effective theme changes so the figure re-renders with the
   // right grid/font colors (the viewer toggle stamps data-theme on <html>).
@@ -51,7 +53,7 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
       const Plotly = await loadPlotly()
       const host = hostRef.current
       if (cancelled || !host) return
-      const figure = buildPlotFigure(session, readThemeColors(host), controls)
+      const figure = buildPlotFigure(session, readThemeColors(host), controls, branchView)
       if (!figure) {
         onSubtitle?.('This analysis returned a plot payload the renderer does not recognize yet.')
         return
@@ -67,7 +69,7 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, onSubtitle, controls])
+  }, [session, themeTick, onSubtitle, controls, branchView])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.

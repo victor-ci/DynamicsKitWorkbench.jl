@@ -1,7 +1,16 @@
 import { create } from 'zustand'
 import { getActiveProgress, postAbort, postRun } from '../api/client'
 import type { RunRequest, SessionPayload } from '../api/types'
+import type { BranchLike } from '../plot/branch-visibility-utils'
+import { useBranchViewStore } from './branch-view'
 import { useUiStore } from './ui'
+
+/** Keep the branch-visibility state coherent with the session that just
+ * arrived: full reset on a new session, prune on same-session updates. */
+function syncBranchView(session: SessionPayload) {
+  const plot = session.plot as { currentSnapshot?: { branches?: BranchLike[] } } | undefined
+  useBranchViewStore.getState().syncSession(session.id, plot?.currentSnapshot?.branches ?? [])
+}
 
 export type RunPhase = 'idle' | 'running' | 'stopping'
 export type LogTone = 'info' | 'success' | 'error' | 'muted'
@@ -120,6 +129,7 @@ export const useRunStore = create<RunState>((set, get) => ({
       const session = data.session
       const runtime = Number(session.analysisRuntimeMs)
       const durationMs = Number.isFinite(runtime) ? runtime : Date.now() - startedAt
+      syncBranchView(session)
       set({
         session,
         lastRun: { outcome: 'complete', durationMs, cacheHit: !!session.cacheHit },

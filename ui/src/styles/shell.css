@@ -829,6 +829,103 @@ table.data tr:last-child td {
   margin: 0;
 }
 
+/* ---------- branches table ---------- */
+.table-scroll {
+  overflow-y: auto;
+  max-height: 52vh;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.table-scroll table.data th,
+.table-scroll table.data td {
+  padding: 5px 8px;
+}
+.swatch {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  display: inline-block;
+  vertical-align: middle;
+}
+.stab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.stab .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  flex: none;
+}
+.stab.ok .dot {
+  background: var(--good);
+}
+.stab.bad .dot {
+  background: var(--crit);
+}
+.stab.mixed .dot {
+  background: var(--accent);
+}
+.branch-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.gen-chip {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--ink-3);
+}
+.branch-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.branch-actions .btn {
+  visibility: hidden;
+}
+tr:hover .branch-actions .btn {
+  visibility: visible;
+}
+.eye {
+  color: var(--ink-3);
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.eye:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.eye.off {
+  color: var(--border-strong);
+}
+.eye svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+tr.branch-hidden td {
+  opacity: 0.45;
+}
+
 /* ---------- switch ---------- */
 .switch {
   display: inline-flex;

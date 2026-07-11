@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell + configure + runner + plot + view-controls phase
+## Status: shell + configure + runner + plot + view-controls + branches phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -72,6 +72,13 @@ axes (mapped to the FFT pane for spectra), heatmap view switching
 width, cloud opacity, legend toggle, and reset. Defaults mirror the legacy
 resetPlotControlState.
 
-Next phases: branches/refine/history tabs, viewport cloud LOD, export
-modal + publication presets, sessions, cache, import modal.
+Branches tab: per-branch table from the snapshot's branch summaries (period,
+stability roll-up, point counts, generation/preview chips) with eye toggles,
+show/hide all, isolation that keeps a branch plus its refinement descendants
+(the legacy branchFamilyIds semantics via parentBranchId), period filter
+chips, and row-hover highlighting of the branch in the plot. Visibility
+state resets on new sessions and prunes on same-session snapshot updates.
+
+Next phases: refine tab, viewport cloud LOD, export modal + publication
+presets, sessions, cache, import modal.
 
