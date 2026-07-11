@@ -1,4 +1,6 @@
+import { useEffect } from 'react'
 import type { AnalysisOptionDescriptor } from '../../schema/types'
+import { expandIntRanges } from '../../schema/period-input'
 import {
   formatSchemaInputValue,
   parseSchemaInputValue,
@@ -13,6 +15,35 @@ import { useConfigStore } from '../../store/config'
 import { useUiStore } from '../../store/ui'
 import { Tip } from '../Tip'
 import { DraftInput } from './DraftInput'
+
+/** What a rejected input should say, per descriptor type — shown under the
+ * field until a valid value commits. */
+export function schemaInputHint(descriptor: AnalysisOptionDescriptor): string {
+  const label = descriptor.label ?? descriptor.key
+  if (descriptor.key === 'periods') {
+    return `${label}: enter whole numbers separated by commas — ranges like 1-16 or 1-4, 8, 10-12 also work.`
+  }
+  switch (descriptor.type) {
+    case 'int':
+      return `${label}: enter a whole number.`
+    case 'number':
+      return `${label}: enter a number.`
+    case 'csv_int':
+      return `${label}: enter whole numbers separated by commas (e.g. 1, 2, 4).`
+    case 'csv_number':
+      return `${label}: enter numbers separated by commas (e.g. 0.1, 0.25).`
+    case 'optional_number':
+      return `${label}: enter a number, or leave it empty.`
+    case 'optional_positive_int':
+      return `${label}: enter a whole number above zero, or leave it empty.`
+    case 'optional_nonnegative_int':
+      return `${label}: enter a whole number (0 or more), or leave it empty.`
+    case 'optional_positive_number':
+      return `${label}: enter a number above zero, or leave it empty.`
+    default:
+      return `${label}: this value is not valid.`
+  }
+}
 
 interface OptionFieldProps {
   descriptor: AnalysisOptionDescriptor
@@ -35,10 +66,17 @@ export function DocDot({ doc }: { doc?: string }) {
 export function OptionField({ descriptor, paramNames }: OptionFieldProps) {
   const value = useConfigStore((s) => s.runConfig[descriptor.key])
   const setOption = useConfigStore((s) => s.setOption)
+  const setFieldError = useConfigStore((s) => s.setFieldError)
+  const fieldError = useConfigStore((s) => s.fieldErrors[descriptor.key])
   const primaryKey = PARAM_MULTI_SELECT_PRIMARY[descriptor.key]
   const primary = useConfigStore((s) => (primaryKey ? s.runConfig[primaryKey] : undefined))
   const label = descriptor.label ?? descriptor.key
   const inputId = `opt-${descriptor.key}`
+
+  // A collapsed section unmounts its fields; a stale error must not keep
+  // blocking Run for an input the user can no longer see.
+  const key = descriptor.key
+  useEffect(() => () => setFieldError(key, null), [key, setFieldError])
 
   if (descriptor.type === 'bool') {
     return (
@@ -124,7 +162,7 @@ export function OptionField({ descriptor, paramNames }: OptionFieldProps) {
   // All text-backed types: numbers, optional numbers, csv, vector, matrix, string.
   const isMatrix = descriptor.type === 'matrix'
   return (
-    <div className={'field' + (isMatrix ? ' wide' : '')}>
+    <div className={'field' + (isMatrix ? ' wide' : '') + (fieldError ? ' has-error' : '')}>
       <label htmlFor={inputId}>
         {label}
         <DocDot doc={descriptor.doc} />
@@ -134,11 +172,17 @@ export function OptionField({ descriptor, paramNames }: OptionFieldProps) {
         textarea={isMatrix}
         formatted={formatSchemaInputValue(descriptor, value)}
         commit={(raw) => {
-          if (!schemaInputValid(descriptor, raw)) return false
-          setOption(descriptor.key, parseSchemaInputValue(descriptor, raw))
+          // The periods list accepts range shorthand (1-16, 1-4,8,10-12).
+          const effective = descriptor.key === 'periods' ? expandIntRanges(raw) : raw
+          if (effective === null || !schemaInputValid(descriptor, effective)) return false
+          setOption(descriptor.key, parseSchemaInputValue(descriptor, effective))
           return true
         }}
+        onValidityChange={(invalid) =>
+          setFieldError(descriptor.key, invalid ? schemaInputHint(descriptor) : null)
+        }
       />
+      {fieldError && <span className="field-error">{fieldError}</span>}
     </div>
   )
 }

@@ -38,10 +38,14 @@ interface ConfigState {
   runConfig: Record<string, unknown>
   /** Values for the system's constructorOptions (model options). */
   systemOptions: Record<string, unknown>
+  /** Fields whose current input text failed to parse — the message stays
+   * until a valid value commits, and any entry makes Run inaccessible. */
+  fieldErrors: Record<string, string>
   initFromSystem: (system: SystemSpec, schema: AnalysisOptionDescriptor[]) => void
   setOption: (key: string, value: unknown) => void
   setAnalysisParam: (name: string, value: number) => void
   setSystemOption: (name: string, value: unknown) => void
+  setFieldError: (key: string, message: string | null) => void
   applyPreset: (system: SystemSpec, preset: AnalysisPreset, schema: AnalysisOptionDescriptor[]) => void
   /** Initialize from a loaded session's stored run config (defaults + the
    * session's values, parameter-wise analysisParams merge like presets). */
@@ -56,14 +60,27 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   systemId: null,
   runConfig: {},
   systemOptions: {},
+  fieldErrors: {},
   initFromSystem: (system, schema) =>
     set({
       systemId: system.id,
       runConfig: systemDefaults(system, schema),
       systemOptions: constructorDefaults(system),
+      fieldErrors: {},
     }),
   setOption: (key, value) =>
     set((s) => ({ runConfig: { ...s.runConfig, [key]: value } })),
+  setFieldError: (key, message) =>
+    set((s) => {
+      if (!message) {
+        if (!(key in s.fieldErrors)) return s
+        const next = { ...s.fieldErrors }
+        delete next[key]
+        return { fieldErrors: next }
+      }
+      if (s.fieldErrors[key] === message) return s
+      return { fieldErrors: { ...s.fieldErrors, [key]: message } }
+    }),
   setAnalysisParam: (name, value) => {
     const params = { ...((get().runConfig.analysisParams as Record<string, number>) ?? {}) }
     params[name] = value
@@ -81,7 +98,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       ...((base.analysisParams as Record<string, number>) ?? {}),
       ...((overrides.analysisParams as Record<string, number>) ?? {}),
     }
-    set({ systemId: system.id, runConfig: merged })
+    set({ systemId: system.id, runConfig: merged, fieldErrors: {} })
   },
   adoptRunConfig: (system, runConfig, schema) => {
     const base = systemDefaults(system, schema)
@@ -95,6 +112,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       systemId: system.id,
       runConfig: merged,
       systemOptions: constructorDefaults(system),
+      fieldErrors: {},
     })
   },
 }))

@@ -35,6 +35,8 @@ function matchesQuery(descriptor: AnalysisOptionDescriptor, q: string): boolean 
 function ModelParamsGrid({ system, query }: { system: SystemSpec; query: string }) {
   const params = useConfigStore((s) => (s.runConfig.analysisParams as Record<string, number>) ?? {})
   const setAnalysisParam = useConfigStore((s) => s.setAnalysisParam)
+  const setFieldError = useConfigStore((s) => s.setFieldError)
+  const fieldErrors = useConfigStore((s) => s.fieldErrors)
   const entries = Object.entries(params).filter(
     ([name]) =>
       !query ||
@@ -43,24 +45,31 @@ function ModelParamsGrid({ system, query }: { system: SystemSpec; query: string 
   if (entries.length === 0) return null
   return (
     <div className="param-grid">
-      {entries.map(([name, value]) => (
-        <div className="field" key={name}>
-          <label htmlFor={`param-${name}`} className="mono">
-            {name}
-            <DocDot doc={system.parameterDocs?.[name]} />
-          </label>
-          <DraftInput
-            id={`param-${name}`}
-            formatted={value === undefined || value === null ? '' : String(value)}
-            commit={(raw) => {
-              const parsed = parseOptionalNumber(raw)
-              if (parsed === undefined) return false
-              setAnalysisParam(name, parsed)
-              return true
-            }}
-          />
-        </div>
-      ))}
+      {entries.map(([name, value]) => {
+        const errorKey = `param:${name}`
+        return (
+          <div className={'field' + (fieldErrors[errorKey] ? ' has-error' : '')} key={name}>
+            <label htmlFor={`param-${name}`} className="mono">
+              {name}
+              <DocDot doc={system.parameterDocs?.[name]} />
+            </label>
+            <DraftInput
+              id={`param-${name}`}
+              formatted={value === undefined || value === null ? '' : String(value)}
+              commit={(raw) => {
+                const parsed = parseOptionalNumber(raw)
+                if (parsed === undefined) return false
+                setAnalysisParam(name, parsed)
+                return true
+              }}
+              onValidityChange={(invalid) =>
+                setFieldError(errorKey, invalid ? `Model parameter ${name}: enter a number.` : null)
+              }
+            />
+            {fieldErrors[errorKey] && <span className="field-error">{fieldErrors[errorKey]}</span>}
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -792,7 +792,10 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         neighbor_seed_max_points=_as_int(get(run_config, "atlasNeighborSeedMaxPoints", 8), 8),
         threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
         cache_enabled=_as_bool(get(run_config, "fileCache", true), true),
-        time_budget_s=haskey(run_config, "atlasTimeBudget") ? _as_float(run_config["atlasTimeBudget"]) : nothing,
+        # An explicit null must mean "no budget", not a zero-second budget that
+        # silently skips every gap-refine/recovery pass after the initial scan.
+        time_budget_s=isnothing(get(run_config, "atlasTimeBudget", nothing)) ? nothing :
+            _as_float(run_config["atlasTimeBudget"]),
         reseed=ReseedConfig(
             enabled=_as_bool(get(run_config, "reseedEnabled", true), true),
             max_attempts=_as_int(get(run_config, "reseedMaxAttempts", 3), 3),

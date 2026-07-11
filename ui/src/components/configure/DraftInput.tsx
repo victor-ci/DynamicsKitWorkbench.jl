@@ -6,6 +6,10 @@ interface DraftInputProps {
   /** Parse and store the raw text; return false to reject (input shows an
    * invalid state and the store keeps its previous value). */
   commit: (raw: string) => boolean
+  /** Fires when a commit attempt fails (true) and when the field becomes
+   * valid again (false) — commit success or Escape revert. Lets the field
+   * surface a persistent error message and gate the Run action. */
+  onValidityChange?: (invalid: boolean) => void
   id?: string
   placeholder?: string
   textarea?: boolean
@@ -14,7 +18,7 @@ interface DraftInputProps {
 
 /** Text input that lets the user type freely and only commits on blur/Enter,
  * so canonical reformatting never fights half-typed values like "1e-". */
-export function DraftInput({ formatted, commit, id, placeholder, textarea, ariaLabel }: DraftInputProps) {
+export function DraftInput({ formatted, commit, onValidityChange, id, placeholder, textarea, ariaLabel }: DraftInputProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
 
@@ -22,8 +26,10 @@ export function DraftInput({ formatted, commit, id, placeholder, textarea, ariaL
     if (commit(raw)) {
       setDraft(null)
       setInvalid(false)
+      onValidityChange?.(false)
     } else {
       setInvalid(true)
+      onValidityChange?.(true)
     }
   }
 
@@ -48,6 +54,7 @@ export function DraftInput({ formatted, commit, id, placeholder, textarea, ariaL
       } else if (e.key === 'Escape') {
         setDraft(null)
         setInvalid(false)
+        onValidityChange?.(false)
       }
     },
   }

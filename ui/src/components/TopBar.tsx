@@ -1,4 +1,5 @@
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { useConfigStore } from '../store/config'
 import { useRunStore } from '../store/run'
 import { startAnalysisRun } from '../store/run-action'
 import { useUiStore, type ThemeChoice } from '../store/ui'
@@ -24,6 +25,7 @@ export function TopBar() {
   const runPhase = useRunStore((s) => s.phase)
   const elapsedMs = useRunStore((s) => s.elapsedMs)
   const abort = useRunStore((s) => s.abort)
+  const invalidFieldCount = useConfigStore((s) => Object.keys(s.fieldErrors).length)
 
   const ThemeIcon = theme === 'dark' ? IconMoon : theme === 'light' ? IconSun : IconThemeAuto
 
@@ -68,7 +70,16 @@ export function TopBar() {
         <span className={`conn-dot ${status}`} tabIndex={0} aria-label={connText} />
       </Tip>
       {runPhase === 'idle' ? (
-        <button className="btn primary" onClick={startAnalysisRun} disabled={status !== 'online'}>
+        <button
+          className="btn primary"
+          onClick={startAnalysisRun}
+          disabled={status !== 'online' || invalidFieldCount > 0}
+          title={
+            invalidFieldCount > 0
+              ? `Fix ${invalidFieldCount} invalid input${invalidFieldCount === 1 ? '' : 's'} in the Configure panel first`
+              : undefined
+          }
+        >
           <IconRun />
           Run
         </button>

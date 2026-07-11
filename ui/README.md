@@ -142,6 +142,17 @@ POST /api/systems/import. Success refreshes the catalog and selects the
 imported system; per-file errors render inline in the modal. Reachable from
 the Systems page and the command palette.
 
+Input validation: a field whose text fails to parse keeps its persistent
+explanation under the field until a valid value commits (the store keeps
+the previous value meanwhile), and any invalid field makes Run inaccessible
+— header button disabled with a tooltip, palette/footer path blocked with
+the messages listed. The Periods field accepts range shorthand: 1-16,
+1 - 16, or mixes like 1-4, 6, 8, 10-12 expand to the explicit list on
+commit. Run requests omit unset optional keys entirely (legacy parity) —
+the server distinguishes a missing key from an explicit null, e.g. a null
+atlasTimeBudget coerces to a zero-second budget that silently truncates
+atlas recovery.
+
 Plot chrome follows the approved wireframe: the toolbar subtitle stays
 descriptive (snapshot, coverage, view) while point/cell counts, LOD state,
 and decimation notes live in the bottom status strip alongside run timing

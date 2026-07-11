@@ -30,7 +30,14 @@ export function buildRunRequest(): RunRequest | null {
   )
   const runConfig = Object.fromEntries(
     Object.entries(config.runConfig).filter(
-      ([key]) => applicableKeys.has(key) || key === 'analysisParams',
+      ([key, value]) =>
+        (applicableKeys.has(key) || key === 'analysisParams') &&
+        // Unset optionals are OMITTED, matching the legacy payload: the server
+        // distinguishes a missing key (use its fallback) from a present one —
+        // e.g. an explicit atlasTimeBudget: null coerces to a zero-second
+        // budget and silently truncates atlas recovery.
+        value !== null &&
+        value !== undefined,
     ),
   )
   const systemOptions = Object.fromEntries(
@@ -66,6 +73,15 @@ export function startAnalysisRun() {
   const systemKind = (system.kind === 'continuous' || system.kind === 'discrete'
     ? system.kind
     : undefined) as SystemKind | undefined
+
+  // Unparseable field text blocks the run outright — otherwise the run would
+  // silently use the field's previous (still-committed) value.
+  const fieldErrors = Object.values(config.fieldErrors)
+  if (fieldErrors.length > 0) {
+    runStore.setRunError(fieldErrors)
+    ui.toast('Fix the invalid inputs before running', 'warn')
+    return
+  }
 
   const errors = validateRunConfig(catalog.optionSchema, analysis.id, systemKind, config.runConfig)
   if (errors.length > 0) {
