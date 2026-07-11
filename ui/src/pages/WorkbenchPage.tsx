@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
+import {
+  heatmapZoomRerunAvailable,
+  promoteToAtlas,
+  rerunHeatmapAtZoom,
+  stageOrbitsFromPhase,
+} from '../store/derived-actions'
+import { usePlotViewStore } from '../store/plot-view'
 import { useSliceStore } from '../store/slice'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
@@ -47,6 +54,9 @@ export function WorkbenchPage() {
   const goBackToMap = useSliceStore((s) => s.goBackToMap)
   const goForwardToSlice = useSliceStore((s) => s.goForwardToSlice)
   const sessionSupportsSlice = !!analysisCapabilities(session?.analysisType)?.supportsSlice
+  const viewX = usePlotViewStore((s) => s.x)
+  const viewY = usePlotViewStore((s) => s.y)
+  const zoomRerunReady = heatmapZoomRerunAvailable(session, { x: viewX, y: viewY })
   const derivedFrom = (session?.uiState as { derivedFrom?: { sourceMapSessionId?: string; sourceMapLabel?: string } } | undefined)?.derivedFrom
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
@@ -219,6 +229,36 @@ export function WorkbenchPage() {
             )
           )}
           <div className="grow" />
+          {zoomRerunReady && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Narrow the parameter bounds to the zoomed window and re-run"
+              onClick={rerunHeatmapAtZoom}
+            >
+              ⌖ Re-run at zoom
+            </button>
+          )}
+          {session?.analysisType === 'continuation' && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage an atlas run over this continuation's interval and periods"
+              onClick={promoteToAtlas}
+            >
+              ↑ Promote to atlas
+            </button>
+          )}
+          {session?.analysisType === 'phase_portrait' && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a periodic-orbit (skeleton) search at this portrait's parameter point"
+              onClick={stageOrbitsFromPhase}
+            >
+              ◎ Find periodic orbits here
+            </button>
+          )}
           {derivedFrom?.sourceMapSessionId && (
             <button
               className="ctx-chip"
