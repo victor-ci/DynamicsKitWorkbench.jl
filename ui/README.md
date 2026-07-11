@@ -174,5 +174,24 @@ skeleton-parameter fields (continuation and standalone skeleton) carry an
 "Auto-suggest from period scan" action that fills them from
 POST /api/suggestions/skeleton-params.
 
+Period labels: on overlays colored by anything other than period, a View-tab
+toggle anchors one P-label per period to that period's branch — the
+alternative to the period legend. Dragging the label text moves its
+persisted offset; dragging the anchor snaps on release to the nearest
+branch point of the same period, so a label can move between forks of its
+own period but never onto a wrong-period branch.
+
+Lyapunov display: Lyapunov heatmap views carry a Color range control —
+Auto (default) clamps the diverging colorscale to a robust 98th-percentile
+of |λ| so outlier cells can't wash out the zero-crossing structure, Full is
+the symmetric ±|λ|max, and Custom pre-fills editable bounds with the range
+currently in effect. A "Blank columns left of x" field masks a parameter
+region out of the view; the active clamp and mask are reported in the
+status strip.
+
+Settings → Appearance carries app-wide stable/unstable branch colors
+(applied wherever branches are colored by stability, including exports),
+replacing the legacy per-plot stability styling override.
+
 
 

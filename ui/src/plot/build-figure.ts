@@ -32,7 +32,12 @@ import {
   periodHeatmapColor,
   type PaletteRegistry,
 } from './color-utils'
-import { resolveHeatmapView, sampleHeatmapGridForContours } from './heatmap-utils'
+import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
+import {
+  buildPeriodLabelPlacements,
+  nearestSamePeriodAnchor,
+  type PeriodLabelCandidate,
+} from './period-label-utils'
 import { plotPropertyLabel } from './plot-property-utils'
 import { normalizeSpecialPointTypeKey, specialPointStyle } from './special-points'
 import { traceNumericArray } from './trace-data'
@@ -52,6 +57,9 @@ export interface PlotFigure {
   telemetry: string
   /** Set when a viewport-LOD cloud rendered: sampled vs in-window counts. */
   cloudInfo?: { rendered: number; windowTotal: number } | null
+  /** Per-period branch point sets backing the period-label annotations —
+   * the drag handler snaps dragged anchors against these. */
+  periodLabelCandidates?: PeriodLabelCandidate[] | null
 }
 
 const SERIES_CAP = 150_000
@@ -190,11 +198,12 @@ function overlayTraceColor(
   trace: { period?: number; stability?: string; branchId?: string },
   colorBy: string,
   registry: PaletteRegistry,
+  stabilityColors: { stable: string; unstable: string },
 ): { color: string; legendValue: string } {
   if (colorBy === 'stability') {
     const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
     return {
-      color: stability === 'unstable' ? UNSTABLE_COLOR : STABLE_COLOR,
+      color: stability === 'unstable' ? stabilityColors.unstable : stabilityColors.stable,
       legendValue: stability,
     }
   }
@@ -224,6 +233,8 @@ function overlaySnapshotTraces(
   yProp: string,
   registry: PaletteRegistry,
   branchView: BranchViewState,
+  stabilityColors: { stable: string; unstable: string },
+  labelCandidates?: PeriodLabelCandidate[],
 ) {
   const groups = new Map<string, OverlayGroup>()
   for (const trace of snapshot.traces ?? []) {
@@ -244,7 +255,7 @@ function overlaySnapshotTraces(
       existing.y.push(...yValues)
       continue
     }
-    const { color, legendValue } = overlayTraceColor(trace, controls.colorBy, registry)
+    const { color, legendValue } = overlayTraceColor(trace, controls.colorBy, registry, stabilityColors)
     const name = `${legendValue}${controls.colorBy === 'period' && stability === 'unstable' ? ' (unstable)' : ''}${LAYER_SUFFIX[layer] ?? ''}`
     const legendKey = `${layer}:${legendValue}:${controls.colorBy === 'period' ? stability : ''}`
     const showLegend = !legendKeys.has(legendKey)
@@ -261,6 +272,11 @@ function overlaySnapshotTraces(
       legendKey,
       showLegend,
     })
+  }
+  if (labelCandidates) {
+    for (const group of groups.values()) {
+      labelCandidates.push({ period: group.period, layer, x: group.x, y: group.y, opacity: group.opacity })
+    }
   }
   return Array.from(groups.values()).map((group) => ({
     type: 'scattergl',
@@ -320,6 +336,11 @@ function buildOverlay(
   const xProp = resolveProperty(controls.xProperty, available, 'param')
   const yProp = resolveProperty(controls.yProperty, available, 'x1')
   const registry = createPaletteRegistry()
+  const stabilityColors = options.stabilityColors ?? { stable: STABLE_COLOR, unstable: UNSTABLE_COLOR }
+  // P-labels only make sense when the legend is NOT already saying "P1/P2…" —
+  // i.e. any color mode except period (Victor's alternate-to-legend model).
+  const wantPeriodLabels = controls.showPeriodLabels && controls.colorBy !== 'period'
+  const labelCandidates: PeriodLabelCandidate[] | undefined = wantPeriodLabels ? [] : undefined
 
   if (controls.showBruteForce) {
     const pointData = spec.bruteForce?.pointData ?? {}
@@ -390,7 +411,7 @@ function buildOverlay(
   const legendKeys = new Set<string>()
   if (options.referenceSnapshot) {
     traces.push(
-      ...overlaySnapshotTraces(options.referenceSnapshot, 'reference', 0.42, legendKeys, controls, xProp, yProp, registry, branchView),
+      ...overlaySnapshotTraces(options.referenceSnapshot, 'reference', 0.42, legendKeys, controls, xProp, yProp, registry, branchView, stabilityColors, labelCandidates),
     )
   }
   if (spec.currentSnapshot && controls.showCurrent) {
@@ -405,12 +426,14 @@ function buildOverlay(
         yProp,
         registry,
         branchView,
+        stabilityColors,
+        labelCandidates,
       ),
     )
   }
   if (spec.previewSnapshot && controls.showPreview) {
     traces.push(
-      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView),
+      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView, stabilityColors, labelCandidates),
     )
   }
   if (controls.showCurrent) {
@@ -429,6 +452,43 @@ function buildOverlay(
     }
   }
 
+  if (labelCandidates?.length) {
+    // Saved anchors re-snap to the nearest same-period point at build time, so
+    // a stale anchor (restored session, pruned branch) can never float off.
+    const placements = buildPeriodLabelPlacements(labelCandidates, controls.periodLabelOffsets).map(
+      (placement) => {
+        const saved = controls.periodLabelAnchors[placement.key]
+        const snapped = saved ? nearestSamePeriodAnchor(labelCandidates, placement.period, saved) : null
+        return snapped ? { ...placement, x: snapped.x, y: snapped.y } : placement
+      },
+    )
+    if (placements.length) {
+      layout.annotations = placements.map((placement) => ({
+        _periodLabelKey: placement.key,
+        x: placement.x,
+        y: placement.y,
+        xref: 'x',
+        yref: 'y',
+        text: `P${placement.period}`,
+        showarrow: true,
+        ax: placement.ax,
+        ay: placement.ay,
+        axref: 'pixel',
+        ayref: 'pixel',
+        arrowhead: 2,
+        arrowsize: 1,
+        arrowwidth: 1.4,
+        arrowcolor: theme.muted,
+        bgcolor: 'rgba(127, 127, 127, 0.12)',
+        bordercolor: theme.muted,
+        borderwidth: 1,
+        borderpad: 4,
+        font: { color: theme.font, size: 11 },
+        captureevents: true,
+      }))
+    }
+  }
+
   let subtitle = showPreview
     ? `Previewing refined snapshot: ${spec.previewSnapshot?.label ?? ''}`
     : `Current snapshot: ${spec.currentSnapshot?.label ?? 'none'}`
@@ -440,7 +500,7 @@ function buildOverlay(
 
   if (xProp !== 'param') (layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
   if (yProp !== 'x1') (layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
-  return { traces, layout, subtitle, telemetry, cloudInfo }
+  return { traces, layout, subtitle, telemetry, cloudInfo, periodLabelCandidates: labelCandidates ?? null }
 }
 
 function buildScatter(
@@ -503,6 +563,7 @@ function buildScatter(
             'x1',
             createPaletteRegistry(),
             branchView,
+            options.stabilityColors ?? { stable: STABLE_COLOR, unstable: UNSTABLE_COLOR },
           ),
         )
       }
@@ -576,6 +637,32 @@ function buildScatter(
   return { traces, layout, subtitle, telemetry }
 }
 
+/** The Lyapunov color range under the View tab's range mode: robust — a p98
+ * clamp of |λ| so outlier cells can't wash out the zero crossing (the new
+ * default); full — nulls, which resolveHeatmapView turns into ±|λ|max (the
+ * legacy default); custom — the user's explicit bounds. */
+export function lyapunovDisplayFromControls(
+  spec: Pick<HeatmapPlotSpec, 'lyapunovLayer'>,
+  controls: Pick<
+    PlotControlsState,
+    'lyapunovRangeMode' | 'lyapunovColorMin' | 'lyapunovColorMax' | 'lyapunovMaskXBelow'
+  >,
+): { colorMin: number | null; colorMax: number | null; maskXBelow: number | null } {
+  let colorMin: number | null = null
+  let colorMax: number | null = null
+  if (controls.lyapunovRangeMode === 'custom') {
+    colorMin = controls.lyapunovColorMin
+    colorMax = controls.lyapunovColorMax
+  } else if (controls.lyapunovRangeMode === 'robust' && spec.lyapunovLayer) {
+    const robust = robustSymmetricLyapunovRange(spec.lyapunovLayer.z)
+    if (robust) {
+      colorMin = robust.colorMin
+      colorMax = robust.colorMax
+    }
+  }
+  return { colorMin, colorMax, maskXBelow: controls.lyapunovMaskXBelow }
+}
+
 function buildHeatmap(
   spec: HeatmapPlotSpec,
   session: SessionPayload,
@@ -591,7 +678,13 @@ function buildHeatmap(
         : 'period'
       : controls.heatmapView
   const view = resolveHeatmapView(
-    { x: spec.x, z: spec.z ?? [], maxPeriod: spec.maxPeriod, lyapunovLayer: spec.lyapunovLayer ?? null },
+    {
+      x: spec.x,
+      z: spec.z ?? [],
+      maxPeriod: spec.maxPeriod,
+      lyapunovLayer: spec.lyapunovLayer ?? null,
+      lyapunovDisplay: lyapunovDisplayFromControls(spec, controls),
+    },
     requestedView,
   )
   const tickConfig = view.tickMode === 'lyapunov'
@@ -654,7 +747,16 @@ function buildHeatmap(
   const rows = spec.z?.length ?? 0
   const cols = spec.z?.[0]?.length ?? 0
   const subtitle = `${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
-  const telemetry = `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} cells`
+  let telemetry = `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} cells`
+  if (view.isLyapunovView) {
+    if (controls.lyapunovRangeMode !== 'full' && view.lyapunovColorMin !== null && view.lyapunovColorMax !== null) {
+      const modeLabel = controls.lyapunovRangeMode === 'robust' ? 'robust' : 'custom'
+      telemetry += ` · color ${modeLabel} [${view.lyapunovColorMin.toFixed(3)}, ${view.lyapunovColorMax.toFixed(3)}]`
+    }
+    if (controls.lyapunovMaskXBelow !== null) {
+      telemetry += ` · masking x < ${controls.lyapunovMaskXBelow.toFixed(4)}`
+    }
+  }
   return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 
@@ -870,6 +972,8 @@ export interface FigureBuildOptions {
   cloudTarget?: number
   /** Saved-session snapshot rendered behind the plot at low opacity. */
   referenceSnapshot?: SnapshotPlotSpec | null
+  /** App-wide stability-encoding colors (Settings → Appearance). */
+  stabilityColors?: { stable: string; unstable: string }
   /** Staged 2D-map slice drawn as a dashed guide line on heatmaps. */
   sliceLine?: { orientation: 'sweepA' | 'sweepB'; value: number } | null
 }

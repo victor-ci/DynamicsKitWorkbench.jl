@@ -10,6 +10,7 @@ import {
   type CloudLODSource,
 } from '../plot/cloud-lod'
 import { canOverlayReference } from '../plot/overlay-reference'
+import { nearestSamePeriodAnchor, type PeriodLabelCandidate } from '../plot/period-label-utils'
 import { clickSelection, rangeSelection } from '../plot/selection-utils'
 import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
@@ -19,6 +20,7 @@ import { useReferenceStore } from '../store/reference'
 import { useSliceStore } from '../store/slice'
 import { useRefineStore } from '../store/refine'
 import { useRunStore } from '../store/run'
+import { useUiStore } from '../store/ui'
 
 // Plotly is ~1 MB gzipped, so it loads as its own chunk on first use instead
 // of inflating the app bundle.
@@ -86,6 +88,10 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const cloudIndexRef = useRef(-1)
   const baseTelemetryRef = useRef('')
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Period-label drag support: the rendered annotations (for index → period
+  // key lookup) and the per-period point sets dragged anchors snap against.
+  const labelAnnotationsRef = useRef<Record<string, unknown>[]>([])
+  const labelCandidatesRef = useRef<PeriodLabelCandidate[]>([])
   const controls = usePlotControlsStore()
   const branchView = useBranchViewStore()
   const referenceSession = useReferenceStore((s) => s.session)
@@ -94,6 +100,8 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const refineMode = useRefineStore((s) => s.mode)
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
+  const stableBranchColor = useUiStore((s) => s.stableBranchColor)
+  const unstableBranchColor = useUiStore((s) => s.unstableBranchColor)
   const [engineReady, setEngineReady] = useState(false)
   // Bumped when the effective theme changes so the figure re-renders with the
   // right grid/font colors (the viewer toggle stamps data-theme on <html>).
@@ -140,6 +148,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           supportsSlice && sliceFixedValue !== null
             ? { orientation: sliceOrientation, value: sliceFixedValue }
             : null,
+        stabilityColors: { stable: stableBranchColor, unstable: unstableBranchColor },
       })
       if (!figure) {
         onMetaRef.current?.({
@@ -151,6 +160,10 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
       cloudSourceRef.current = extractCloudSource(session, controls)
       cloudIndexRef.current = figure.traces.findIndex((t) => t._bruteForceCloud === true)
       baseTelemetryRef.current = figure.telemetry
+      labelAnnotationsRef.current = Array.isArray(figure.layout.annotations)
+        ? (figure.layout.annotations as Record<string, unknown>[])
+        : []
+      labelCandidatesRef.current = figure.periodLabelCandidates ?? []
       const cloudNote =
         figure.cloudInfo && cloudSourceRef.current
           ? cloudCountNote(
@@ -163,10 +176,14 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         subtitle: figure.subtitle,
         telemetry: [figure.telemetry, cloudNote].filter(Boolean).join(' · '),
       })
+      const hasPeriodLabels = labelAnnotationsRef.current.some((a) => '_periodLabelKey' in a)
       await Plotly.react(host, figure.traces, figure.layout, {
         responsive: true,
         displaylogo: false,
         modeBarButtonsToRemove: ['lasso2d', 'autoScale2d'],
+        // Period labels: the text (tail) drags freely; the anchor drags too,
+        // but the relayout handler snaps it to a same-period branch point.
+        edits: { annotationTail: hasPeriodLabels, annotationPosition: hasPeriodLabels },
       })
       if (cancelled) return
       setEngineReady(true)
@@ -210,6 +227,41 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         host.on('plotly_relayout', (payload) => {
           const event = payload as Record<string, unknown> | undefined
           if (!event) return
+          // Period-label drags: tail moves persist as offsets; anchor moves
+          // snap to the nearest point of a branch with the label's period.
+          const annotationUpdates = new Map<number, Record<string, number>>()
+          for (const [key, value] of Object.entries(event)) {
+            const match = /^annotations\[(\d+)\]\.(ax|ay|x|y)$/.exec(key)
+            if (!match) continue
+            const numeric = Number(value)
+            if (!Number.isFinite(numeric)) continue
+            const index = Number(match[1])
+            annotationUpdates.set(index, { ...annotationUpdates.get(index), [match[2]]: numeric })
+          }
+          if (annotationUpdates.size) {
+            const controlsStore = usePlotControlsStore.getState()
+            for (const [index, update] of annotationUpdates) {
+              const annotation = labelAnnotationsRef.current[index]
+              const periodKey = annotation && String(annotation._periodLabelKey ?? '')
+              if (!periodKey) continue
+              if ('ax' in update || 'ay' in update) {
+                controlsStore.setPeriodLabelOffset(periodKey, { ax: update.ax, ay: update.ay })
+              }
+              if ('x' in update || 'y' in update) {
+                const target = {
+                  x: update.x ?? Number(annotation.x),
+                  y: update.y ?? Number(annotation.y),
+                }
+                const snapped = nearestSamePeriodAnchor(
+                  labelCandidatesRef.current,
+                  Number(periodKey),
+                  target,
+                )
+                if (snapped) controlsStore.setPeriodLabelAnchor(periodKey, snapped)
+              }
+            }
+            return
+          }
           const touchesAxes =
             'xaxis.range[0]' in event ||
             'yaxis.range[0]' in event ||
@@ -261,7 +313,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue])
+  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue, stableBranchColor, unstableBranchColor])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.

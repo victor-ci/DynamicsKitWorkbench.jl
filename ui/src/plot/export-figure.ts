@@ -7,6 +7,7 @@
 import type { SessionPayload } from '../api/types'
 import type { BranchViewState } from '../store/branch-view'
 import type { PlotControlsState } from '../store/plot-controls'
+import { useUiStore } from '../store/ui'
 import { buildPlotFigure, type PlotThemeColors } from './build-figure'
 import type { PlotSpec } from './types'
 
@@ -82,6 +83,10 @@ export function buildExportFigure(
     // Vector output builds a node per point, so SVG thins dense clouds;
     // raster export keeps every point (the legacy guarantee).
     cloudCap: options.format === 'svg' ? SVG_CLOUD_CAP : Number.MAX_SAFE_INTEGER,
+    stabilityColors: {
+      stable: useUiStore.getState().stableBranchColor,
+      unstable: useUiStore.getState().unstableBranchColor,
+    },
   })
   if (!figure) return null
   const layout = { ...figure.layout }

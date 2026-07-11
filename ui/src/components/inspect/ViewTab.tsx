@@ -6,9 +6,15 @@ import { useCatalogStore } from '../../store/catalog'
 import { useReferenceStore } from '../../store/reference'
 import { useRunStore } from '../../store/run'
 import { useUiStore } from '../../store/ui'
-import { usePlotControlsStore, type HeatmapViewChoice } from '../../store/plot-controls'
-import { plotAvailableProperties } from '../../plot/build-figure'
+import {
+  usePlotControlsStore,
+  type HeatmapViewChoice,
+  type LyapunovRangeMode,
+} from '../../store/plot-controls'
+import { lyapunovDisplayFromControls, plotAvailableProperties } from '../../plot/build-figure'
+import { resolveHeatmapView } from '../../plot/heatmap-utils'
 import { availableColorPropertiesForPlot, plotPropertyLabel } from '../../plot/plot-property-utils'
+import { parseOptionalNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
 import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec } from '../../plot/types'
 
@@ -129,6 +135,123 @@ function ReferenceControl() {
   )
 }
 
+/** Lyapunov color-range + column-mask controls. The Custom fields
+ * pre-fill with the range currently in effect, so tweaking starts from
+ * visible numbers instead of blind guesses. */
+function LyapunovDisplayControls({ heatmap, analysisType }: { heatmap: HeatmapPlotSpec; analysisType: string }) {
+  const controls = usePlotControlsStore()
+  const requestedView =
+    controls.heatmapView === 'auto'
+      ? analysisType === 'lyapunov_field'
+        ? 'lyapunov'
+        : 'period'
+      : controls.heatmapView
+  const view = resolveHeatmapView(
+    {
+      x: heatmap.x,
+      z: heatmap.z ?? [],
+      maxPeriod: heatmap.maxPeriod,
+      lyapunovLayer: heatmap.lyapunovLayer ?? null,
+      lyapunovDisplay: lyapunovDisplayFromControls(heatmap, controls),
+    },
+    requestedView,
+  )
+  if (!view.isLyapunovView) return null
+
+  const setMode = (mode: LyapunovRangeMode) => {
+    if (mode === 'custom' && (controls.lyapunovColorMin === null || controls.lyapunovColorMax === null)) {
+      // Seed the custom bounds with whatever the plot is showing right now.
+      controls.set({
+        lyapunovRangeMode: mode,
+        lyapunovColorMin: controls.lyapunovColorMin ?? view.lyapunovColorMin,
+        lyapunovColorMax: controls.lyapunovColorMax ?? view.lyapunovColorMax,
+      })
+      return
+    }
+    controls.set({ lyapunovRangeMode: mode })
+  }
+
+  const MODES: { value: LyapunovRangeMode; label: string }[] = [
+    { value: 'robust', label: 'Auto' },
+    { value: 'full', label: 'Full' },
+    { value: 'custom', label: 'Custom' },
+  ]
+
+  return (
+    <>
+      <span className="micro">Lyapunov display</span>
+      <div className="field wide">
+        <label>Color range</label>
+        <div className="seg" role="group" aria-label="Lyapunov color range">
+          {MODES.map((mode) => (
+            <button
+              key={mode.value}
+              type="button"
+              className={controls.lyapunovRangeMode === mode.value ? 'on' : undefined}
+              aria-pressed={controls.lyapunovRangeMode === mode.value}
+              onClick={() => setMode(mode.value)}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {controls.lyapunovRangeMode === 'custom' ? (
+        <div className="field">
+          <label htmlFor="viewLyapMin">Range</label>
+          <div className="pair">
+            <DraftInput
+              id="viewLyapMin"
+              placeholder="min"
+              formatted={controls.lyapunovColorMin === null ? '' : String(controls.lyapunovColorMin)}
+              commit={(raw) => {
+                const parsed = parseOptionalNumber(raw)
+                if (parsed === undefined) return false
+                controls.set({ lyapunovColorMin: parsed })
+                return true
+              }}
+            />
+            <DraftInput
+              placeholder="max"
+              ariaLabel="Color range max"
+              formatted={controls.lyapunovColorMax === null ? '' : String(controls.lyapunovColorMax)}
+              commit={(raw) => {
+                const parsed = parseOptionalNumber(raw)
+                if (parsed === undefined) return false
+                controls.set({ lyapunovColorMax: parsed })
+                return true
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        <span className="set-note num">
+          Showing λ ∈ [{view.lyapunovColorMin?.toFixed(3)}, {view.lyapunovColorMax?.toFixed(3)}]
+          {controls.lyapunovRangeMode === 'robust' ? ' (robust clamp — outliers saturate)' : ' (full range)'}
+        </span>
+      )}
+      <div className="field">
+        <label htmlFor="viewLyapMask">Blank columns left of x</label>
+        <DraftInput
+          id="viewLyapMask"
+          placeholder="off"
+          formatted={controls.lyapunovMaskXBelow === null ? '' : String(controls.lyapunovMaskXBelow)}
+          commit={(raw) => {
+            if (raw.trim() === '') {
+              controls.set({ lyapunovMaskXBelow: null })
+              return true
+            }
+            const parsed = parseOptionalNumber(raw)
+            if (parsed === undefined) return false
+            controls.set({ lyapunovMaskXBelow: parsed })
+            return true
+          }}
+        />
+      </div>
+    </>
+  )
+}
+
 export function ViewTab() {
   const session = useRunStore((s) => s.session)
   const controls = usePlotControlsStore()
@@ -229,6 +352,7 @@ export function ViewTab() {
               <option value="lyapunov_zero_contour">Lyapunov + zero contour</option>
             </select>
           </div>
+          <LyapunovDisplayControls heatmap={heatmap} analysisType={session.analysisType} />
         </>
       )}
 
@@ -247,6 +371,21 @@ export function ViewTab() {
               <Toggle label="Atlas windows" checked={controls.showAtlasWindows} onChange={(v) => controls.set({ showAtlasWindows: v })} />
               <Toggle label="Atlas gaps" checked={controls.showAtlasGaps} onChange={(v) => controls.set({ showAtlasGaps: v })} />
               <Toggle label="Atlas seed points" checked={controls.showAtlasSeedPoints} onChange={(v) => controls.set({ showAtlasSeedPoints: v })} />
+            </>
+          )}
+          {controls.colorBy !== 'period' && (
+            <>
+              <Toggle
+                label="Period labels"
+                checked={controls.showPeriodLabels}
+                onChange={(v) => controls.set({ showPeriodLabels: v })}
+              />
+              {controls.showPeriodLabels && (
+                <span className="set-note">
+                  One P-label per period, anchored to its branch. Drag the text to reposition it;
+                  drag the anchor and it snaps to the nearest branch of that period.
+                </span>
+              )}
             </>
           )}
         </>

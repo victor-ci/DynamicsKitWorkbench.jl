@@ -145,6 +145,29 @@ export function resolveHeatmapView(
   };
 }
 
+// New for the rewrite: the default Lyapunov color range clamps to a high
+// quantile of |λ| instead of the full ±|λ|max, so a few strongly negative
+// outlier cells can't wash the interesting near-zero structure out of the
+// diverging colorscale.
+export function robustSymmetricLyapunovRange(
+  matrix: ReadonlyArray<ReadonlyArray<number | null | undefined>>,
+  quantile = 0.98,
+): { colorMin: number; colorMax: number } | null {
+  const magnitudes: number[] = [];
+  for (const row of matrix) {
+    for (const value of row) {
+      if (value === null || value === undefined) continue;
+      const numeric = Number(value);
+      if (Number.isFinite(numeric)) magnitudes.push(Math.abs(numeric));
+    }
+  }
+  if (!magnitudes.length) return null;
+  magnitudes.sort((a, b) => a - b);
+  const index = Math.min(magnitudes.length - 1, Math.max(0, Math.ceil(quantile * (magnitudes.length - 1))));
+  const bound = Math.max(magnitudes[index], 1e-6);
+  return { colorMin: -bound, colorMax: bound };
+}
+
 export interface HeatmapZoom {
   xMin: number;
   xMax: number;

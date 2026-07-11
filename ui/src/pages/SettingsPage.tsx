@@ -4,7 +4,13 @@ import type { CacheStats } from '../api/types'
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { buildRunRequest } from '../store/run-action'
 import { useRunStore } from '../store/run'
-import { useUiStore, type Density, type ThemeChoice } from '../store/ui'
+import {
+  DEFAULT_STABLE_COLOR,
+  DEFAULT_UNSTABLE_COLOR,
+  useUiStore,
+  type Density,
+  type ThemeChoice,
+} from '../store/ui'
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -153,7 +159,12 @@ export function SettingsPage() {
     setReducedMotion,
     showFieldHelp,
     setShowFieldHelp,
+    stableBranchColor,
+    unstableBranchColor,
+    setStabilityColors,
   } = useUiStore()
+  const customStabilityColors =
+    stableBranchColor !== DEFAULT_STABLE_COLOR || unstableBranchColor !== DEFAULT_UNSTABLE_COLOR
 
   return (
     <main className="page-doc">
@@ -210,6 +221,35 @@ export function SettingsPage() {
               <span className="track" />
             </label>
           </div>
+          <div className="field">
+            <label htmlFor="setStableColor">Stable branch color</label>
+            <input
+              id="setStableColor"
+              type="color"
+              value={stableBranchColor}
+              onChange={(e) => setStabilityColors(e.target.value, unstableBranchColor)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="setUnstableColor">Unstable branch color</label>
+            <input
+              id="setUnstableColor"
+              type="color"
+              value={unstableBranchColor}
+              onChange={(e) => setStabilityColors(stableBranchColor, e.target.value)}
+            />
+          </div>
+          {customStabilityColors && (
+            <button
+              className="btn sm ghost"
+              onClick={() => setStabilityColors(DEFAULT_STABLE_COLOR, DEFAULT_UNSTABLE_COLOR)}
+            >
+              Reset stability colors
+            </button>
+          )}
+          <p className="set-note">
+            Used wherever branches are colored by stability, in the plot and its exports.
+          </p>
         </div>
         <div className="set-card">
           <h3>Compute defaults</h3>

@@ -23,7 +23,14 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     showAtlasWindows: s.showAtlasWindows,
     showAtlasGaps: s.showAtlasGaps,
     showAtlasSeedPoints: s.showAtlasSeedPoints,
+    showPeriodLabels: s.showPeriodLabels,
+    periodLabelOffsets: s.periodLabelOffsets,
+    periodLabelAnchors: s.periodLabelAnchors,
     heatmapView: s.heatmapView,
+    lyapunovRangeMode: s.lyapunovRangeMode,
+    lyapunovColorMin: s.lyapunovColorMin,
+    lyapunovColorMax: s.lyapunovColorMax,
+    lyapunovMaskXBelow: s.lyapunovMaskXBelow,
     pointSize: s.pointSize,
     lineWidth: s.lineWidth,
     bruteForceOpacity: s.bruteForceOpacity,
@@ -38,7 +45,14 @@ function restorePlotControls(uiState: unknown) {
   const defaults = plotControlsSnapshot()
   const patch: Record<string, unknown> = {}
   for (const key of Object.keys(defaults)) {
-    if (key in stored && typeof stored[key] === typeof defaults[key]) {
+    if (!(key in stored)) continue
+    // Same-type restores plus null↔number swaps (the nullable Lyapunov clamps
+    // legitimately change JS type between "unset" and a number).
+    const sameType = typeof stored[key] === typeof defaults[key]
+    const nullableNumber =
+      (stored[key] === null || typeof stored[key] === 'number') &&
+      (defaults[key] === null || typeof defaults[key] === 'number')
+    if (sameType || nullableNumber) {
       patch[key] = stored[key]
     }
   }
