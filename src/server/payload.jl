@@ -1224,7 +1224,7 @@ function _plot_layout_payload(session::WorkbenchSession)
         return Dict(
             "xTitle" => String(bf.param_name),
             "yTitle" => "x (Poincaré section)",
-            "title" => "$(session.system_label) — Automatic continuation atlas"
+            "title" => "$(session.system_label) — Branch atlas"
         )
     elseif analysis_type == "continuation"
         param_name = isempty(session.system.param_names) ? "param" : _as_string(get(session.run_config, "bifurcationParam", String(first(session.system.param_names))), String(first(session.system.param_names)))
@@ -1238,7 +1238,7 @@ function _plot_layout_payload(session::WorkbenchSession)
         return Dict(
             "xTitle" => String(bf.param_name),
             "yTitle" => "x₁",
-            "title" => "$(session.system_label) — Brute-force diagram"
+            "title" => "$(session.system_label) — Bifurcation diagram"
         )
     elseif analysis_type == "lyapunov_diagram"
         result = session.data["lyapunov_diagram"]

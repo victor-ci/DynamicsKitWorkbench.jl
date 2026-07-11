@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { SystemSpec } from '../../api/types'
 import type { AnalysisOptionDescriptor, SystemKind } from '../../schema/types'
 import { applicableOptionDescriptors } from '../../schema/schema-utils'
-import { SECTION_ORDER, sectionTitle } from '../../schema/section-map'
+import { HIDDEN_OPTION_KEYS, SECTION_ORDER, sectionTitle } from '../../schema/section-map'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { useConfigStore } from '../../store/config'
 import { DraftInput } from './DraftInput'
@@ -169,7 +169,7 @@ export function ConfigureSections({ schema, analysisId, system, query }: Configu
 
   const sections = useMemo<Section[]>(() => {
     const applicable = applicableOptionDescriptors(schema, analysisId, systemKind, runConfig).filter(
-      (d) => !d.compatOnly && (!q || matchesQuery(d, q)),
+      (d) => !d.compatOnly && !HIDDEN_OPTION_KEYS.has(d.key) && (!q || matchesQuery(d, q)),
     )
     const byGroup = new Map<string, AnalysisOptionDescriptor[]>()
     for (const d of applicable) {

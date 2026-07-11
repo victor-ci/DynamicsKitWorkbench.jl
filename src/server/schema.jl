@@ -4,7 +4,7 @@ function _workbench_analysis_specs()
     [
         Dict(
             "id" => "atlas",
-            "label" => "Automatic continuation atlas",
+            "label" => "Branch atlas",
             "description" => "Uses a brute-force reconnaissance sweep to discover likely periodic windows, recover local periodic seeds, continue distinct branches, and adaptively refine unresolved gaps. Default analysis.",
             "supportsRefinement" => true,
             "capabilities" => Dict(
@@ -30,7 +30,7 @@ function _workbench_analysis_specs()
         ),
         Dict(
             "id" => "brute_force",
-            "label" => "Brute-force diagram",
+            "label" => "Bifurcation diagram",
             "description" => "Sweeps one bifurcation parameter and records the observed attractor points.",
             "supportsRefinement" => false,
             "capabilities" => Dict(

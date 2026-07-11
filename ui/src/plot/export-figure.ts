@@ -7,7 +7,7 @@
 import type { SessionPayload } from '../api/types'
 import type { BranchViewState } from '../store/branch-view'
 import type { PlotControlsState } from '../store/plot-controls'
-import { buildPlotFigure, type PlotThemeColors } from './build-figure'
+import { buildPlotFigure, PLOT_FONT_FAMILY, type PlotThemeColors } from './build-figure'
 import type { PlotSpec } from './types'
 
 export type ExportTheme = 'app' | 'light' | 'dark'
@@ -87,7 +87,7 @@ export function buildExportFigure(
   const layout = { ...figure.layout }
   delete layout.uirevision
   delete layout.dragmode
-  layout.font = { color: palette.font, size: options.fontSize }
+  layout.font = { color: palette.font, size: options.fontSize, family: PLOT_FONT_FAMILY }
   const margin = { ...(layout.margin as Record<string, number>) }
   if (options.showTitle && options.title.trim()) {
     // Title pins to the container top; the legend keeps its slot just above

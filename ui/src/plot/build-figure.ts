@@ -48,7 +48,14 @@ export interface PlotThemeColors {
   font: string
   grid: string
   muted: string
+  /** Hover-label surface/border; omitted (exports) falls back to grid tones. */
+  surface?: string
+  border?: string
 }
+
+/** Plotly's default face is "Open Sans, verdana" — visibly different from the
+ * app. Every figure text element uses the app's stack instead. */
+export const PLOT_FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif"
 
 export interface PlotFigure {
   traces: Record<string, unknown>[]
@@ -98,8 +105,15 @@ function baseLayout(
     },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { color: theme.font, size: 12 },
+    font: { color: theme.font, size: 12, family: PLOT_FONT_FAMILY },
     hovermode: 'closest',
+    // Themed hover cards instead of Plotly's trace-colored defaults, so
+    // tooltips read like the app's own surfaces.
+    hoverlabel: {
+      bgcolor: theme.surface ?? theme.grid,
+      bordercolor: theme.border ?? theme.grid,
+      font: { color: theme.font, family: PLOT_FONT_FAMILY, size: 12 },
+    },
     showlegend: controls.showLegend,
     legend: { orientation: 'h', x: 0, y: 1, yanchor: 'bottom', bgcolor: 'rgba(0,0,0,0)', borderwidth: 0 },
     // Preserves zoom/pan across re-renders of the same session; resets on a

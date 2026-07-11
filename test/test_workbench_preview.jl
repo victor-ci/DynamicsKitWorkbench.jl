@@ -221,7 +221,7 @@ with_temp_workbench_dirs() do _paths
         @test atlas_payload_out["atlasWindowCount"] == length(atlas_session.data["atlas_result"].windows)
         @test atlas_payload_out["atlasGapCount"] == length(atlas_session.data["atlas_result"].gaps)
         @test atlas_payload_out["atlasCoverageSummary"]["windowCount"] == length(atlas_session.data["atlas_result"].windows)
-        @test occursin("Automatic continuation atlas", atlas_payload_out["plot"]["layout"]["title"])
+        @test occursin("Branch atlas", atlas_payload_out["plot"]["layout"]["title"])
         @test haskey(atlas_payload_out["plot"]["atlas"], "windows")
         @test haskey(atlas_payload_out["plot"]["atlas"], "gaps")
         @test haskey(atlas_payload_out["plot"]["atlas"], "seedPoints")

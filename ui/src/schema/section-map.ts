@@ -36,6 +36,11 @@ export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: strin
   ],
 }
 
+/** Schema keys that stay in run payloads but never render in Configure:
+ * `threaded` is owned by Settings → Compute defaults (a per-run field would
+ * duplicate it), and `cacheSalt` is a scripting concern with no UI value. */
+export const HIDDEN_OPTION_KEYS = new Set(['threaded', 'cacheSalt'])
+
 /** Selects whose options are the selected system's parameter names. */
 export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])
 
