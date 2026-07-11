@@ -11,7 +11,7 @@ function kindLabel(kind?: string) {
 
 export function SystemsPage() {
   const { status, systems, selectSystem, refresh } = useCatalogStore()
-  const toast = useUiStore((s) => s.toast)
+  const setImportOpen = useUiStore((s) => s.setImportOpen)
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
 
@@ -35,10 +35,7 @@ export function SystemsPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button
-          className="btn primary"
-          onClick={() => toast('The import modal ports with the systems phase', 'warn')}
-        >
+        <button className="btn primary" onClick={() => setImportOpen(true)}>
           Import system…
         </button>
       </div>

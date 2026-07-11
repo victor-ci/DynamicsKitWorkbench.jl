@@ -84,7 +84,8 @@ describe('cloud marker sizing and notes', () => {
   })
 
   it('formats the rendered/total note', () => {
-    expect(cloudCountNote(500, 500)).toBe('cloud 500 pts')
-    expect(cloudCountNote(1000, 20_000)).toBe('cloud 1,000/20,000 pts in view')
+    expect(cloudCountNote(500, 500, 500)).toBe('500 pts')
+    expect(cloudCountNote(1000, 20_000, 20_000)).toBe('20,000 pts · 1,000 rendered (LOD)')
+    expect(cloudCountNote(800, 900, 20_000)).toBe('20,000 pts · 800 of 900 in view (LOD)')
   })
 })

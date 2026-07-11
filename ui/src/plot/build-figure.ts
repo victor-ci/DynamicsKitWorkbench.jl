@@ -45,7 +45,10 @@ export interface PlotThemeColors {
 export interface PlotFigure {
   traces: Record<string, unknown>[]
   layout: Record<string, unknown>
+  /** Descriptive context for the plot toolbar (snapshot, view, coverage). */
   subtitle: string
+  /** Point/cell counts and decimation notes for the bottom status strip. */
+  telemetry: string
   /** Set when a viewport-LOD cloud rendered: sampled vs in-window counts. */
   cloudInfo?: { rendered: number; windowTotal: number } | null
 }
@@ -344,6 +347,7 @@ function buildOverlay(
         if (cloud.x.length < cloud.total) {
           notes.push(`cloud ${cloud.x.length.toLocaleString()}/${cloud.total.toLocaleString()} pts`)
         }
+        cloudInfo = null
       } else {
         // Interactive mode: viewport LOD — sample inside the current axis
         // window so zooming reveals full detail where you look.
@@ -412,12 +416,12 @@ function buildOverlay(
     const coverage = spec.atlas.coverageSummary ?? {}
     subtitle += ` · Atlas windows ${coverage.windowCount ?? spec.atlas.windows?.length ?? 0}, gaps ${spec.atlas.gaps?.length ?? 0}`
   }
-  if (notes.length) subtitle += ` · Decimated ${notes.join(', ')}`
+  const telemetry = notes.length ? `decimated ${notes.join(', ')}` : ''
 
   const layout = baseLayout(spec, session, theme, controls)
   if (xProp !== 'param') (layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
   if (yProp !== 'x1') (layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
-  return { traces, layout, subtitle, cloudInfo }
+  return { traces, layout, subtitle, telemetry, cloudInfo }
 }
 
 function buildScatter(
@@ -470,7 +474,8 @@ function buildScatter(
       return {
         traces,
         layout,
-        subtitle: `${xFull.length.toLocaleString()} points.`,
+        subtitle: `${series.name ?? 'Brute force'} sweep`,
+        telemetry: '',
         cloudInfo: { rendered: sample.count, windowTotal: sample.windowTotal },
       }
     }
@@ -499,11 +504,12 @@ function buildScatter(
     })
     ;(layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
     ;(layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
-    let subtitle = `${sampled.total.toLocaleString()} points · ${plotPropertyLabel(yProp)} vs ${plotPropertyLabel(xProp)}.`
-    if (sampled.x.length < sampled.total) {
-      subtitle += ` Rendered ${sampled.x.length.toLocaleString()}.`
-    }
-    return { traces, layout, subtitle }
+    const subtitle = `${plotPropertyLabel(yProp)} vs ${plotPropertyLabel(xProp)}`
+    const telemetry =
+      sampled.x.length < sampled.total
+        ? `${sampled.total.toLocaleString()} pts · ${sampled.x.length.toLocaleString()} rendered`
+        : `${sampled.total.toLocaleString()} pts`
+    return { traces, layout, subtitle, telemetry }
   }
 
   let totalPoints = 0
@@ -529,9 +535,10 @@ function buildScatter(
       showlegend: true,
     })
   }
-  let subtitle = `${totalPoints.toLocaleString()} points across ${(spec.series ?? []).length} series.`
-  if (notes.length) subtitle += ` Decimated ${notes.join(', ')}.`
-  return { traces, layout, subtitle }
+  const subtitle = `${(spec.series ?? []).length} series`
+  let telemetry = `${totalPoints.toLocaleString()} pts`
+  if (notes.length) telemetry += ` · decimated ${notes.join(', ')}`
+  return { traces, layout, subtitle, telemetry }
 }
 
 function buildHeatmap(
@@ -611,8 +618,9 @@ function buildHeatmap(
   }
   const rows = spec.z?.length ?? 0
   const cols = spec.z?.[0]?.length ?? 0
-  const subtitle = `${cols}×${rows} grid · ${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
-  return { traces, layout: baseLayout(spec, session, theme, controls), subtitle }
+  const subtitle = `${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
+  const telemetry = `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} cells`
+  return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 
 function buildPhasePortrait(
@@ -671,7 +679,8 @@ function buildPhasePortrait(
     return {
       traces,
       layout,
-      subtitle: `3D phase portrait over ${labels.slice(0, 3).join(', ')} · ${x.length.toLocaleString()} samples.`,
+      subtitle: `3D phase portrait over ${labels.slice(0, 3).join(', ')}`,
+      telemetry: `${x.length.toLocaleString()} samples`,
     }
   }
 
@@ -735,7 +744,8 @@ function buildPhasePortrait(
   return {
     traces,
     layout,
-    subtitle: `Trajectory tail with ${canShowPoincare ? px.length : 0} Poincaré crossing${px.length === 1 ? '' : 's'}.`,
+    subtitle: `Trajectory tail with ${canShowPoincare ? px.length : 0} Poincaré crossing${px.length === 1 ? '' : 's'}`,
+    telemetry: `${x.length.toLocaleString()} samples`,
   }
 }
 
@@ -806,7 +816,8 @@ function buildSpectrum(
   return {
     traces,
     layout,
-    subtitle: `${runs.length} spectrum run${runs.length === 1 ? '' : 's'} with paired time-tail and FFT views.`,
+    subtitle: `${runs.length} spectrum run${runs.length === 1 ? '' : 's'} · paired time-tail and FFT views`,
+    telemetry: '',
   }
 }
 

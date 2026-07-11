@@ -49,6 +49,12 @@ export function CommandPalette() {
         },
       },
       {
+        id: 'import-system',
+        category: 'Systems',
+        label: 'Import system model…',
+        run: () => useUiStore.getState().setImportOpen(true),
+      },
+      {
         id: 'save-session',
         category: 'Session',
         label: 'Save session…',

@@ -4,6 +4,7 @@ import { NavRail } from './components/NavRail'
 import { TopBar } from './components/TopBar'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportModal } from './components/ExportModal'
+import { ImportModal } from './components/ImportModal'
 import { Toasts } from './components/Toasts'
 import { WorkbenchPage } from './pages/WorkbenchPage'
 import { SystemsPage } from './pages/SystemsPage'
@@ -37,6 +38,8 @@ export default function App() {
           ui.setPaletteOpen(false)
         } else if (ui.exportOpen) {
           ui.setExportOpen(false)
+        } else if (ui.importOpen) {
+          ui.setImportOpen(false)
         } else if (useRefineStore.getState().selection) {
           // Legacy affordance: Escape clears the staged refinement selection.
           useRefineStore.getState().setSelection(null)
@@ -61,6 +64,7 @@ export default function App() {
       </div>
       <CommandPalette />
       <ExportModal />
+      <ImportModal />
       <Toasts />
     </div>
   )

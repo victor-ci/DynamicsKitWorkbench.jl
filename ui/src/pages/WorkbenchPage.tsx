@@ -6,7 +6,7 @@ import { startAnalysisRun } from '../store/run-action'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
-import { PlotSurface } from '../components/PlotSurface'
+import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
@@ -44,7 +44,7 @@ export function WorkbenchPage() {
   const [tab, setTab] = useState<InspectTab>('View')
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
-  const [plotSubtitle, setPlotSubtitle] = useState('')
+  const [plotMeta, setPlotMeta] = useState<PlotMeta>({ subtitle: '', telemetry: '' })
 
   // (Re)initialize the run config whenever the selected system changes.
   useEffect(() => {
@@ -210,9 +210,9 @@ export function WorkbenchPage() {
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}
           </span>
-          {session && plotSubtitle ? (
-            <span className="plot-sub" title={plotSubtitle}>
-              {plotSubtitle}
+          {session && plotMeta.subtitle ? (
+            <span className="plot-sub" title={plotMeta.subtitle}>
+              {plotMeta.subtitle}
             </span>
           ) : (
             analysis?.capabilities?.plotKind && (
@@ -226,7 +226,15 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            <PlotSurface session={session} onSubtitle={setPlotSubtitle} />
+            <PlotSurface
+              session={session}
+              onMeta={(meta) =>
+                setPlotMeta((prev) => ({
+                  subtitle: meta.subtitle || prev.subtitle,
+                  telemetry: meta.telemetry,
+                }))
+              }
+            />
           ) : (
             <div className="empty-state">
               <IconPlot />
@@ -247,16 +255,17 @@ export function WorkbenchPage() {
             </>
           ) : (
             <>
-              <span>
-                {lastRun
-                  ? lastRun.outcome === 'complete'
+              <span>{session ? plotMeta.telemetry || '—' : 'No results'}</span>
+              <div className="grow" />
+              {lastRun && (
+                <span>
+                  {lastRun.outcome === 'complete'
                     ? `last run: ${formatDurationMs(lastRun.durationMs)}${lastRun.cacheHit ? ' · cache hit' : ''}`
                     : lastRun.outcome === 'aborted'
                       ? 'last run: stopped'
-                      : 'last run: failed'
-                  : 'No results'}
-              </span>
-              <div className="grow" />
+                      : 'last run: failed'}
+                </span>
+              )}
               <span>
                 {status === 'online'
                   ? 'server connected'

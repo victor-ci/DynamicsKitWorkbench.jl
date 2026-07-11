@@ -41,9 +41,10 @@ export interface CloudSample {
   windowTotal: number
 }
 
-export function cloudCountNote(rendered: number, total: number): string {
-  if (rendered >= total) return `cloud ${total.toLocaleString()} pts`
-  return `cloud ${rendered.toLocaleString()}/${total.toLocaleString()} pts in view`
+export function cloudCountNote(rendered: number, windowTotal: number, total: number): string {
+  if (rendered >= total) return `${total.toLocaleString()} pts`
+  if (windowTotal >= total) return `${total.toLocaleString()} pts · ${rendered.toLocaleString()} rendered (LOD)`
+  return `${total.toLocaleString()} pts · ${rendered.toLocaleString()} of ${windowTotal.toLocaleString()} in view (LOD)`
 }
 
 export function cloudViewportSample(

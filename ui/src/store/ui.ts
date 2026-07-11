@@ -41,6 +41,7 @@ interface UiState {
   rightCollapsed: boolean
   paletteOpen: boolean
   exportOpen: boolean
+  importOpen: boolean
   theme: ThemeChoice
   density: Density
   reducedMotion: boolean
@@ -49,6 +50,7 @@ interface UiState {
   toggleRight: () => void
   setPaletteOpen: (open: boolean) => void
   setExportOpen: (open: boolean) => void
+  setImportOpen: (open: boolean) => void
   setTheme: (theme: ThemeChoice) => void
   setDensity: (density: Density) => void
   setReducedMotion: (reduced: boolean) => void
@@ -63,6 +65,7 @@ export const useUiStore = create<UiState>((set) => ({
   rightCollapsed: window.matchMedia('(max-width: 1100px)').matches,
   paletteOpen: false,
   exportOpen: false,
+  importOpen: false,
   theme: readInitial(THEME_KEY, ['system', 'dark', 'light'] as const, 'system'),
   density: readInitial(DENSITY_KEY, ['compact', 'comfortable'] as const, 'compact'),
   reducedMotion: readInitial(MOTION_KEY, ['true', 'false'] as const, 'false') === 'true',
@@ -71,6 +74,7 @@ export const useUiStore = create<UiState>((set) => ({
   toggleRight: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setExportOpen: (exportOpen) => set({ exportOpen }),
+  setImportOpen: (importOpen) => set({ importOpen }),
   setTheme: (theme) => {
     try {
       localStorage.setItem(THEME_KEY, theme)

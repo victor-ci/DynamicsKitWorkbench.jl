@@ -135,5 +135,18 @@ into a chaotic band reveals every point there; the subtitle live-reports
 rendered/total. Marker size adapts to rendered density. Raster exports keep
 every point; SVG keeps the 80k vector cap.
 
-Next phases: import modal, overlay reference.
+Import: the system-import modal ports the path-based contract — the Julia
+server reads a .jl source (with constructor name/label/description/kwargs),
+a model.json manifest, or a catalog directory from its own filesystem via
+POST /api/systems/import. Success refreshes the catalog and selects the
+imported system; per-file errors render inline in the modal. Reachable from
+the Systems page and the command palette.
+
+Plot chrome follows the approved wireframe: the toolbar subtitle stays
+descriptive (snapshot, coverage, view) while point/cell counts, LOD state,
+and decimation notes live in the bottom status strip alongside run timing
+and server status.
+
+Next phases: overlay reference.
+
 

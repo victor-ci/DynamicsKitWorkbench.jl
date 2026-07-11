@@ -58,12 +58,19 @@ function readPlotView(host: PlotlyEventHost): PlotView {
   return { x: axisRange(host.layout?.xaxis), y: axisRange(host.layout?.yaxis) }
 }
 
-interface PlotSurfaceProps {
-  session: SessionPayload
-  onSubtitle?: (subtitle: string) => void
+export interface PlotMeta {
+  /** Descriptive context shown next to the plot title. */
+  subtitle: string
+  /** Counts/LOD notes shown in the bottom status strip (wireframe home). */
+  telemetry: string
 }
 
-export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
+interface PlotSurfaceProps {
+  session: SessionPayload
+  onMeta?: (meta: PlotMeta) => void
+}
+
+export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const hostRef = useRef<PlotlyEventHost>(null)
   const handlersAttached = useRef(false)
   const sessionIdRef = useRef<string | null>(null)
@@ -73,7 +80,7 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
   const cloudSourceRef = useRef<CloudLODSource | null>(null)
   const cloudIndexRef = useRef(-1)
   const viewRef = useRef<PlotView>({ x: null, y: null })
-  const baseSubtitleRef = useRef('')
+  const baseTelemetryRef = useRef('')
   const lodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controls = usePlotControlsStore()
   const branchView = useBranchViewStore()
@@ -115,17 +122,27 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
         cloudTarget: controls.cloudLodTarget,
       })
       if (!figure) {
-        onSubtitle?.('This analysis returned a plot payload the renderer does not recognize yet.')
+        onMeta?.({
+          subtitle: 'This analysis returned a plot payload the renderer does not recognize yet.',
+          telemetry: '',
+        })
         return
       }
       cloudSourceRef.current = extractCloudSource(session, controls)
       cloudIndexRef.current = figure.traces.findIndex((t) => t._bruteForceCloud === true)
-      baseSubtitleRef.current = figure.subtitle
-      onSubtitle?.(
+      baseTelemetryRef.current = figure.telemetry
+      const cloudNote =
         figure.cloudInfo && cloudSourceRef.current
-          ? `${figure.subtitle} · ${cloudCountNote(figure.cloudInfo.rendered, cloudSourceRef.current.xFull.length)}`
-          : figure.subtitle,
-      )
+          ? cloudCountNote(
+              figure.cloudInfo.rendered,
+              figure.cloudInfo.windowTotal,
+              cloudSourceRef.current.xFull.length,
+            )
+          : ''
+      onMeta?.({
+        subtitle: figure.subtitle,
+        telemetry: [figure.telemetry, cloudNote].filter(Boolean).join(' · '),
+      })
       await Plotly.react(host, figure.traces, figure.layout, {
         responsive: true,
         displaylogo: false,
@@ -195,9 +212,15 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
                 [cloudIndexRef.current],
               ),
             )
-            onSubtitle?.(
-              `${baseSubtitleRef.current} · ${cloudCountNote(sample.count, source.xFull.length)}`,
-            )
+            onMeta?.({
+              subtitle: '',
+              telemetry: [
+                baseTelemetryRef.current,
+                cloudCountNote(sample.count, sample.windowTotal, source.xFull.length),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            })
           }, 120)
         })
       }
@@ -205,7 +228,7 @@ export function PlotSurface({ session, onSubtitle }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, onSubtitle, controls, branchView, refineMode, refineSelection, clickWidth])
+  }, [session, themeTick, onMeta, controls, branchView, refineMode, refineSelection, clickWidth])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.
