@@ -9,6 +9,7 @@ import { SystemsPage } from './pages/SystemsPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { useCatalogStore } from './store/catalog'
+import { useRefineStore } from './store/refine'
 import { useUiStore } from './store/ui'
 
 export default function App() {
@@ -30,7 +31,13 @@ export default function App() {
         e.preventDefault()
         useUiStore.getState().setPaletteOpen(true)
       } else if (e.key === 'Escape') {
-        useUiStore.getState().setPaletteOpen(false)
+        const ui = useUiStore.getState()
+        if (ui.paletteOpen) {
+          ui.setPaletteOpen(false)
+        } else if (useRefineStore.getState().selection) {
+          // Legacy affordance: Escape clears the staged refinement selection.
+          useRefineStore.getState().setSelection(null)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)

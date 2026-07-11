@@ -48,6 +48,9 @@ interface RunState {
   abort: () => Promise<void>
   setRunError: (errors: string[] | null) => void
   addLog: (message: string, tone?: LogTone) => void
+  /** Replace the session (refinement preview/apply, refresh) and keep the
+   * branch-visibility state coherent with it. */
+  setSession: (session: SessionPayload) => void
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -86,6 +89,10 @@ export const useRunStore = create<RunState>((set, get) => ({
   addLog: (message, tone = 'info') =>
     set((s) => ({ log: [{ time: timestamp(), message, tone }, ...s.log].slice(0, 200) })),
   setRunError: (runError) => set({ runError }),
+  setSession: (session) => {
+    syncBranchView(session)
+    set({ session })
+  },
   run: async (request) => {
     if (get().phase !== 'idle') return
     const toast = useUiStore.getState().toast

@@ -44,3 +44,17 @@ export const postRun = (request: RunRequest) =>
 export const getActiveProgress = () => api<ProgressPayload>('/api/runs/active-progress')
 export const postAbort = () =>
   api<{ requested: boolean }>('/api/runs/abort', { method: 'POST', body: '{}' })
+
+export const postRefinementPreview = (sessionId: string, payload: Record<string, unknown>) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+export const postPreviewApply = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview/apply`, {
+    method: 'POST',
+  })
+export const postPreviewDiscard = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview/discard`, {
+    method: 'POST',
+  })

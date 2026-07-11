@@ -16,6 +16,7 @@ import type {
 } from './types'
 import type { PlotControlsState } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
+import type { SelectionBoundsLike } from './selection-utils'
 import { forEachSampledIndex } from './decimation'
 import {
   categoricalColor,
@@ -730,14 +731,57 @@ function buildSpectrum(
   }
 }
 
+export interface RefineOverlayOptions {
+  /** Staged refinement selection to draw as a dashed region. */
+  selection?: SelectionBoundsLike | null
+  /** Switch the drag interaction to box select while staging. */
+  selectDrag?: boolean
+}
+
+/** Dashed rectangle marking the staged refinement selection. Unbounded y
+ * (range mode) pins the rectangle to the full plot height via paper refs. */
+function selectionShape(selection: SelectionBoundsLike) {
+  const boundedY = Number.isFinite(selection.yMin) && Number.isFinite(selection.yMax)
+  return {
+    type: 'rect',
+    xref: 'x',
+    x0: selection.xMin,
+    x1: selection.xMax,
+    yref: boundedY ? 'y' : 'paper',
+    y0: boundedY ? selection.yMin : 0,
+    y1: boundedY ? selection.yMax : 1,
+    line: { color: '#e8a33c', width: 1.4, dash: 'dot' },
+    fillcolor: 'rgba(232, 163, 60, 0.07)',
+  }
+}
+
 export function buildPlotFigure(
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
   branchView: BranchViewState,
+  refine?: RefineOverlayOptions,
 ): PlotFigure | null {
   const spec = session.plot as PlotSpec | undefined
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
+  const figure = buildFigureForKind(spec, session, theme, controls, branchView)
+  if (!figure) return null
+  if (spec.kind === 'overlay' && refine?.selection) {
+    figure.layout.shapes = [selectionShape(refine.selection)]
+  }
+  if (spec.kind === 'overlay' && refine?.selectDrag) {
+    figure.layout.dragmode = 'select'
+  }
+  return figure
+}
+
+function buildFigureForKind(
+  spec: PlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+  branchView: BranchViewState,
+): PlotFigure | null {
   switch (spec.kind) {
     case 'overlay':
       return buildOverlay(spec, session, theme, controls, branchView)

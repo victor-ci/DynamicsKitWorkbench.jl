@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell + configure + runner + plot + view-controls + branches phase
+## Status: shell + configure + runner + plot + view-controls + branches + refine phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -79,6 +79,18 @@ show/hide all, isolation that keeps a branch plus its refinement descendants
 chips, and row-hover highlighting of the branch in the plot. Visibility
 state resets on new sessions and prunes on same-session snapshot updates.
 
-Next phases: refine tab, viewport cloud LOD, export modal + publication
-presets, sessions, cache, import modal.
+Refine tab: the stage → preview → apply/discard workflow for atlas sessions.
+Selection modes (zoom/box/range/click) switch the plot's drag interaction and
+capture Plotly select/click events through the ported selection-utils; a
+manual interval entry and Escape-to-clear round out staging. The staged
+region renders as a dashed rectangle on the plot (paper-pinned when y is
+unbounded). Preview posts the legacy payload (selection, periods,
+autoFactor/factor, discoverMissingPeriods, extendExistingOnly, optional
+Newton overrides) to /api/runs/:id/preview, rehydrates the omitted current
+snapshot from the held session, and renders preview branches at full opacity
+over the muted current layer; apply/discard resolve the preview and clear
+the selection.
+
+Next phases: viewport cloud LOD, export modal + publication presets,
+sessions, cache, import modal.
 

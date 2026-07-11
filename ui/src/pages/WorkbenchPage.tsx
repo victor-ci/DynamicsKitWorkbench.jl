@@ -9,6 +9,7 @@ import { ConfigureSections } from '../components/configure/ConfigureSections'
 import { PlotSurface } from '../components/PlotSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
+import { RefineTab } from '../components/inspect/RefineTab'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
@@ -319,9 +320,7 @@ export function WorkbenchPage() {
           ) : tab === 'Branches' ? (
             <BranchesTab />
           ) : (
-            <div className="empty-state" style={{ margin: '18px auto' }}>
-              <span>Selection-based refinement (stage → preview → apply) ports with the refine phase.</span>
-            </div>
+            <RefineTab />
           )}
         </div>
       </SidePanel>

@@ -829,6 +829,40 @@ table.data tr:last-child td {
   margin: 0;
 }
 
+/* ---------- refine tab ---------- */
+.seg {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seg button {
+  flex: 1;
+  padding: 5px 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  background: var(--surface-2);
+}
+.seg button + button {
+  border-left: 1px solid var(--border);
+}
+.seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sel-card {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: flex-start;
+}
+
 /* ---------- branches table ---------- */
 .table-scroll {
   overflow-y: auto;
