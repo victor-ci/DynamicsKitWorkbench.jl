@@ -35,6 +35,9 @@ export interface PlotControlsState {
   logX: boolean
   logY: boolean
   showLegend: boolean
+  /** Fold / period-doubling / Hopf markers on the current branches (and
+   * their legend entries) in continuation and atlas overlays. */
+  showSpecialPoints: boolean
   showAtlasWindows: boolean
   showAtlasGaps: boolean
   showAtlasSeedPoints: boolean
@@ -88,6 +91,7 @@ const DEFAULTS: PlotControlsState = {
   logX: false,
   logY: false,
   showLegend: true,
+  showSpecialPoints: true,
   showAtlasWindows: true,
   showAtlasGaps: true,
   showAtlasSeedPoints: false,

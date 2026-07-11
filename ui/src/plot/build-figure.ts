@@ -455,7 +455,7 @@ function buildOverlay(
       ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView, labelCandidates),
     )
   }
-  if (controls.showCurrent) {
+  if (controls.showCurrent && controls.showSpecialPoints) {
     traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp))
   }
 

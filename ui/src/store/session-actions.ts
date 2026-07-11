@@ -20,6 +20,7 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     logX: s.logX,
     logY: s.logY,
     showLegend: s.showLegend,
+    showSpecialPoints: s.showSpecialPoints,
     showAtlasWindows: s.showAtlasWindows,
     showAtlasGaps: s.showAtlasGaps,
     showAtlasSeedPoints: s.showAtlasSeedPoints,

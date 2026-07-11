@@ -432,6 +432,12 @@ export function ViewTab() {
           )}
           <Toggle label="Stable branches" checked={controls.showStable} onChange={(v) => controls.set({ showStable: v })} />
           <Toggle label="Unstable branches" checked={controls.showUnstable} onChange={(v) => controls.set({ showUnstable: v })} />
+          <Toggle
+            label="Bifurcation points"
+            checked={controls.showSpecialPoints}
+            onChange={(v) => controls.set({ showSpecialPoints: v })}
+            doc="Fold, period-doubling, and Hopf markers on the current branches, with their legend entries."
+          />
           {overlay?.atlas && (
             <>
               <Toggle label="Atlas windows" checked={controls.showAtlasWindows} onChange={(v) => controls.set({ showAtlasWindows: v })} />
