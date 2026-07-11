@@ -6,6 +6,7 @@ import { startAnalysisRun } from '../store/run-action'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
+import { PlotSurface } from '../components/PlotSurface'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
@@ -75,6 +76,7 @@ export function WorkbenchPage() {
   const [tab, setTab] = useState<InspectTab>('View')
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
+  const [plotSubtitle, setPlotSubtitle] = useState('')
 
   // (Re)initialize the run config whenever the selected system changes.
   useEffect(() => {
@@ -234,10 +236,20 @@ export function WorkbenchPage() {
             <IconPanelLeft />
           </button>
           <span className="plot-title">
-            {analysis && system ? `${analysis.label} — ${system.label}` : 'Workbench'}
+            {session
+              ? `${session.analysisType} — ${session.systemLabel ?? session.systemKey}`
+              : analysis && system
+                ? `${analysis.label} — ${system.label}`
+                : 'Workbench'}
           </span>
-          {analysis?.capabilities?.plotKind && (
-            <span className="plot-sub">{analysis.capabilities.plotKind}</span>
+          {session && plotSubtitle ? (
+            <span className="plot-sub" title={plotSubtitle}>
+              {plotSubtitle}
+            </span>
+          ) : (
+            analysis?.capabilities?.plotKind && (
+              <span className="plot-sub">{analysis.capabilities.plotKind}</span>
+            )
           )}
           <div className="grow" />
           <button className="icon-btn" onClick={toggleRight} title="Toggle inspect panel">
@@ -246,35 +258,14 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            <div className="empty-state">
-              <IconPlot />
-              <span>
-                <b>
-                  {session.analysisType} — {session.systemLabel ?? session.systemKey}
-                </b>
-              </span>
-              <span className="num">
-                Completed in {formatDurationMs(Number(session.analysisRuntimeMs))}
-                {session.cacheHit ? ' (cache hit)' : ''}
-                {typeof session.atlasWindowCount === 'number'
-                  ? ` · ${session.atlasWindowCount} windows, ${session.atlasGapCount ?? 0} gaps`
-                  : ''}
-                {typeof session.historyLength === 'number' && session.historyLength > 0
-                  ? ` · ${session.historyLength} snapshot${session.historyLength === 1 ? '' : 's'} in history`
-                  : ''}
-              </span>
-              <span>Session loaded — plot rendering ports in the next phase.</span>
-            </div>
+            <PlotSurface session={session} onSubtitle={setPlotSubtitle} />
           ) : (
             <div className="empty-state">
               <IconPlot />
               <span>
                 <b>No analysis run yet.</b>
               </span>
-              <span>
-                Configure on the left and press Run. Plot rendering ports in the next phase; results
-                land here as a session summary meanwhile.
-              </span>
+              <span>Configure on the left and press Run — results render here.</span>
             </div>
           )}
         </div>

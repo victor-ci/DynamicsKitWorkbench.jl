@@ -24,7 +24,7 @@ Without the Julia server the shell runs in offline mode (status chip shows
 `ui/dist/` (routing is hash-based, so the bundle can later be served by the
 Julia server without an SPA history fallback).
 
-## Status: shell + configure + runner phase
+## Status: shell + configure + runner + plot phase
 
 Done: nav rail + pages (Workbench / Systems / Sessions / Settings), top bar
 with context chips + server status, collapsible Configure/Inspect panels with
@@ -51,6 +51,18 @@ stopping-until-checkpoint state machine, cache-hit reporting, an activity log
 in the History tab, and the session summary surfaced until plot rendering
 ports.
 
-Next phases: Plotly plot surface with the decimated/LOD trace pipeline,
+Plot surface: Plotly (npm, lazy-loaded as its own chunk) renders every plot
+kind from the session payload — overlay (brute-force cloud + NaN-coalesced
+branch groups + special-point markers + preview snapshots), scatter, period/
+Lyapunov heatmaps with the discrete colorscale and codim-2 curve overlays,
+2D/3D phase portraits with time coloring and Poincaré crossings, and paired
+time/FFT spectrum panes. The columnar trace decoding (`traceColumns` +
+1-based `columnIndices`), decimation, color palettes, and heatmap-view logic
+are ported unchanged from the legacy frontend with their tests. Zoom/pan
+persists across re-renders per session (`uirevision`), the figure re-themes
+live on light/dark switches, and dense clouds are sampled to a 150k cap
+(viewport LOD ports with the View-tab phase).
+
+Next phases: View-tab plot controls (properties, styling, filters, export),
 branches/refine/history tabs, sessions, cache, import/export modals.
 

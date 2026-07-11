@@ -12,4 +12,8 @@ export default defineConfig({
       '/api': { target: 'http://127.0.0.1:9384', changeOrigin: true },
     },
   },
+  build: {
+    // Plotly is a deliberate ~3.5 MB lazy-loaded chunk; don't warn about it.
+    chunkSizeWarningLimit: 4200,
+  },
 })

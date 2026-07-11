@@ -186,7 +186,13 @@ kbd {
   padding: 1px 5px;
   color: var(--ink-2);
 }
-svg {
+/* Icon strokes, scoped to the app's own inline icons — a bare `svg` selector
+   would leak into Plotly's SVG output (legend frames, axis art). */
+.rail-btn svg,
+.icon-btn svg,
+.btn svg,
+.search-btn svg,
+.empty-state svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
