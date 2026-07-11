@@ -58,3 +58,8 @@ export const postPreviewDiscard = (sessionId: string) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview/discard`, {
     method: 'POST',
   })
+export const postRestoreSnapshot = (sessionId: string, snapshotId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ snapshotId }),
+  })

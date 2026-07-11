@@ -10,40 +10,11 @@ import { PlotSurface } from '../components/PlotSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
+import { HistoryTab } from '../components/inspect/HistoryTab'
 import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
-
-function HistoryTab() {
-  const log = useRunStore((s) => s.log)
-  const progressTail = useRunStore((s) => s.progressTail)
-  const phase = useRunStore((s) => s.phase)
-  return (
-    <>
-      {phase !== 'idle' && progressTail.length > 0 && (
-        <>
-          <span className="micro">Live log</span>
-          <div className="log">{progressTail.join('\n')}</div>
-        </>
-      )}
-      <span className="micro">Activity</span>
-      {log.length === 0 ? (
-        <div className="empty-state" style={{ margin: '18px auto' }}>
-          <span>No runs yet this session.</span>
-        </div>
-      ) : (
-        <div className="log">
-          {log.map((line, i) => (
-            <div key={i} className={`log-line ${line.tone}`}>
-              <span className="num">{line.time}</span>  {line.message}
-            </div>
-          ))}
-        </div>
-      )}
-    </>
-  )
-}
 
 export function WorkbenchPage() {
   const { leftCollapsed, rightCollapsed, toggleLeft, toggleRight } = useUiStore()

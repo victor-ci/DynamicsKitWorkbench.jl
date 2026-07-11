@@ -829,6 +829,34 @@ table.data tr:last-child td {
   margin: 0;
 }
 
+/* ---------- history tab ---------- */
+.snap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.snap:hover {
+  background: var(--surface-2);
+}
+.snap.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.snap-meta {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.snap .snap-restore {
+  visibility: hidden;
+}
+.snap:hover .snap-restore {
+  visibility: visible;
+}
+
 /* ---------- refine tab ---------- */
 .seg {
   display: flex;

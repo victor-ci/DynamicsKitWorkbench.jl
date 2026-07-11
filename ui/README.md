@@ -91,6 +91,12 @@ snapshot from the held session, and renders preview branches at full opacity
 over the muted current layer; apply/discard resolve the preview and clear
 the selection.
 
+History tab: snapshot list (current pinned with accent styling; older
+snapshots newest-first with time and branch counts) with hover-revealed
+Restore via POST /api/runs/:id/restore — restoring swaps the snapshots so
+you can flip back and forth — above the live run tail and the tone-colored
+activity log.
+
 Next phases: viewport cloud LOD, export modal + publication presets,
 sessions, cache, import modal.
 
