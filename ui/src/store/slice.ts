@@ -42,7 +42,7 @@ interface SliceState extends SliceNav {
   busyNav: boolean
   set: (patch: Partial<Pick<SliceState, 'orientation' | 'fixedValue' | 'target' | 'useZoom'>>) => void
   setFromClick: (clickX: number, clickY: number) => void
-  runSlice: () => void
+  runSlice: (autoRun: boolean) => void
   goBackToMap: () => Promise<void>
   goForwardToSlice: () => Promise<void>
 }
@@ -86,7 +86,7 @@ export const useSliceStore = create<SliceState>((set, get) => ({
   set: (patch) => set(patch),
   setFromClick: (clickX, clickY) =>
     set((s) => ({ fixedValue: fixedValueFromClick(s.orientation, clickX, clickY) })),
-  runSlice: () => {
+  runSlice: (autoRun) => {
     const session = currentMapSession()
     const state = get()
     if (!session || state.fixedValue === null) return
@@ -133,9 +133,15 @@ export const useSliceStore = create<SliceState>((set, get) => ({
     useRunStore
       .getState()
       .addLog(
-        `Slicing map: sweep ${spec.sweptParam} ∈ [${spec.sweptMin.toPrecision(4)}, ${spec.sweptMax.toPrecision(4)}] at ${spec.fixedParam} = ${spec.fixedValue.toPrecision(4)} → ${analysisLabel(state.target)}${periodInfo.periods.length ? ` (periods ${periodInfo.periods.join(', ')})` : ''}.`,
+        `Staged ${analysisLabel(state.target)} slice: sweep ${spec.sweptParam} ∈ [${spec.sweptMin.toPrecision(4)}, ${spec.sweptMax.toPrecision(4)}] at ${spec.fixedParam} = ${spec.fixedValue.toPrecision(4)}${periodInfo.periods.length ? ` (periods ${periodInfo.periods.join(', ')})` : ''}.`,
       )
-    startAnalysisRun()
+    if (autoRun) {
+      startAnalysisRun()
+    } else {
+      useUiStore
+        .getState()
+        .toast('Slice staged — tweak the Configure panel, then Run analysis', 'warn')
+    }
   },
   goBackToMap: async () => {
     const session = useRunStore.getState().session

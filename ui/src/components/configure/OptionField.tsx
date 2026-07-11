@@ -10,6 +10,7 @@ import {
   STATIC_SELECT_OPTIONS,
 } from '../../schema/section-map'
 import { useConfigStore } from '../../store/config'
+import { useUiStore } from '../../store/ui'
 import { DraftInput } from './DraftInput'
 
 interface OptionFieldProps {
@@ -18,8 +19,9 @@ interface OptionFieldProps {
   paramNames: string[]
 }
 
-function DocDot({ doc }: { doc?: string }) {
-  if (!doc) return null
+export function DocDot({ doc }: { doc?: string }) {
+  const show = useUiStore((s) => s.showFieldHelp)
+  if (!doc || !show) return null
   return (
     <span className="doc-dot" title={doc} tabIndex={0} aria-label={doc}>
       ?

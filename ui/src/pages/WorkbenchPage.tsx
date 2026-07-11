@@ -12,7 +12,7 @@ import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
 import { HistoryTab } from '../components/inspect/HistoryTab'
-import { IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
+import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
@@ -218,7 +218,7 @@ export function WorkbenchPage() {
         )}
       </SidePanel>
 
-      <section className="center">
+      <section className="center" id="plotSection">
         <div className="plot-toolbar">
           <button className="icon-btn" onClick={toggleLeft} title="Toggle configure panel">
             <IconPanelLeft />
@@ -240,6 +240,20 @@ export function WorkbenchPage() {
             )
           )}
           <div className="grow" />
+          {leftCollapsed &&
+            (runPhase === 'idle' ? (
+              <button className="btn sm primary" onClick={startAnalysisRun} disabled={!online}>
+                Run
+              </button>
+            ) : (
+              <button
+                className="btn sm danger"
+                onClick={() => void abort()}
+                disabled={runPhase === 'stopping'}
+              >
+                {runPhase === 'stopping' ? 'Stopping…' : 'Stop'}
+              </button>
+            ))}
           {derivedFrom?.sourceMapSessionId && (
             <button
               className="ctx-chip"
@@ -260,6 +274,17 @@ export function WorkbenchPage() {
               {sliceForwardLabel || 'Slice'} ▸
             </button>
           )}
+          <button
+            className="icon-btn"
+            title="Fullscreen plot"
+            onClick={() => {
+              const el = document.getElementById('plotSection')
+              if (document.fullscreenElement) void document.exitFullscreen()
+              else void el?.requestFullscreen?.()
+            }}
+          >
+            <IconFullscreen />
+          </button>
           <button className="icon-btn" onClick={toggleRight} title="Toggle inspect panel">
             <IconPanelRight />
           </button>

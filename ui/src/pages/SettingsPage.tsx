@@ -144,7 +144,16 @@ function CacheCard() {
 }
 
 export function SettingsPage() {
-  const { theme, setTheme, density, setDensity, reducedMotion, setReducedMotion } = useUiStore()
+  const {
+    theme,
+    setTheme,
+    density,
+    setDensity,
+    reducedMotion,
+    setReducedMotion,
+    showFieldHelp,
+    setShowFieldHelp,
+  } = useUiStore()
 
   return (
     <main className="page-doc">
@@ -176,6 +185,18 @@ export function SettingsPage() {
               <option value="compact">Compact</option>
               <option value="comfortable">Comfortable</option>
             </select>
+          </div>
+          <div className="field">
+            <label htmlFor="setFieldHelp">Field help markers (?)</label>
+            <label className="switch">
+              <input
+                id="setFieldHelp"
+                type="checkbox"
+                checked={showFieldHelp}
+                onChange={(e) => setShowFieldHelp(e.target.checked)}
+              />
+              <span className="track" />
+            </label>
           </div>
           <div className="field">
             <label htmlFor="setMotion">Reduce motion</label>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { getRun } from '../api/client'
 import { useCatalogStore } from '../store/catalog'
 import { useRunStore } from '../store/run'
 import { startAnalysisRun } from '../store/run-action'
@@ -53,6 +54,35 @@ export function CommandPalette() {
         category: 'Systems',
         label: 'Import system model…',
         run: () => useUiStore.getState().setImportOpen(true),
+      },
+      {
+        id: 'clear-session',
+        category: 'Session',
+        label: 'Clear session view',
+        run: () => {
+          const run = useRunStore.getState()
+          if (!run.session) return
+          run.clearSession()
+          run.addLog('Cleared the session view (the server keeps the session).')
+          toast('Session view cleared', 'warn')
+        },
+      },
+      {
+        id: 'refresh-session',
+        category: 'Session',
+        label: 'Refresh session from server',
+        run: () => {
+          const run = useRunStore.getState()
+          const id = run.session?.id
+          if (!id) return
+          void getRun(id).then(
+            (data) => {
+              run.setSession(data.session)
+              toast('Session refreshed')
+            },
+            () => toast('Could not refresh — the session is gone from the server', 'warn'),
+          )
+        },
       },
       {
         id: 'save-session',

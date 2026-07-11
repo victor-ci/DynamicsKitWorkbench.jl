@@ -52,6 +52,8 @@ interface RunState {
   /** Replace the session (refinement preview/apply, refresh) and keep the
    * branch-visibility state coherent with it. */
   setSession: (session: SessionPayload) => void
+  /** Drop the active session view (the server keeps its copy). */
+  clearSession: () => void
   /** Provenance stamped onto the next completed run's uiState (slice
    * drill-downs record their source map here; consumed once). */
   pendingDerivedFrom: Record<string, unknown> | null
@@ -100,6 +102,7 @@ export const useRunStore = create<RunState>((set, get) => ({
     syncBranchView(session)
     set({ session })
   },
+  clearSession: () => set({ session: null, lastRun: null, runError: null }),
   run: async (request) => {
     if (get().phase !== 'idle') return
     const toast = useUiStore.getState().toast

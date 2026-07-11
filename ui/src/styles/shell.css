@@ -619,6 +619,10 @@ textarea.invalid {
   flex-direction: column;
   background: var(--bg);
 }
+.center:fullscreen {
+  background: var(--bg);
+  padding: 8px;
+}
 .plot-toolbar {
   height: 40px;
   flex: none;

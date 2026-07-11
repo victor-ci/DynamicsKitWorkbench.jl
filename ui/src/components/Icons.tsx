@@ -87,6 +87,18 @@ export const IconThemeAuto = ({ className }: IconProps) => (
   </svg>
 )
 
+export const IconFullscreen = ({ className }: IconProps) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </svg>
+)
+
+export const IconRefresh = ({ className }: IconProps) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
+  </svg>
+)
+
 export const IconPlot = ({ className }: IconProps) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
     <path d="M4 4v16h16" />

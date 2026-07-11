@@ -1,8 +1,7 @@
 import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useRunStore } from '../store/run'
-import { startAnalysisRun } from '../store/run-action'
 import { useUiStore, type ThemeChoice } from '../store/ui'
-import { IconMoon, IconRun, IconSearch, IconSun, IconThemeAuto } from './Icons'
+import { IconMoon, IconSearch, IconSun, IconThemeAuto } from './Icons'
 
 const THEME_CYCLE: Record<ThemeChoice, ThemeChoice> = {
   system: 'dark',
@@ -22,7 +21,6 @@ export function TopBar() {
   const { theme, setTheme, setPaletteOpen } = useUiStore()
   const runPhase = useRunStore((s) => s.phase)
   const elapsedMs = useRunStore((s) => s.elapsedMs)
-  const abort = useRunStore((s) => s.abort)
 
   const ThemeIcon = theme === 'dark' ? IconMoon : theme === 'light' ? IconSun : IconThemeAuto
 
@@ -60,16 +58,6 @@ export function TopBar() {
         <span className="dot" />
         <span className="num">{chipText}</span>
       </span>
-      {runPhase === 'idle' ? (
-        <button className="btn primary" onClick={startAnalysisRun} disabled={status !== 'online'}>
-          <IconRun />
-          Run
-        </button>
-      ) : (
-        <button className="btn danger" onClick={() => void abort()} disabled={runPhase === 'stopping'}>
-          {runPhase === 'stopping' ? 'Stopping…' : 'Stop'}
-        </button>
-      )}
       <button
         className="icon-btn"
         title={THEME_TITLE[theme]}

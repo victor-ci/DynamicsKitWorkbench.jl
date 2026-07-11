@@ -13,6 +13,7 @@ export interface Toast {
 const THEME_KEY = 'dkw.theme'
 const DENSITY_KEY = 'dkw.density'
 const MOTION_KEY = 'dkw.reducedMotion'
+const FIELD_HELP_KEY = 'dkw.fieldHelp'
 
 function applyTheme(theme: ThemeChoice) {
   if (theme === 'system') delete document.documentElement.dataset.theme
@@ -45,6 +46,7 @@ interface UiState {
   theme: ThemeChoice
   density: Density
   reducedMotion: boolean
+  showFieldHelp: boolean
   toasts: Toast[]
   toggleLeft: () => void
   toggleRight: () => void
@@ -54,6 +56,7 @@ interface UiState {
   setTheme: (theme: ThemeChoice) => void
   setDensity: (density: Density) => void
   setReducedMotion: (reduced: boolean) => void
+  setShowFieldHelp: (show: boolean) => void
   toast: (message: string, kind?: ToastKind) => void
   dismissToast: (id: number) => void
 }
@@ -69,6 +72,7 @@ export const useUiStore = create<UiState>((set) => ({
   theme: readInitial(THEME_KEY, ['system', 'dark', 'light'] as const, 'system'),
   density: readInitial(DENSITY_KEY, ['compact', 'comfortable'] as const, 'compact'),
   reducedMotion: readInitial(MOTION_KEY, ['true', 'false'] as const, 'false') === 'true',
+  showFieldHelp: readInitial(FIELD_HELP_KEY, ['true', 'false'] as const, 'true') === 'true',
   toasts: [],
   toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
   toggleRight: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
@@ -101,6 +105,14 @@ export const useUiStore = create<UiState>((set) => ({
     }
     applyReducedMotion(reducedMotion)
     set({ reducedMotion })
+  },
+  setShowFieldHelp: (showFieldHelp) => {
+    try {
+      localStorage.setItem(FIELD_HELP_KEY, String(showFieldHelp))
+    } catch {
+      /* non-fatal */
+    }
+    set({ showFieldHelp })
   },
   toast: (message, kind = 'success') => {
     const id = ++toastId

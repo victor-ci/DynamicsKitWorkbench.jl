@@ -159,15 +159,24 @@ export function SliceTab() {
       <button
         className="btn primary"
         disabled={slice.fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
-        onClick={() => slice.runSlice()}
+        onClick={() => slice.runSlice(true)}
       >
         {runPhase !== 'idle'
           ? 'Running…'
           : `Run ${analysisLabel(slice.target)} · sweep ${sweptParam || '?'}`}
       </button>
+      <button
+        className="btn"
+        disabled={slice.fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
+        title="Populate the Configure panel with the slice without running, so options can be tweaked first"
+        onClick={() => slice.runSlice(false)}
+      >
+        Stage only
+      </button>
       <span className="set-note">
         The map&rsquo;s parameter values carry over, {fixedParam || 'the fixed parameter'} is
-        pinned, and the finished run gets a &ldquo;back to map&rdquo; chip in the toolbar.
+        pinned, and the finished run gets a &ldquo;back to map&rdquo; chip in the toolbar. Stage
+        only fills the Configure panel so you can tweak options before running.
       </span>
     </>
   )

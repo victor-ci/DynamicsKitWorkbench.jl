@@ -6,7 +6,7 @@ import { SECTION_ORDER, sectionTitle } from '../../schema/section-map'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { useConfigStore } from '../../store/config'
 import { DraftInput } from './DraftInput'
-import { OptionField } from './OptionField'
+import { DocDot, OptionField } from './OptionField'
 
 interface ConfigureSectionsProps {
   schema: AnalysisOptionDescriptor[]
@@ -46,11 +46,7 @@ function ModelParamsGrid({ system, query }: { system: SystemSpec; query: string 
         <div className="field" key={name}>
           <label htmlFor={`param-${name}`} className="mono">
             {name}
-            {system.parameterDocs?.[name] && (
-              <span className="doc-dot" title={system.parameterDocs[name]} tabIndex={0}>
-                ?
-              </span>
-            )}
+            <DocDot doc={system.parameterDocs?.[name]} />
           </label>
           <DraftInput
             id={`param-${name}`}
@@ -93,11 +89,7 @@ function ModelOptionsSection({ system, query }: { system: SystemSpec; query: str
               <div className="field" key={name}>
                 <label htmlFor={`sysopt-${name}`}>
                   {String(opt.label ?? name)}
-                  {opt.description ? (
-                    <span className="doc-dot" title={String(opt.description)} tabIndex={0}>
-                      ?
-                    </span>
-                  ) : null}
+                  <DocDot doc={opt.description ? String(opt.description) : undefined} />
                 </label>
                 <label className="switch">
                   <input
@@ -115,11 +107,7 @@ function ModelOptionsSection({ system, query }: { system: SystemSpec; query: str
             <div className="field" key={name}>
               <label htmlFor={`sysopt-${name}`}>
                 {String(opt.label ?? name)}
-                {opt.description ? (
-                  <span className="doc-dot" title={String(opt.description)} tabIndex={0}>
-                    ?
-                  </span>
-                ) : null}
+                <DocDot doc={opt.description ? String(opt.description) : undefined} />
               </label>
               <DraftInput
                 id={`sysopt-${name}`}
