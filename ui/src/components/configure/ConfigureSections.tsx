@@ -7,6 +7,7 @@ import { parseOptionalNumber } from '../../schema/form-utils'
 import { useConfigStore } from '../../store/config'
 import { DraftInput } from './DraftInput'
 import { DocDot, OptionField } from './OptionField'
+import { SkeletonSuggest } from './SkeletonSuggest'
 
 interface ConfigureSectionsProps {
   schema: AnalysisOptionDescriptor[]
@@ -127,6 +128,24 @@ function ModelOptionsSection({ system, query }: { system: SystemSpec; query: str
   )
 }
 
+/** A schema field plus any key-specific companion control — currently the
+ * skeleton-parameter auto-suggest action (legacy #suggestSkeletonParamsBtn). */
+function FieldWithExtras({
+  descriptor,
+  paramNames,
+}: {
+  descriptor: AnalysisOptionDescriptor
+  paramNames: string[]
+}) {
+  return (
+    <>
+      <OptionField descriptor={descriptor} paramNames={paramNames} />
+      {descriptor.key === 'skeletonParams' && <SkeletonSuggest targetKey="skeletonParams" />}
+      {descriptor.key === 'skeletonParam' && <SkeletonSuggest targetKey="skeletonParam" />}
+    </>
+  )
+}
+
 export function ConfigureSections({ schema, analysisId, system, query }: ConfigureSectionsProps) {
   const runConfig = useConfigStore((s) => s.runConfig)
   const q = query.trim().toLowerCase()
@@ -188,7 +207,7 @@ export function ConfigureSections({ schema, analysisId, system, query }: Configu
             <div className="section-body">
               {section.group === 'analysis' && <ModelParamsGrid system={system} query={q} />}
               {section.basic.map((d) => (
-                <OptionField key={d.key} descriptor={d} paramNames={paramNames} />
+                <FieldWithExtras key={d.key} descriptor={d} paramNames={paramNames} />
               ))}
               {section.advanced.length > 0 && (
                 <>
@@ -205,7 +224,7 @@ export function ConfigureSections({ schema, analysisId, system, query }: Configu
                   {advOpen && (
                     <div className="adv-grid">
                       {section.advanced.map((d) => (
-                        <OptionField key={d.key} descriptor={d} paramNames={paramNames} />
+                        <FieldWithExtras key={d.key} descriptor={d} paramNames={paramNames} />
                       ))}
                     </div>
                   )}

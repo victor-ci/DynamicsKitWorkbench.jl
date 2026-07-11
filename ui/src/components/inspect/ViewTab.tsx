@@ -242,6 +242,13 @@ export function ViewTab() {
           )}
           <Toggle label="Stable branches" checked={controls.showStable} onChange={(v) => controls.set({ showStable: v })} />
           <Toggle label="Unstable branches" checked={controls.showUnstable} onChange={(v) => controls.set({ showUnstable: v })} />
+          {overlay?.atlas && (
+            <>
+              <Toggle label="Atlas windows" checked={controls.showAtlasWindows} onChange={(v) => controls.set({ showAtlasWindows: v })} />
+              <Toggle label="Atlas gaps" checked={controls.showAtlasGaps} onChange={(v) => controls.set({ showAtlasGaps: v })} />
+              <Toggle label="Atlas seed points" checked={controls.showAtlasSeedPoints} onChange={(v) => controls.set({ showAtlasSeedPoints: v })} />
+            </>
+          )}
         </>
       )}
 

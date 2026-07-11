@@ -1,6 +1,7 @@
 import { analysisCapabilities } from '../../store/catalog'
 import { useRunStore } from '../../store/run'
 import { useRefineStore, type SelectionMode } from '../../store/refine'
+import { AtlasInsights } from './AtlasInsights'
 import { SliceTab } from './SliceTab'
 import { parseOptionalNumber, parseOptionalPositiveInteger, parseOptionalPositiveNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
@@ -291,6 +292,8 @@ export function RefineTab() {
           the View tab to compare.
         </span>
       )}
+
+      {overlay?.atlas && <AtlasInsights atlas={overlay.atlas} />}
     </>
   )
 }

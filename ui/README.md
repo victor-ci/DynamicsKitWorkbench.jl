@@ -165,5 +165,14 @@ continuation / atlas with the map's parameters pinned; the finished run
 carries a back-to-map chip in the toolbar, and the map keeps a forward chip
 back to the slice.
 
+Atlas insights: atlas sessions draw their window/gap intervals as tinted
+bands behind the plot (green once recovered, red-dotted for gaps) with the
+seed-point diamonds behind a View-tab toggle, and the Refine tab carries the
+coverage summary plus windows/gaps tables — "Select interval" stages a
+window's or gap's range as the refinement selection for a manual pass. The
+skeleton-parameter fields (continuation and standalone skeleton) carry an
+"Auto-suggest from period scan" action that fills them from
+POST /api/suggestions/skeleton-params.
+
 
 

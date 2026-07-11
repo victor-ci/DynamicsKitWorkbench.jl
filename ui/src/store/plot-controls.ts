@@ -18,6 +18,9 @@ export interface PlotControlsState {
   logX: boolean
   logY: boolean
   showLegend: boolean
+  showAtlasWindows: boolean
+  showAtlasGaps: boolean
+  showAtlasSeedPoints: boolean
   heatmapView: HeatmapViewChoice
   pointSize: number
   lineWidth: number
@@ -43,6 +46,9 @@ const DEFAULTS: PlotControlsState = {
   logX: false,
   logY: false,
   showLegend: true,
+  showAtlasWindows: true,
+  showAtlasGaps: true,
+  showAtlasSeedPoints: false,
   heatmapView: 'auto',
   pointSize: 3.2,
   lineWidth: 2.1,

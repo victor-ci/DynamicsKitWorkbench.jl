@@ -45,6 +45,12 @@ export const getActiveProgress = () => api<ProgressPayload>('/api/runs/active-pr
 export const postAbort = () =>
   api<{ requested: boolean }>('/api/runs/abort', { method: 'POST', body: '{}' })
 
+export const postSkeletonParamSuggestion = (request: RunRequest) =>
+  api<{ suggestion: import('./types').SkeletonSuggestion }>('/api/suggestions/skeleton-params', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+
 export const postRefinementPreview = (sessionId: string, payload: Record<string, unknown>) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview`, {
     method: 'POST',

@@ -46,13 +46,52 @@ export interface OverlayPlotSpec {
   }
   currentSnapshot?: SnapshotPlotSpec | null
   previewSnapshot?: SnapshotPlotSpec | null
-  atlas?: {
-    windows?: unknown[]
-    gaps?: unknown[]
-    seedPoints?: unknown[]
-    coverageSummary?: Record<string, unknown>
-  }
+  atlas?: AtlasOverlaySpec
   [extra: string]: unknown
+}
+
+/** Atlas insight payloads (`_atlas_window_payload` / `_atlas_gap_payload` /
+ * `_atlas_seed_point_payload` in src/server/payload.jl). */
+export interface AtlasWindowSpec {
+  period?: number
+  paramMin?: number
+  paramMax?: number
+  status?: string
+  support?: number
+  confidence?: number
+  classification?: string
+  [extra: string]: unknown
+}
+
+export interface AtlasGapSpec {
+  period?: number
+  paramMin?: number
+  paramMax?: number
+  reason?: string
+  confidence?: number
+  depth?: number
+  retryable?: boolean
+  [extra: string]: unknown
+}
+
+export interface AtlasSeedPointSpec {
+  id?: string
+  period?: number
+  /** Parameter value of the branch's first point (plot x). */
+  x?: number
+  /** First state coordinate of the branch's first point (plot y). */
+  y?: number
+  param?: number
+  source?: string
+  confidence?: number
+  [extra: string]: unknown
+}
+
+export interface AtlasOverlaySpec {
+  windows?: AtlasWindowSpec[]
+  gaps?: AtlasGapSpec[]
+  seedPoints?: AtlasSeedPointSpec[]
+  coverageSummary?: Record<string, unknown>
 }
 
 export interface ScatterSeriesSpec {

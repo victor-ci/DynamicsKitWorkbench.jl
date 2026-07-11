@@ -424,6 +424,81 @@
   display: flex;
   gap: 6px;
 }
+.field.suggest-row {
+  justify-items: start;
+  gap: 4px;
+}
+
+/* Atlas coverage & gaps (Refine tab) */
+.atlas-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.atlas-stat {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.atlas-stat-value {
+  font-size: 15px;
+  font-weight: 600;
+}
+.atlas-stat-label {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.atlas-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.atlas-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+.atlas-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.atlas-item .btn {
+  align-self: flex-start;
+}
+.atlas-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+.atlas-chip.good {
+  color: var(--good);
+  border-color: var(--good);
+}
+.atlas-chip.warn {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.atlas-chip.crit {
+  color: var(--crit);
+  border-color: var(--crit);
+}
 .field .pair input {
   width: 50%;
   min-width: 0;

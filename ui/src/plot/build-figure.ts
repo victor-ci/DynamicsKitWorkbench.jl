@@ -16,6 +16,7 @@ import type {
 } from './types'
 import type { PlotControlsState } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
+import { atlasOverlayShapes, atlasSeedPointTrace } from './atlas-overlays'
 import {
   CLOUD_GREY,
   CLOUD_LOD_DEFAULT_TARGET,
@@ -416,6 +417,18 @@ function buildOverlay(
     traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp))
   }
 
+  const layout = baseLayout(spec, session, theme, controls)
+  // Atlas decorations are (param, x1) geometry — they only line up on the
+  // default bifurcation axes (the legacy mode === 'bifurcation' gate).
+  if (spec.atlas && xProp === 'param') {
+    const shapes = atlasOverlayShapes(spec.atlas, controls)
+    if (shapes.length) layout.shapes = shapes
+    if (controls.showAtlasSeedPoints && yProp === 'x1') {
+      const seedTrace = atlasSeedPointTrace(spec.atlas, controls.pointSize)
+      if (seedTrace) traces.push(seedTrace)
+    }
+  }
+
   let subtitle = showPreview
     ? `Previewing refined snapshot: ${spec.previewSnapshot?.label ?? ''}`
     : `Current snapshot: ${spec.currentSnapshot?.label ?? 'none'}`
@@ -425,7 +438,6 @@ function buildOverlay(
   }
   const telemetry = notes.length ? `decimated ${notes.join(', ')}` : ''
 
-  const layout = baseLayout(spec, session, theme, controls)
   if (xProp !== 'param') (layout.xaxis as Record<string, unknown>).title = { text: plotPropertyLabel(xProp) }
   if (yProp !== 'x1') (layout.yaxis as Record<string, unknown>).title = { text: plotPropertyLabel(yProp) }
   return { traces, layout, subtitle, telemetry, cloudInfo }
@@ -891,7 +903,8 @@ export function buildPlotFigure(
   const figure = buildFigureForKind(spec, session, theme, controls, branchView, options ?? {})
   if (!figure) return null
   if (spec.kind === 'overlay' && options?.selection) {
-    figure.layout.shapes = [selectionShape(options.selection)]
+    const existing = Array.isArray(figure.layout.shapes) ? figure.layout.shapes : []
+    figure.layout.shapes = [...existing, selectionShape(options.selection)]
   }
   if (spec.kind === 'overlay' && options?.selectDrag) {
     figure.layout.dragmode = 'select'

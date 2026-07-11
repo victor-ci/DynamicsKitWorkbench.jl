@@ -96,6 +96,25 @@ export interface SessionPayload {
 
 export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }
 
+/** POST /api/suggestions/skeleton-params (src/server/skeleton_suggest.jl):
+ * a coarse period scan over the run's parameter interval proposing skeleton
+ * seed locations. `source` is "period-scan" when matching low-period windows
+ * were found, "fallback" when the values are evenly spaced placeholders. */
+export interface SkeletonSuggestion {
+  values: number[]
+  source: 'period-scan' | 'fallback' | string
+  requestedPeriods?: number[]
+  scanSteps?: number
+  matches?: {
+    period: number
+    paramMin: number
+    paramMax: number
+    midpoint: number
+    support: number
+    width: number
+  }[]
+}
+
 /** GET /api/runs/active-progress (src/server/progress.jl). */
 export interface ProgressPayload {
   active: boolean
