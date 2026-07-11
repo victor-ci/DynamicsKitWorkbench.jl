@@ -119,5 +119,11 @@ the Configure panel's run config, and plot controls), deletes with a
 two-click confirm (server-side confined to the session directory), and still
 loads arbitrary .jld2 paths for parity.
 
-Next phases: viewport cloud LOD, cache, import modal, overlay reference.
+Cache: Settings → Result cache shows live usage from the new
+`GET /api/cache/stats` (files and bytes per cache type — results, skeletons,
+grids, sweeps — with a stacked meter), clears matching artifacts using the
+same payload a run would send, and clears everything behind a two-click
+confirm.
+
+Next phases: viewport cloud LOD, import modal, overlay reference.
 

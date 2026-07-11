@@ -2166,5 +2166,28 @@ with_temp_workbench_dirs() do _paths
         @test cleared["removedGridCount"] >= 1
         @test all(path -> !isfile(path), targets["gridFiles"])
     end
+
+    @testset "Cache stats report per-directory usage without opening artifacts" begin
+        stats = DynamicsKitWorkbench._workbench_cache_stats()
+        @test Set(entry["key"] for entry in stats["caches"]) ==
+              Set(["results", "skeletons", "grids", "sweeps"])
+        @test stats["totalFiles"] == sum(entry["fileCount"] for entry in stats["caches"])
+        @test stats["totalBytes"] == sum(entry["sizeBytes"] for entry in stats["caches"])
+
+        # Seed one artifact and confirm it is counted, then cleared.
+        result_dir = DynamicsKitWorkbench._workbench_result_dir()
+        mkpath(result_dir)
+        seeded = joinpath(result_dir, "stats-probe.jld2")
+        write(seeded, "probe")
+        seeded_stats = DynamicsKitWorkbench._workbench_cache_stats()
+        results_entry = only(filter(e -> e["key"] == "results", seeded_stats["caches"]))
+        @test results_entry["fileCount"] >= 1
+        @test results_entry["sizeBytes"] >= 5
+
+        DynamicsKitWorkbench._clear_workbench_cache(Dict{String, Any}(); scope="all")
+        cleared_stats = DynamicsKitWorkbench._workbench_cache_stats()
+        @test cleared_stats["totalFiles"] == 0
+        @test cleared_stats["totalBytes"] == 0
+    end
 end
 end

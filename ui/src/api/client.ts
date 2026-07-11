@@ -64,6 +64,13 @@ export const postRestoreSnapshot = (sessionId: string, snapshotId: string) =>
     body: JSON.stringify({ snapshotId }),
   })
 
+export const getCacheStats = () => api<import('./types').CacheStats>('/api/cache/stats')
+export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string, unknown>) =>
+  api<import('./types').CacheClearResult>('/api/cache/clear', {
+    method: 'POST',
+    body: JSON.stringify({ scope, payload }),
+  })
+
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (
   sessionId: string,

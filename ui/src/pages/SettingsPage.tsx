@@ -1,4 +1,147 @@
+import { useCallback, useEffect, useState } from 'react'
+import { getCacheStats, postCacheClear } from '../api/client'
+import type { CacheStats } from '../api/types'
+import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { buildRunRequest } from '../store/run-action'
+import { useRunStore } from '../store/run'
 import { useUiStore, type Density, type ThemeChoice } from '../store/ui'
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function CacheCard() {
+  const status = useCatalogStore((s) => s.status)
+  const analysis = useCatalogStore(selectedAnalysis)
+  const system = useCatalogStore(selectedSystem)
+  const toast = useUiStore((s) => s.toast)
+  const addLog = useRunStore((s) => s.addLog)
+  const [stats, setStats] = useState<CacheStats | null>(null)
+  const [busy, setBusy] = useState<'matching' | 'all' | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
+
+  const refresh = useCallback(async () => {
+    try {
+      setStats(await getCacheStats())
+    } catch {
+      setStats(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (status === 'online') void refresh()
+  }, [status, refresh])
+
+  const clear = async (scope: 'matching' | 'all') => {
+    if (busy) return
+    if (scope === 'all' && !confirmAll) {
+      setConfirmAll(true)
+      setTimeout(() => setConfirmAll(false), 4000)
+      return
+    }
+    setConfirmAll(false)
+    const payload = scope === 'matching' ? buildRunRequest() : {}
+    if (scope === 'matching' && !payload) {
+      toast('Select a system and analysis first — matching uses the current configuration', 'warn')
+      return
+    }
+    setBusy(scope)
+    try {
+      const data = await postCacheClear(scope, (payload ?? {}) as Record<string, unknown>)
+      const removed = data.cleared?.removedCount ?? 0
+      addLog(
+        `Cleared ${removed} cached artifact${removed === 1 ? '' : 's'} (${scope} scope).`,
+        'success',
+      )
+      toast(
+        removed > 0
+          ? `Cleared ${removed} cached artifact${removed === 1 ? '' : 's'}`
+          : 'Nothing matched — cache unchanged',
+        removed > 0 ? 'success' : 'warn',
+      )
+      await refresh()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      addLog(message, 'error')
+      toast('Cache clear failed — see the activity log', 'warn')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const total = stats?.totalBytes ?? 0
+  return (
+    <div className="set-card">
+      <h3>Result cache</h3>
+      {status !== 'online' ? (
+        <p className="set-note">Cache usage needs the Julia server.</p>
+      ) : stats === null ? (
+        <p className="set-note">Loading cache usage…</p>
+      ) : (
+        <>
+          <div className="meter cache-meter">
+            {stats.caches.map(
+              (cache, index) =>
+                cache.sizeBytes > 0 && (
+                  <i
+                    key={cache.key}
+                    style={{
+                      width: `${(cache.sizeBytes / Math.max(1, total)) * 100}%`,
+                      opacity: 1 - index * 0.18,
+                    }}
+                    title={`${cache.label}: ${formatBytes(cache.sizeBytes)}`}
+                  />
+                ),
+            )}
+          </div>
+          <span className="set-note num">
+            {formatBytes(total)} across {stats.totalFiles} file{stats.totalFiles === 1 ? '' : 's'}
+          </span>
+          <div className="cache-rows">
+            {stats.caches.map((cache) => (
+              <div className="cache-row num" key={cache.key}>
+                <span>{cache.label}</span>
+                <span>
+                  {cache.fileCount} · {formatBytes(cache.sizeBytes)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button
+          className="btn sm"
+          disabled={busy !== null || status !== 'online'}
+          title={
+            analysis && system
+              ? `Clear artifacts matching ${analysis.label} on ${system.label} with the current configuration`
+              : undefined
+          }
+          onClick={() => void clear('matching')}
+        >
+          {busy === 'matching' ? 'Clearing…' : 'Clear matching'}
+        </button>
+        <button
+          className={'btn sm ' + (confirmAll ? 'danger' : 'ghost')}
+          disabled={busy !== null || status !== 'online'}
+          onClick={() => void clear('all')}
+        >
+          {busy === 'all' ? 'Clearing…' : confirmAll ? 'Really clear all?' : 'Clear all…'}
+        </button>
+      </div>
+      <p className="set-note">
+        Cached results make repeat runs instant; clearing forces the next run to recompute.
+        &ldquo;Matching&rdquo; clears only artifacts for the current system, analysis, and
+        configuration.
+      </p>
+    </div>
+  )
+}
 
 export function SettingsPage() {
   const { theme, setTheme, density, setDensity, reducedMotion, setReducedMotion } = useUiStore()
@@ -54,13 +197,7 @@ export function SettingsPage() {
             section. They port together with the settings sections.
           </p>
         </div>
-        <div className="set-card">
-          <h3>Result cache</h3>
-          <p className="set-note">
-            Cache usage and clearing controls port with the cache phase; the server already exposes
-            <span className="mono"> /api/cache/clear</span>.
-          </p>
-        </div>
+        <CacheCard />
       </div>
     </main>
   )

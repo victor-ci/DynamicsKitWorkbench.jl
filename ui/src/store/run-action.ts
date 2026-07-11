@@ -7,6 +7,45 @@ import { useConfigStore } from './config'
 import { useRunStore } from './run'
 import { useUiStore } from './ui'
 
+/** The current run request, shaped like the legacy gatherPayload: only the
+ * options applicable to the selected analysis/system (plus model parameters);
+ * the server merges the rest from analysisDefaults. Null when no valid
+ * selection exists. Also used by matching-scope cache clearing, which the
+ * server keys off the same payload. */
+export function buildRunRequest(): RunRequest | null {
+  const catalog = useCatalogStore.getState()
+  const analysis = selectedAnalysis(catalog)
+  const system = selectedSystem(catalog)
+  if (!analysis || !system) return null
+  const config = useConfigStore.getState()
+  if (config.systemId !== system.id) return null
+
+  const systemKind = (system.kind === 'continuous' || system.kind === 'discrete'
+    ? system.kind
+    : undefined) as SystemKind | undefined
+  const applicableKeys = new Set(
+    applicableOptionDescriptors(catalog.optionSchema, analysis.id, systemKind, config.runConfig).map(
+      (d) => d.key,
+    ),
+  )
+  const runConfig = Object.fromEntries(
+    Object.entries(config.runConfig).filter(
+      ([key]) => applicableKeys.has(key) || key === 'analysisParams',
+    ),
+  )
+  const systemOptions = Object.fromEntries(
+    Object.entries(config.systemOptions).filter(
+      ([, value]) => value !== undefined && value !== null && value !== '',
+    ),
+  )
+  return {
+    analysisType: analysis.id,
+    systemKey: system.id,
+    systemOptions,
+    runConfig,
+  }
+}
+
 /** Validate the current configuration and start a run. Shared by the Run
  * buttons (top bar, Configure footer) and the command palette. */
 export function startAnalysisRun() {
@@ -24,8 +63,6 @@ export function startAnalysisRun() {
   if (!analysis || !system) return
 
   const config = useConfigStore.getState()
-  if (config.systemId !== system.id) return
-
   const systemKind = (system.kind === 'continuous' || system.kind === 'discrete'
     ? system.kind
     : undefined) as SystemKind | undefined
@@ -38,30 +75,7 @@ export function startAnalysisRun() {
   }
   runStore.setRunError(null)
 
-  // Send only the options applicable to this analysis/system (plus the model
-  // parameters), like the legacy gatherPayload; the server merges the rest
-  // from the system's analysisDefaults.
-  const applicableKeys = new Set(
-    applicableOptionDescriptors(catalog.optionSchema, analysis.id, systemKind, config.runConfig).map(
-      (d) => d.key,
-    ),
-  )
-  const runConfig = Object.fromEntries(
-    Object.entries(config.runConfig).filter(
-      ([key]) => applicableKeys.has(key) || key === 'analysisParams',
-    ),
-  )
-  const systemOptions = Object.fromEntries(
-    Object.entries(config.systemOptions).filter(
-      ([, value]) => value !== undefined && value !== null && value !== '',
-    ),
-  )
-
-  const request: RunRequest = {
-    analysisType: analysis.id,
-    systemKey: system.id,
-    systemOptions,
-    runConfig,
-  }
+  const request = buildRunRequest()
+  if (!request) return
   void runStore.run(request)
 }

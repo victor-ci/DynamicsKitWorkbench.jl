@@ -103,6 +103,25 @@ export interface ProgressPayload {
   tail: string[]
 }
 
+/** GET /api/cache/stats (src/server/runner.jl `_workbench_cache_stats`). */
+export interface CacheStats {
+  caches: { key: string; label: string; fileCount: number; sizeBytes: number }[]
+  totalFiles: number
+  totalBytes: number
+}
+
+/** POST /api/cache/clear response. */
+export interface CacheClearResult {
+  cleared: {
+    scope: string
+    removedResultCount: number
+    removedSkeletonCount: number
+    removedGridCount: number
+    removedCount: number
+    [extra: string]: unknown
+  }
+}
+
 /** GET /api/sessions entries (src/server/serialization.jl sidecar metadata;
  * files saved without a sidecar carry file info only). */
 export interface SessionListItem {

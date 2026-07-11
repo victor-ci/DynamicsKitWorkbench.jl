@@ -295,6 +295,36 @@ function _clear_workbench_cache(payload::Dict{String, Any}; scope::AbstractStrin
     )
 end
 
+"""Cheap per-directory cache usage for `GET /api/cache/stats` — file counts
+and byte totals only, never opening the JLD2 artifacts."""
+function _workbench_cache_stats()
+    entries = Any[]
+    total_files = 0
+    total_bytes = Int64(0)
+    for (key, label, dir) in (
+        ("results", "Analysis results", _workbench_result_dir()),
+        ("skeletons", "Periodic skeletons", _workbench_skeleton_cache_dir()),
+        ("grids", "2D map grids", _workbench_grid_cache_dir()),
+        ("sweeps", "Brute-force sweeps", _workbench_sweep_cache_dir()),
+    )
+        files = _workbench_cache_files(dir)
+        bytes = isempty(files) ? Int64(0) : sum(Int64(stat(file).size) for file in files)
+        total_files += length(files)
+        total_bytes += bytes
+        push!(entries, Dict{String, Any}(
+            "key" => key,
+            "label" => label,
+            "fileCount" => length(files),
+            "sizeBytes" => bytes,
+        ))
+    end
+    return Dict{String, Any}(
+        "caches" => entries,
+        "totalFiles" => total_files,
+        "totalBytes" => total_bytes,
+    )
+end
+
 function _branch_entries_for_snapshot(branches::Vector{BranchResult},
                                       snapshot_id::String,
                                       source::String,

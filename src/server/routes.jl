@@ -44,6 +44,9 @@ function _api_handler(req::HTTP.Request)
         if req.method == "GET" && path == "/api/runs/active-progress"
             return _api_response(_workbench_active_progress())
         end
+        if req.method == "GET" && path == "/api/cache/stats"
+            return _api_response(_workbench_cache_stats())
+        end
         if req.method == "GET" && path == "/api/sessions"
             return _api_response(Dict("items" => _list_workbench_sessions()))
         end
