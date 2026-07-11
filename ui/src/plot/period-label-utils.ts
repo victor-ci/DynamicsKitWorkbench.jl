@@ -155,6 +155,12 @@ export interface PeriodLabelAnchor {
   y: number;
 }
 
+/** Default offset for the nth label on a plot (staggered so stacked labels
+ * don't overlap). */
+export function defaultPeriodLabelOffsetAt(order: number): PeriodLabelOffset {
+  return defaultOffset(order);
+}
+
 export function nearestSamePeriodAnchor(
   candidates: PeriodLabelCandidate[],
   period: number,
@@ -191,6 +197,60 @@ export function nearestSamePeriodAnchor(
       if (distance < bestDistance) {
         bestDistance = distance;
         best = { x: candidate.x[index], y: candidate.y[index] };
+      }
+    }
+  }
+  return best;
+}
+
+/** Initial anchor for an ADDITIONAL label of a period: the same-period point
+ * farthest (span-normalized, max-min) from the labels that already exist —
+ * with coexisting branch groups, that lands the new label on the other group. */
+export function farthestSamePeriodAnchor(
+  candidates: PeriodLabelCandidate[],
+  period: number,
+  existingAnchors: PeriodLabelAnchor[],
+): PeriodLabelAnchor | null {
+  const normalizedPeriod = normalizePeriod(period);
+  if (normalizedPeriod === null) return null;
+  const matching = candidates.filter((candidate) => normalizePeriod(candidate.period) === normalizedPeriod);
+  if (!matching.length) return null;
+
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const candidate of matching) {
+    for (const index of finitePointIndices(candidate.x, candidate.y)) {
+      xMin = Math.min(xMin, candidate.x[index]);
+      xMax = Math.max(xMax, candidate.x[index]);
+      yMin = Math.min(yMin, candidate.y[index]);
+      yMax = Math.max(yMax, candidate.y[index]);
+    }
+  }
+  const xSpan = xMax - xMin || 1;
+  const ySpan = yMax - yMin || 1;
+
+  const finiteAnchors = existingAnchors.filter(
+    (anchor) => Number.isFinite(anchor.x) && Number.isFinite(anchor.y),
+  );
+
+  let best: PeriodLabelAnchor | null = null;
+  let bestScore = -Infinity;
+  for (const candidate of matching) {
+    for (const index of finitePointIndices(candidate.x, candidate.y)) {
+      const x = candidate.x[index];
+      const y = candidate.y[index];
+      let nearest = Infinity;
+      for (const anchor of finiteAnchors) {
+        const dx = (x - anchor.x) / xSpan;
+        const dy = (y - anchor.y) / ySpan;
+        nearest = Math.min(nearest, dx * dx + dy * dy);
+      }
+      const score = finiteAnchors.length ? nearest : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x, y };
       }
     }
   }

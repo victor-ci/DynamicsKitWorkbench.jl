@@ -429,6 +429,41 @@
   gap: 4px;
 }
 
+/* Per-period label steppers (View tab) */
+.label-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.label-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.label-count button {
+  border: none;
+  background: none;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.label-count button:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--ink-1);
+}
+.label-count button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 /* Atlas coverage & gaps (Refine tab) */
 .atlas-stats {
   display: grid;

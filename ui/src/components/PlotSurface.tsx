@@ -20,7 +20,6 @@ import { useReferenceStore } from '../store/reference'
 import { useSliceStore } from '../store/slice'
 import { useRefineStore } from '../store/refine'
 import { useRunStore } from '../store/run'
-import { useUiStore } from '../store/ui'
 
 // Plotly is ~1 MB gzipped, so it loads as its own chunk on first use instead
 // of inflating the app bundle.
@@ -100,8 +99,6 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const refineMode = useRefineStore((s) => s.mode)
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
-  const stableBranchColor = useUiStore((s) => s.stableBranchColor)
-  const unstableBranchColor = useUiStore((s) => s.unstableBranchColor)
   const [engineReady, setEngineReady] = useState(false)
   // Bumped when the effective theme changes so the figure re-renders with the
   // right grid/font colors (the viewer toggle stamps data-theme on <html>).
@@ -148,7 +145,6 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           supportsSlice && sliceFixedValue !== null
             ? { orientation: sliceOrientation, value: sliceFixedValue }
             : null,
-        stabilityColors: { stable: stableBranchColor, unstable: unstableBranchColor },
       })
       if (!figure) {
         onMetaRef.current?.({
@@ -181,9 +177,14 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         responsive: true,
         displaylogo: false,
         modeBarButtonsToRemove: ['lasso2d', 'autoScale2d'],
-        // Period labels: the text (tail) drags freely; the anchor drags too,
-        // but the relayout handler snaps it to a same-period branch point.
-        edits: { annotationTail: hasPeriodLabels, annotationPosition: hasPeriodLabels },
+        // Period labels: the text (tail) drags freely and is editable in
+        // place; the anchor drags too, but the relayout handler snaps it to
+        // a same-period branch point.
+        edits: {
+          annotationTail: hasPeriodLabels,
+          annotationPosition: hasPeriodLabels,
+          annotationText: hasPeriodLabels,
+        },
       })
       if (cancelled) return
       setEngineReady(true)
@@ -227,15 +228,20 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         host.on('plotly_relayout', (payload) => {
           const event = payload as Record<string, unknown> | undefined
           if (!event) return
-          // Period-label drags: tail moves persist as offsets; anchor moves
-          // snap to the nearest point of a branch with the label's period.
-          const annotationUpdates = new Map<number, Record<string, number>>()
+          // Period-label edits: tail moves persist as offsets; anchor moves
+          // snap to the nearest point of a branch with the label's period;
+          // in-place text edits persist per label (empty restores "P{n}").
+          const annotationUpdates = new Map<number, Record<string, number | string>>()
           for (const [key, value] of Object.entries(event)) {
-            const match = /^annotations\[(\d+)\]\.(ax|ay|x|y)$/.exec(key)
+            const match = /^annotations\[(\d+)\]\.(ax|ay|x|y|text)$/.exec(key)
             if (!match) continue
+            const index = Number(match[1])
+            if (match[2] === 'text') {
+              annotationUpdates.set(index, { ...annotationUpdates.get(index), text: String(value ?? '') })
+              continue
+            }
             const numeric = Number(value)
             if (!Number.isFinite(numeric)) continue
-            const index = Number(match[1])
             annotationUpdates.set(index, { ...annotationUpdates.get(index), [match[2]]: numeric })
           }
           if (annotationUpdates.size) {
@@ -244,19 +250,23 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
               const annotation = labelAnnotationsRef.current[index]
               const periodKey = annotation && String(annotation._periodLabelKey ?? '')
               if (!periodKey) continue
-              if ('ax' in update || 'ay' in update) {
-                controlsStore.setPeriodLabelOffset(periodKey, { ax: update.ax, ay: update.ay })
+              // Extra labels carry keys like "2#3"; the period is the prefix.
+              const period = Number(periodKey.split('#')[0])
+              if (typeof update.text === 'string') {
+                controlsStore.setPeriodLabelText(periodKey, update.text)
               }
-              if ('x' in update || 'y' in update) {
+              if (typeof update.ax === 'number' || typeof update.ay === 'number') {
+                controlsStore.setPeriodLabelOffset(periodKey, {
+                  ax: typeof update.ax === 'number' ? update.ax : undefined,
+                  ay: typeof update.ay === 'number' ? update.ay : undefined,
+                })
+              }
+              if (typeof update.x === 'number' || typeof update.y === 'number') {
                 const target = {
-                  x: update.x ?? Number(annotation.x),
-                  y: update.y ?? Number(annotation.y),
+                  x: typeof update.x === 'number' ? update.x : Number(annotation.x),
+                  y: typeof update.y === 'number' ? update.y : Number(annotation.y),
                 }
-                const snapped = nearestSamePeriodAnchor(
-                  labelCandidatesRef.current,
-                  Number(periodKey),
-                  target,
-                )
+                const snapped = nearestSamePeriodAnchor(labelCandidatesRef.current, period, target)
                 if (snapped) controlsStore.setPeriodLabelAnchor(periodKey, snapped)
               }
             }
@@ -313,7 +323,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue, stableBranchColor, unstableBranchColor])
+  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.

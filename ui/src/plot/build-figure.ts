@@ -35,6 +35,8 @@ import {
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
 import {
   buildPeriodLabelPlacements,
+  defaultPeriodLabelOffsetAt,
+  farthestSamePeriodAnchor,
   nearestSamePeriodAnchor,
   type PeriodLabelCandidate,
 } from './period-label-utils'
@@ -65,7 +67,6 @@ export interface PlotFigure {
 const SERIES_CAP = 150_000
 
 const STABLE_COLOR = '#60a5fa'
-const UNSTABLE_COLOR = '#f87171'
 
 /** Fall back to a default when the chosen property isn't served by this
  * payload, so a stale View-tab choice never blanks the plot. */
@@ -233,9 +234,12 @@ function overlaySnapshotTraces(
   yProp: string,
   registry: PaletteRegistry,
   branchView: BranchViewState,
-  stabilityColors: { stable: string; unstable: string },
   labelCandidates?: PeriodLabelCandidate[],
 ) {
+  // The custom stability styling only applies while the encoding is active —
+  // with any other color mode the fixed solid/longdashdot distinction stays.
+  const stabilityStyled = controls.colorBy === 'stability'
+  const stabilityColors = { stable: controls.stableLineColor, unstable: controls.unstableLineColor }
   const groups = new Map<string, OverlayGroup>()
   for (const trace of snapshot.traces ?? []) {
     const stability = trace.stability === 'unstable' ? 'unstable' : 'stable'
@@ -293,7 +297,13 @@ function overlaySnapshotTraces(
         (branchView.hoveredBranchId === group.branchId ? 1.4 : 0),
       // Thicker dash pattern keeps unstable branches legible across the wide
       // point spacing of smooth continuations (legacy longdashdot choice).
-      dash: group.stability === 'unstable' ? 'longdashdot' : 'solid',
+      dash: stabilityStyled
+        ? group.stability === 'unstable'
+          ? controls.unstableLineStyle
+          : controls.stableLineStyle
+        : group.stability === 'unstable'
+          ? 'longdashdot'
+          : 'solid',
     },
     marker: { color: group.color, size: controls.pointSize, opacity: group.opacity },
     opacity: group.opacity,
@@ -336,7 +346,6 @@ function buildOverlay(
   const xProp = resolveProperty(controls.xProperty, available, 'param')
   const yProp = resolveProperty(controls.yProperty, available, 'x1')
   const registry = createPaletteRegistry()
-  const stabilityColors = options.stabilityColors ?? { stable: STABLE_COLOR, unstable: UNSTABLE_COLOR }
   // P-labels only make sense when the legend is NOT already saying "P1/P2…" —
   // i.e. any color mode except period (Victor's alternate-to-legend model).
   const wantPeriodLabels = controls.showPeriodLabels && controls.colorBy !== 'period'
@@ -411,7 +420,7 @@ function buildOverlay(
   const legendKeys = new Set<string>()
   if (options.referenceSnapshot) {
     traces.push(
-      ...overlaySnapshotTraces(options.referenceSnapshot, 'reference', 0.42, legendKeys, controls, xProp, yProp, registry, branchView, stabilityColors, labelCandidates),
+      ...overlaySnapshotTraces(options.referenceSnapshot, 'reference', 0.42, legendKeys, controls, xProp, yProp, registry, branchView, labelCandidates),
     )
   }
   if (spec.currentSnapshot && controls.showCurrent) {
@@ -426,14 +435,13 @@ function buildOverlay(
         yProp,
         registry,
         branchView,
-        stabilityColors,
         labelCandidates,
       ),
     )
   }
   if (spec.previewSnapshot && controls.showPreview) {
     traces.push(
-      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView, stabilityColors, labelCandidates),
+      ...overlaySnapshotTraces(spec.previewSnapshot, 'preview', 0.96, legendKeys, controls, xProp, yProp, registry, branchView, labelCandidates),
     )
   }
   if (controls.showCurrent) {
@@ -462,6 +470,23 @@ function buildOverlay(
         return snapped ? { ...placement, x: snapped.x, y: snapped.y } : placement
       },
     )
+    // Extra same-period labels (coexisting branch groups): a saved anchor
+    // re-snaps like the base labels; a fresh one starts at the same-period
+    // point farthest from the labels already placed for that period.
+    for (const extra of controls.periodLabelExtras) {
+      const key = `${extra.period}#${extra.id}`
+      const saved = controls.periodLabelAnchors[key]
+      const anchor = saved
+        ? nearestSamePeriodAnchor(labelCandidates, extra.period, saved)
+        : farthestSamePeriodAnchor(
+            labelCandidates,
+            extra.period,
+            placements.filter((p) => p.period === extra.period).map((p) => ({ x: p.x, y: p.y })),
+          )
+      if (!anchor) continue
+      const offset = controls.periodLabelOffsets[key] ?? defaultPeriodLabelOffsetAt(placements.length)
+      placements.push({ period: extra.period, key, x: anchor.x, y: anchor.y, ax: offset.ax, ay: offset.ay })
+    }
     if (placements.length) {
       layout.annotations = placements.map((placement) => ({
         _periodLabelKey: placement.key,
@@ -469,7 +494,7 @@ function buildOverlay(
         y: placement.y,
         xref: 'x',
         yref: 'y',
-        text: `P${placement.period}`,
+        text: controls.periodLabelTexts[placement.key] ?? `P${placement.period}`,
         showarrow: true,
         ax: placement.ax,
         ay: placement.ay,
@@ -563,7 +588,6 @@ function buildScatter(
             'x1',
             createPaletteRegistry(),
             branchView,
-            options.stabilityColors ?? { stable: STABLE_COLOR, unstable: UNSTABLE_COLOR },
           ),
         )
       }
@@ -972,8 +996,6 @@ export interface FigureBuildOptions {
   cloudTarget?: number
   /** Saved-session snapshot rendered behind the plot at low opacity. */
   referenceSnapshot?: SnapshotPlotSpec | null
-  /** App-wide stability-encoding colors (Settings → Appearance). */
-  stabilityColors?: { stable: string; unstable: string }
   /** Staged 2D-map slice drawn as a dashed guide line on heatmaps. */
   sliceLine?: { orientation: 'sweepA' | 'sweepB'; value: number } | null
 }

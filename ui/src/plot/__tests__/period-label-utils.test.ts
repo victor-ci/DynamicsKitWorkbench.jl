@@ -1,10 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPeriodLabelPlacements,
+  farthestSamePeriodAnchor,
   nearestSamePeriodAnchor,
   normalizePeriodLabelMode,
   normalizePeriodLabelOffsets,
 } from '../period-label-utils';
+
+describe('farthestSamePeriodAnchor', () => {
+  // Two coexisting P2 groups: one near x≈0, one near x≈10.
+  const candidates = [
+    { period: 2, layer: 'current' as const, x: [0, 0.5, 1], y: [1, 1.1, 1.2] },
+    { period: 2, layer: 'current' as const, x: [9, 9.5, 10], y: [5, 5.1, 5.2] },
+    { period: 1, layer: 'current' as const, x: [100], y: [100] },
+  ];
+
+  it('lands the new label on the coexisting group away from existing labels', () => {
+    const anchor = farthestSamePeriodAnchor(candidates, 2, [{ x: 0.5, y: 1.1 }]);
+    expect(anchor).not.toBeNull();
+    expect(anchor!.x).toBeGreaterThanOrEqual(9);
+  });
+
+  it('only considers points of the requested period', () => {
+    const anchor = farthestSamePeriodAnchor(candidates, 2, [{ x: 100, y: 100 }]);
+    expect(anchor!.x).toBeLessThanOrEqual(10);
+  });
+
+  it('falls back to any same-period point without existing labels, null without candidates', () => {
+    expect(farthestSamePeriodAnchor(candidates, 2, [])).not.toBeNull();
+    expect(farthestSamePeriodAnchor(candidates, 7, [])).toBeNull();
+  });
+});
 
 describe('nearestSamePeriodAnchor', () => {
   const candidates = [

@@ -14,20 +14,6 @@ const THEME_KEY = 'dkw.theme'
 const DENSITY_KEY = 'dkw.density'
 const MOTION_KEY = 'dkw.reducedMotion'
 const FIELD_HELP_KEY = 'dkw.fieldHelp'
-const STABLE_COLOR_KEY = 'dkw.stableBranchColor'
-const UNSTABLE_COLOR_KEY = 'dkw.unstableBranchColor'
-
-export const DEFAULT_STABLE_COLOR = '#60a5fa'
-export const DEFAULT_UNSTABLE_COLOR = '#f87171'
-
-function readInitialColor(key: string, fallback: string): string {
-  try {
-    const v = localStorage.getItem(key)
-    return v && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback
-  } catch {
-    return fallback
-  }
-}
 
 function applyTheme(theme: ThemeChoice) {
   if (theme === 'system') delete document.documentElement.dataset.theme
@@ -61,9 +47,6 @@ interface UiState {
   density: Density
   reducedMotion: boolean
   showFieldHelp: boolean
-  /** App-wide branch colors for the stability encoding (Settings → Appearance). */
-  stableBranchColor: string
-  unstableBranchColor: string
   toasts: Toast[]
   toggleLeft: () => void
   toggleRight: () => void
@@ -74,7 +57,6 @@ interface UiState {
   setDensity: (density: Density) => void
   setReducedMotion: (reduced: boolean) => void
   setShowFieldHelp: (show: boolean) => void
-  setStabilityColors: (stable: string, unstable: string) => void
   toast: (message: string, kind?: ToastKind) => void
   dismissToast: (id: number) => void
 }
@@ -91,8 +73,6 @@ export const useUiStore = create<UiState>((set) => ({
   density: readInitial(DENSITY_KEY, ['compact', 'comfortable'] as const, 'compact'),
   reducedMotion: readInitial(MOTION_KEY, ['true', 'false'] as const, 'false') === 'true',
   showFieldHelp: readInitial(FIELD_HELP_KEY, ['true', 'false'] as const, 'true') === 'true',
-  stableBranchColor: readInitialColor(STABLE_COLOR_KEY, DEFAULT_STABLE_COLOR),
-  unstableBranchColor: readInitialColor(UNSTABLE_COLOR_KEY, DEFAULT_UNSTABLE_COLOR),
   toasts: [],
   toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
   toggleRight: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
@@ -133,15 +113,6 @@ export const useUiStore = create<UiState>((set) => ({
       /* non-fatal */
     }
     set({ showFieldHelp })
-  },
-  setStabilityColors: (stableBranchColor, unstableBranchColor) => {
-    try {
-      localStorage.setItem(STABLE_COLOR_KEY, stableBranchColor)
-      localStorage.setItem(UNSTABLE_COLOR_KEY, unstableBranchColor)
-    } catch {
-      /* non-fatal */
-    }
-    set({ stableBranchColor, unstableBranchColor })
   },
   toast: (message, kind = 'success') => {
     const id = ++toastId

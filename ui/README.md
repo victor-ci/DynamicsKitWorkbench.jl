@@ -179,7 +179,10 @@ toggle anchors one P-label per period to that period's branch — the
 alternative to the period legend. Dragging the label text moves its
 persisted offset; dragging the anchor snaps on release to the nearest
 branch point of the same period, so a label can move between forks of its
-own period but never onto a wrong-period branch.
+own period but never onto a wrong-period branch. Label text is editable in
+place (clearing restores the default), and a per-period +/− stepper adds
+extra labels of the same period for coexisting branch groups — a new label
+starts on the same-period branch farthest from the existing ones.
 
 Lyapunov display: Lyapunov heatmap views carry a Color range control —
 Auto (default) clamps the diverging colorscale to a robust 98th-percentile
@@ -189,9 +192,10 @@ currently in effect. A "Blank columns left of x" field masks a parameter
 region out of the view; the active clamp and mask are reported in the
 status strip.
 
-Settings → Appearance carries app-wide stable/unstable branch colors
-(applied wherever branches are colored by stability, including exports),
-replacing the legacy per-plot stability styling override.
+Stability styling: while Color by = Stability, the View tab's Style section
+adds Stable/Unstable line color and line style controls (persisted with the
+plot controls, WYSIWYG into exports), replacing the legacy per-plot
+stability styling override. In other color modes the fixed encoding stays.
 
 
 

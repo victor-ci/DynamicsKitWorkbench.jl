@@ -9,27 +9,43 @@ import { useUiStore } from '../../store/ui'
 import {
   usePlotControlsStore,
   type HeatmapViewChoice,
+  type LineStyleChoice,
   type LyapunovRangeMode,
 } from '../../store/plot-controls'
+
+const LINE_STYLES: { value: LineStyleChoice; label: string }[] = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'dot', label: 'Dotted' },
+  { value: 'dash', label: 'Dashed' },
+  { value: 'longdash', label: 'Long dash' },
+  { value: 'dashdot', label: 'Dash-dot' },
+  { value: 'longdashdot', label: 'Long dash-dot' },
+]
 import { lyapunovDisplayFromControls, plotAvailableProperties } from '../../plot/build-figure'
 import { resolveHeatmapView } from '../../plot/heatmap-utils'
 import { availableColorPropertiesForPlot, plotPropertyLabel } from '../../plot/plot-property-utils'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
+import { DocDot } from '../configure/OptionField'
 import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec } from '../../plot/types'
 
 function Toggle({
   label,
   checked,
   onChange,
+  doc,
 }: {
   label: string
   checked: boolean
   onChange: (checked: boolean) => void
+  doc?: string
 }) {
   return (
     <div className="field">
-      <label>{label}</label>
+      <label>
+        {label}
+        <DocDot doc={doc} />
+      </label>
       <label className="switch">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         <span className="track" />
@@ -132,6 +148,56 @@ function ReferenceControl() {
         </span>
       )}
     </>
+  )
+}
+
+/** Per-period label counts with +/− steppers: add another label of a period
+ * when coexisting branch groups each deserve one; a new label lands on the
+ * same-period branch farthest from the labels already placed. */
+function PeriodLabelManager({ overlay }: { overlay: OverlayPlotSpec | null }) {
+  const extras = usePlotControlsStore((s) => s.periodLabelExtras)
+  const addLabel = usePlotControlsStore((s) => s.addPeriodLabel)
+  const removeLabel = usePlotControlsStore((s) => s.removePeriodLabel)
+  const periods = [
+    ...new Set(
+      [
+        ...(overlay?.currentSnapshot?.branches ?? []),
+        ...(overlay?.previewSnapshot?.branches ?? []),
+      ].map((branch) => Number(branch.period) || 0),
+    ),
+  ]
+    .filter((period) => period >= 1)
+    .sort((a, b) => a - b)
+  if (!periods.length) return null
+  return (
+    <div className="field wide">
+      <label>
+        Labels per period
+        <DocDot doc="Add a second label of the same period when coexisting branch groups each need one — the new label starts on the same-period branch farthest from the existing labels, and can be dragged from there." />
+      </label>
+      <div className="label-counts" role="group" aria-label="Labels per period">
+        {periods.map((period) => {
+          const count = 1 + extras.filter((extra) => extra.period === period).length
+          return (
+            <div className="label-count" key={period}>
+              <span className="mono">P{period}</span>
+              <button
+                type="button"
+                aria-label={`Remove a P${period} label`}
+                disabled={count <= 1}
+                onClick={() => removeLabel(period)}
+              >
+                −
+              </button>
+              <span className="num">{count}</span>
+              <button type="button" aria-label={`Add a P${period} label`} onClick={() => addLabel(period)}>
+                +
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -379,13 +445,9 @@ export function ViewTab() {
                 label="Period labels"
                 checked={controls.showPeriodLabels}
                 onChange={(v) => controls.set({ showPeriodLabels: v })}
+                doc="One P-label per period, anchored to its branch. Drag the text to reposition it; drag the anchor and it snaps to the nearest branch of that period. Click a label to edit its text — clearing it restores the default."
               />
-              {controls.showPeriodLabels && (
-                <span className="set-note">
-                  One P-label per period, anchored to its branch. Drag the text to reposition it;
-                  drag the anchor and it snaps to the nearest branch of that period.
-                </span>
-              )}
+              {controls.showPeriodLabels && <PeriodLabelManager overlay={overlay} />}
             </>
           )}
         </>
@@ -396,6 +458,56 @@ export function ViewTab() {
       <span className="micro">Style</span>
       <NumberControl label="Point size" value={controls.pointSize} min={0.5} max={14} onCommit={(v) => controls.set({ pointSize: v })} />
       <NumberControl label="Line width" value={controls.lineWidth} min={0.4} max={8} onCommit={(v) => controls.set({ lineWidth: v })} />
+      {isOverlay && controls.colorBy === 'stability' && (
+        <>
+          <div className="field">
+            <label htmlFor="viewStableColor">Stable line color</label>
+            <input
+              id="viewStableColor"
+              type="color"
+              value={controls.stableLineColor}
+              onChange={(e) => controls.set({ stableLineColor: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="viewStableStyle">Stable line style</label>
+            <select
+              id="viewStableStyle"
+              value={controls.stableLineStyle}
+              onChange={(e) => controls.set({ stableLineStyle: e.target.value as LineStyleChoice })}
+            >
+              {LINE_STYLES.map((style) => (
+                <option key={style.value} value={style.value}>
+                  {style.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="viewUnstableColor">Unstable line color</label>
+            <input
+              id="viewUnstableColor"
+              type="color"
+              value={controls.unstableLineColor}
+              onChange={(e) => controls.set({ unstableLineColor: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="viewUnstableStyle">Unstable line style</label>
+            <select
+              id="viewUnstableStyle"
+              value={controls.unstableLineStyle}
+              onChange={(e) => controls.set({ unstableLineStyle: e.target.value as LineStyleChoice })}
+            >
+              {LINE_STYLES.map((style) => (
+                <option key={style.value} value={style.value}>
+                  {style.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
       {(isOverlay || session.analysisType === 'brute_force') && (
         <>
           <NumberControl
