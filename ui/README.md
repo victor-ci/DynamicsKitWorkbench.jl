@@ -215,6 +215,13 @@ uploads directory via POST /api/systems/import-upload before running
 through the same import machinery. The path form stays as the second tab
 for manifests and catalog directories on the server's filesystem.
 
+Plot labels: every plot's title and axis text is editable — the View tab's
+Labels group holds per-session overrides (empty fields keep the payload
+defaults), and axis labels are also click-to-edit directly on the plot.
+The custom title shows in the plot toolbar and seeds the export modal's
+title; overrides are keyed to their session (stale text never leaks onto
+another run) and restore with saved sessions.
+
 ⌘⏎ / Ctrl+Enter runs the analysis
 from anywhere; a "✕ Clear session" chip (two-click confirm) lives in the
 plot toolbar; Settings → Compute defaults holds the threaded default with

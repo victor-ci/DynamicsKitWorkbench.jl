@@ -14,7 +14,7 @@ import type {
   SnapshotPlotSpec,
   SpectrumPlotSpec,
 } from './types'
-import type { PlotControlsState } from '../store/plot-controls'
+import type { PlotControlsState, PlotLabelOverrides } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
 import { atlasOverlayShapes, atlasSeedPointTrace } from './atlas-overlays'
 import {
@@ -1039,6 +1039,34 @@ export interface FigureBuildOptions {
   sliceLine?: { orientation: 'sweepA' | 'sweepB'; value: number } | null
 }
 
+/** Apply the session's title/axis-label text onto a built layout. Overrides
+ * written for a different session are ignored (stale text can never leak
+ * onto another run). The on-plot title is not drawn interactively — the
+ * toolbar and export modal consume `overrides.title` — so only axis text
+ * lands here. Mutates the freshly built layout in place. */
+export function applyLabelOverrides(
+  layout: Record<string, unknown>,
+  overrides: PlotLabelOverrides | null,
+  sessionId: string,
+): void {
+  if (!overrides || overrides.sessionId !== sessionId) return
+  const setTitle = (axis: unknown, text: string | undefined) => {
+    if (!text || !axis || typeof axis !== 'object') return
+    ;(axis as Record<string, unknown>).title = { text }
+  }
+  const scene = layout.scene as Record<string, unknown> | undefined
+  if (scene) {
+    setTitle(scene.xaxis, overrides.xTitle)
+    setTitle(scene.yaxis, overrides.yTitle)
+    setTitle(scene.zaxis, overrides.zTitle)
+  } else {
+    setTitle(layout.xaxis, overrides.xTitle)
+    setTitle(layout.yaxis, overrides.yTitle)
+  }
+  setTitle(layout.xaxis2, overrides.x2Title)
+  setTitle(layout.yaxis2, overrides.y2Title)
+}
+
 /** Dashed rectangle marking the staged refinement selection. Unbounded y
  * (range mode) pins the rectangle to the full plot height via paper refs. */
 function selectionShape(selection: SelectionBoundsLike) {
@@ -1067,6 +1095,7 @@ export function buildPlotFigure(
   if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
   const figure = buildFigureForKind(spec, session, theme, controls, branchView, options ?? {})
   if (!figure) return null
+  applyLabelOverrides(figure.layout, controls.labelOverrides, session.id)
   if (spec.kind === 'overlay' && options?.selection) {
     const existing = Array.isArray(figure.layout.shapes) ? figure.layout.shapes : []
     figure.layout.shapes = [...existing, selectionShape(options.selection)]

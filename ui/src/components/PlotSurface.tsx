@@ -181,11 +181,13 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         modeBarButtonsToRemove: ['lasso2d', 'autoScale2d'],
         // Period labels: the text (tail) drags freely and is editable in
         // place; the anchor drags too, but the relayout handler snaps it to
-        // a same-period branch point.
+        // a same-period branch point. Axis titles are click-to-edit on every
+        // plot; the relayout handler persists them as session-keyed overrides.
         edits: {
           annotationTail: hasPeriodLabels,
           annotationPosition: hasPeriodLabels,
           annotationText: hasPeriodLabels,
+          axisTitleText: true,
         },
       })
       if (cancelled) return
@@ -230,6 +232,26 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         host.on('plotly_relayout', (payload) => {
           const event = payload as Record<string, unknown> | undefined
           if (!event) return
+          // In-place axis-title edits persist as session-keyed overrides
+          // (the 2D axes and the 3D scene axes map to the same fields).
+          const AXIS_TITLE_KEYS: Record<string, 'xTitle' | 'yTitle' | 'zTitle' | 'x2Title' | 'y2Title'> = {
+            'xaxis.title.text': 'xTitle',
+            'yaxis.title.text': 'yTitle',
+            'xaxis2.title.text': 'x2Title',
+            'yaxis2.title.text': 'y2Title',
+            'scene.xaxis.title.text': 'xTitle',
+            'scene.yaxis.title.text': 'yTitle',
+            'scene.zaxis.title.text': 'zTitle',
+          }
+          let axisTitleEdited = false
+          for (const [key, field] of Object.entries(AXIS_TITLE_KEYS)) {
+            if (!(key in event)) continue
+            const sessionId = useRunStore.getState().session?.id
+            if (!sessionId) continue
+            usePlotControlsStore.getState().setLabelOverride(sessionId, { [field]: String(event[key] ?? '') })
+            axisTitleEdited = true
+          }
+          if (axisTitleEdited) return
           // Period-label edits: tail moves persist as offsets; anchor moves
           // snap to the nearest point of a branch with the label's period;
           // in-place text edits persist per label (empty restores "P{n}").

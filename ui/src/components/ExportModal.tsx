@@ -91,12 +91,17 @@ export function ExportModal() {
 
   const patch = (partial: Partial<ExportOptions>) => setOptions((o) => ({ ...o, ...partial }))
 
-  // Seed the title from the session when the modal opens.
+  // Seed the title from the session's custom title (View tab Labels) when
+  // one is set, else the default system/analysis line, when the modal opens.
   useEffect(() => {
     if (open && session) {
+      const overrides = usePlotControlsStore.getState().labelOverrides
+      const customTitle = overrides?.sessionId === session.id ? overrides.title : undefined
       setOptions((o) => ({
         ...o,
-        title: o.title || `${session.systemLabel ?? session.systemKey} — ${analysisLabel(session.analysisType)}`,
+        title:
+          customTitle ??
+          (o.title || `${session.systemLabel ?? session.systemKey} — ${analysisLabel(session.analysisType)}`),
       }))
     }
     if (!open) {

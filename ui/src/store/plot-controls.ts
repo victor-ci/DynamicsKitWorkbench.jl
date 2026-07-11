@@ -23,6 +23,22 @@ export interface PeriodLabelExtra {
   period: number
 }
 
+/** User text for the plot title and axis labels. Overrides carry the session
+ * id they were written for and only apply to that session — a stale override
+ * can never leak onto another run's plot, and saved sessions restore theirs
+ * (the session id survives save/load). Empty fields fall back to defaults. */
+export interface PlotLabelOverrides {
+  sessionId: string
+  title?: string
+  xTitle?: string
+  yTitle?: string
+  /** 3D phase portraits only. */
+  zTitle?: string
+  /** Spectrum FFT pane (the second axis pair). */
+  x2Title?: string
+  y2Title?: string
+}
+
 export interface PlotControlsState {
   xProperty: string
   yProperty: string
@@ -50,6 +66,8 @@ export interface PlotControlsState {
   periodLabelTexts: Record<string, string>
   /** Additional same-period labels for coexisting branch groups. */
   periodLabelExtras: PeriodLabelExtra[]
+  /** Session-keyed plot title / axis-label text (null = no overrides). */
+  labelOverrides: PlotLabelOverrides | null
   /** Stability-encoding styling, applied only while colorBy === 'stability'. */
   stableLineColor: string
   unstableLineColor: string
@@ -73,6 +91,10 @@ interface PlotControlsStore extends PlotControlsState {
   setPeriodLabelAnchor: (key: string, anchor: PeriodLabelAnchor) => void
   /** Empty/undefined text clears the override back to the default "P{n}". */
   setPeriodLabelText: (key: string, text: string | null) => void
+  /** Merge a label-override patch for the given session; empty strings clear
+   * their field, and the overrides object drops to null once all are empty.
+   * A patch for a different session replaces the stale overrides outright. */
+  setLabelOverride: (sessionId: string, patch: Partial<Omit<PlotLabelOverrides, 'sessionId'>>) => void
   addPeriodLabel: (period: number) => void
   /** Removes the most recently added extra label of that period. */
   removePeriodLabel: (period: number) => void
@@ -100,6 +122,7 @@ const DEFAULTS: PlotControlsState = {
   periodLabelAnchors: {},
   periodLabelTexts: {},
   periodLabelExtras: [],
+  labelOverrides: null,
   stableLineColor: DEFAULT_STABLE_LINE_COLOR,
   unstableLineColor: DEFAULT_UNSTABLE_LINE_COLOR,
   stableLineStyle: 'solid',
@@ -137,6 +160,19 @@ export const usePlotControlsStore = create<PlotControlsStore>((set) => ({
       else delete next[key]
       return { periodLabelTexts: next }
     }),
+  setLabelOverride: (sessionId, patch) =>
+    set((s) => {
+      const base = s.labelOverrides?.sessionId === sessionId ? s.labelOverrides : { sessionId }
+      const next: PlotLabelOverrides = { ...base, sessionId }
+      for (const key of ['title', 'xTitle', 'yTitle', 'zTitle', 'x2Title', 'y2Title'] as const) {
+        if (!(key in patch)) continue
+        const value = patch[key]?.trim()
+        if (value) next[key] = value
+        else delete next[key]
+      }
+      const empty = Object.keys(next).every((key) => key === 'sessionId')
+      return { labelOverrides: empty ? null : next }
+    }),
   addPeriodLabel: (period) =>
     set((s) => ({
       periodLabelExtras: [
@@ -164,5 +200,12 @@ export const usePlotControlsStore = create<PlotControlsStore>((set) => ({
       }
     }),
   reset: () =>
-    set({ ...DEFAULTS, periodLabelOffsets: {}, periodLabelAnchors: {}, periodLabelTexts: {}, periodLabelExtras: [] }),
+    set({
+      ...DEFAULTS,
+      periodLabelOffsets: {},
+      periodLabelAnchors: {},
+      periodLabelTexts: {},
+      periodLabelExtras: [],
+      labelOverrides: null,
+    }),
 }))

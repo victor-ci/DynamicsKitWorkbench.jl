@@ -8,6 +8,7 @@ import {
   rerunHeatmapAtZoom,
   stageOrbitsFromPhase,
 } from '../store/derived-actions'
+import { usePlotControlsStore } from '../store/plot-controls'
 import { usePlotViewStore } from '../store/plot-view'
 import { useSliceStore } from '../store/slice'
 import { useUiStore } from '../store/ui'
@@ -45,6 +46,9 @@ export function WorkbenchPage() {
   const progressLabel = useRunStore((s) => s.progressLabel)
   const elapsedMs = useRunStore((s) => s.elapsedMs)
   const session = useRunStore((s) => s.session)
+  const titleOverride = usePlotControlsStore((s) =>
+    session && s.labelOverrides?.sessionId === session.id ? s.labelOverrides.title ?? null : null,
+  )
   const lastRun = useRunStore((s) => s.lastRun)
 
   const [tab, setTab] = useState<InspectTab>('View')
@@ -215,7 +219,7 @@ export function WorkbenchPage() {
           </button>
           <span className="plot-title">
             {session
-              ? `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`
+              ? (titleOverride ?? `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`)
               : analysis && system
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}

@@ -151,6 +151,65 @@ function ReferenceControl() {
   )
 }
 
+/** Editable plot title + axis labels for every plot kind. Overrides are
+ * keyed to this session (stale text never leaks onto another run) and an
+ * empty field falls back to the payload default. Axis titles can also be
+ * edited by clicking them on the plot itself. */
+function LabelControls({ session }: { session: import('../../api/types').SessionPayload }) {
+  const overrides = usePlotControlsStore((s) => s.labelOverrides)
+  const setLabelOverride = usePlotControlsStore((s) => s.setLabelOverride)
+  const active = overrides?.sessionId === session.id ? overrides : null
+  const spec = session.plot as PlotSpec | undefined
+  const kind = spec && typeof spec === 'object' && 'kind' in spec ? spec.kind : null
+  const layout = (spec?.layout ?? {}) as { xTitle?: string; yTitle?: string }
+  const phase = kind === 'phase_portrait' ? (spec as import('../../plot/types').PhasePlotSpec) : null
+  const is3d = !!phase && (phase.stateLabels?.length ?? 0) >= 3 && !!phase.trajectory?.z?.length
+  const isSpectrum = kind === 'spectrum'
+
+  const field = (
+    label: string,
+    key: 'title' | 'xTitle' | 'yTitle' | 'zTitle' | 'x2Title' | 'y2Title',
+    placeholder: string,
+  ) => (
+    <div className="field" key={key}>
+      <label htmlFor={`viewLabel-${key}`}>{label}</label>
+      <DraftInput
+        id={`viewLabel-${key}`}
+        placeholder={placeholder}
+        formatted={active?.[key] ?? ''}
+        commit={(raw) => {
+          setLabelOverride(session.id, { [key]: raw })
+          return true
+        }}
+      />
+    </div>
+  )
+
+  return (
+    <>
+      <span className="micro">
+        Labels
+        <DocDot doc="Custom title and axis text for this session — empty fields keep the defaults, and axis labels can also be edited by clicking them on the plot. The title shows in the toolbar and seeds exports." />
+      </span>
+      {field('Title', 'title', 'default')}
+      {isSpectrum ? (
+        <>
+          {field('Time axis', 'xTitle', 'default')}
+          {field('Signal axis', 'yTitle', 'default')}
+          {field('Frequency axis', 'x2Title', 'default')}
+          {field('Power axis', 'y2Title', 'default')}
+        </>
+      ) : (
+        <>
+          {field('X axis', 'xTitle', layout.xTitle || 'default')}
+          {field('Y axis', 'yTitle', layout.yTitle || 'default')}
+          {is3d && field('Z axis', 'zTitle', 'default')}
+        </>
+      )}
+    </>
+  )
+}
+
 /** Per-period label counts with +/− steppers: add another label of a period
  * when coexisting branch groups each deserve one; a new label lands on the
  * same-period branch farthest from the labels already placed. */
@@ -460,6 +519,8 @@ export function ViewTab() {
       )}
 
       {(isOverlay || session.analysisType === 'brute_force') && <ReferenceControl />}
+
+      <LabelControls session={session} />
 
       <span className="micro">Style</span>
       <NumberControl label="Point size" value={controls.pointSize} min={0.5} max={14} onCommit={(v) => controls.set({ pointSize: v })} />

@@ -29,6 +29,7 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     periodLabelAnchors: s.periodLabelAnchors,
     periodLabelTexts: s.periodLabelTexts,
     periodLabelExtras: s.periodLabelExtras,
+    labelOverrides: s.labelOverrides,
     stableLineColor: s.stableLineColor,
     unstableLineColor: s.unstableLineColor,
     stableLineStyle: s.stableLineStyle,
