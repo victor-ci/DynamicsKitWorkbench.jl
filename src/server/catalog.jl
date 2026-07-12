@@ -190,7 +190,7 @@ function _henon_atlas_preset()
     )
     return Dict(
         "id" => "henon-atlas-low-period",
-        "label" => "Automatic atlas: low-period window",
+        "label" => "Branch atlas: low-period window",
         "description" => "Fast Hénon atlas preset for the low-period period-1 window near a ∈ [0, 0.35], intended as a reliable first atlas run.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -223,7 +223,7 @@ end
 function _henon_brute_force_preset()
     return Dict(
         "id" => "henon-bf-cascade",
-        "label" => "Brute force: a cascade",
+        "label" => "Bifurcation diagram: a cascade",
         "description" => "Direct brute-force diagram of the Hénon period-doubling cascade in a ∈ [0, 1.4] at b = 0.3, rendering the route to the canonical strange attractor.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -284,7 +284,7 @@ end
 function _henon_bif_map_preset()
     return Dict(
         "id" => "henon-map-a-b",
-        "label" => "2D map: (a, b) periodicity diagram",
+        "label" => "Bifurcation map: (a, b) periodicity diagram",
         "description" => "Classic two-parameter Hénon periodicity map sweeping the nonlinearity a against the dissipation b. The periodic tongues and the chaotic sea reproduce the textbook (a, b) diagram for the Hénon family.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -351,7 +351,7 @@ function _buck_atlas_preset()
     ))
     Dict(
         "id" => "buck-atlas-period1-window",
-        "label" => "Automatic atlas: period-1 window",
+        "label" => "Branch atlas: period-1 window",
         "description" => "Conservative atlas preset for the stable period-1 window of the peak-current buck converter (Iref ∈ [0.2, 0.7]), intended as a reliable first atlas run before the period-doubling cascade.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -384,7 +384,7 @@ end
 function _buck_brute_force_preset()
     Dict(
         "id" => "buck-bf-cascade",
-        "label" => "Brute force: Iref cascade",
+        "label" => "Bifurcation diagram: Iref cascade",
         "description" => "Direct brute-force diagram of the period-doubling cascade in the reference current Iref ∈ [0.2, 1.2] at Ein = 10.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -445,7 +445,7 @@ end
 function _buck_bif_map_preset()
     Dict(
         "id" => "buck-map-iref-ein",
-        "label" => "2D map: (Iref, Ein)",
+        "label" => "Bifurcation map: (Iref, Ein)",
         "description" => "Two-parameter periodicity map sweeping the reference current Iref against the input voltage Ein, showing how the period-doubling structure shifts with supply voltage.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -493,7 +493,7 @@ function _colpitts_simple_atlas_preset()
     )
     return Dict(
         "id" => "colpitts_simple-atlas-beta-window",
-        "label" => "Automatic atlas: β period-1 window",
+        "label" => "Branch atlas: β period-1 window",
         "description" => "Continuation-friendly atlas preset for the simple Colpitts β sweep over the validated low-β period-1 window.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -526,7 +526,7 @@ function _colpitts_exponential_atlas_preset()
     )
     return Dict(
         "id" => "colpitts_exponential-atlas-voltage-window",
-        "label" => "Automatic atlas: V1=V2 period-1 window",
+        "label" => "Branch atlas: V1=V2 period-1 window",
         "description" => "Conservative atlas preset for the exponential Colpitts voltage sweep over the validated continuation-friendly period-1 window.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -559,7 +559,7 @@ function _colpitts_dynamic_beta_atlas_preset()
     )
     return Dict(
         "id" => "colpitts_dynamic_beta-atlas-voltage-window",
-        "label" => "Automatic atlas: V1=V2 period-1 window",
+        "label" => "Branch atlas: V1=V2 period-1 window",
         "description" => "Conservative atlas preset for the dynamic-β Colpitts voltage sweep over the validated continuation-friendly period-1 window.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -603,7 +603,7 @@ function _vilnius_atlas_preset()
     )
     return Dict(
         "id" => "vilnius-atlas-period1-window",
-        "label" => "Automatic atlas: period-1 window",
+        "label" => "Branch atlas: period-1 window",
         "description" => "Lightweight atlas preset for the Vilnius oscillator over a continuation-friendly period-1 interval.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -645,7 +645,7 @@ end
 function _vilnius_brute_force_preset()
     Dict(
         "id" => "vilnius-bf-cascade",
-        "label" => "Brute force: a cascade",
+        "label" => "Bifurcation diagram: a cascade",
         "description" => "Poincaré-section brute-force diagram across a ∈ [0.05, 0.6] at (b, ε) = (30, 0.2), rendering the period-doubling route to chaos reported in the paper.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -706,7 +706,7 @@ end
 function _vilnius_bif_map_preset()
     Dict(
         "id" => "vilnius-map-a-b",
-        "label" => "2D map: (a, b) at ε=0.2",
+        "label" => "Bifurcation map: (a, b) at ε=0.2",
         "description" => "Two-parameter periodicity map sweeping the feedback parameter a against the bias b with ε = 0.2 fixed, mapping how the cascade structure shifts with the z-subsystem bias.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -984,7 +984,7 @@ function _ikeda_atlas_preset()
     ))
     Dict(
         "id" => "ikeda-atlas-period1-window",
-        "label" => "Automatic atlas: period-1 window",
+        "label" => "Branch atlas: period-1 window",
         "description" => "Conservative atlas preset for the stable Ikeda fixed-point window u ∈ [0.3, 0.7], intended as a reliable first atlas run before the cascade.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -994,7 +994,7 @@ end
 function _ikeda_brute_force_preset()
     Dict(
         "id" => "ikeda-bf-cascade",
-        "label" => "Brute force: u cascade",
+        "label" => "Bifurcation diagram: u cascade",
         "description" => "Direct brute-force diagram of the period-doubling cascade in u with the canonical (a, b) = (0.4, 6) phase law (Hammel–Jones–Moloney 1985).",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -1055,7 +1055,7 @@ end
 function _ikeda_bif_map_preset()
     Dict(
         "id" => "ikeda-map-u-b",
-        "label" => "2D map: (u, b) at a=0.4",
+        "label" => "Bifurcation map: (u, b) at a=0.4",
         "description" => "Two-parameter periodicity map sweeping the loss u against the phase-law denominator b, with a = 0.4 held fixed.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1175,7 +1175,7 @@ function _rossler_atlas_preset()
     ))
     Dict(
         "id" => "rossler-atlas-period1-window",
-        "label" => "Automatic atlas: period-1 window",
+        "label" => "Branch atlas: period-1 window",
         "description" => "Conservative atlas preset over c ∈ [2.0, 3.0] at (a, b) = (0.2, 0.2), staying in the pre-cascade period-1 window for a reliable first atlas run.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -1185,7 +1185,7 @@ end
 function _rossler_brute_force_preset()
     Dict(
         "id" => "rossler-bf-cascade",
-        "label" => "Brute force: c cascade",
+        "label" => "Bifurcation diagram: c cascade",
         "description" => "Poincaré-section brute-force diagram across c ∈ [2.0, 6.0] at (a, b) = (0.2, 0.2). Designed to render the textbook period-doubling cascade and the period-3 window near c ≈ 4.6.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -1246,7 +1246,7 @@ end
 function _rossler_bif_map_preset()
     Dict(
         "id" => "rossler-map-c-a",
-        "label" => "2D map: (c, a) at b=0.2",
+        "label" => "Bifurcation map: (c, a) at b=0.2",
         "description" => "Two-parameter periodicity map sweeping c against a with b = 0.2 fixed. The bottom of the panel (small a) is mostly periodic; the upper-right corner is the developed chaotic regime.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1349,7 +1349,7 @@ function _mdb_atlas_preset()
     ))
     Dict(
         "id" => "mdb-atlas-period-windows",
-        "label" => "Automatic atlas: period-1/2/3 windows",
+        "label" => "Branch atlas: period-1/2/3 windows",
         "description" => "Atlas over a ∈ [0.012, 0.033] at (c, k) = (6.02e-6, 0.05). Brute-force reconnaissance discovers the period-1 (a≈0.014), period-2 (a≈0.022) and period-3 (a≈0.031) windows of the route to chaos and seeds continuation on each. Uses the stiff-aware auto solver.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -1377,7 +1377,7 @@ end
 function _mdb_brute_force_preset()
     Dict(
         "id" => "mdb-bf-a-route",
-        "label" => "Brute force: a route to chaos",
+        "label" => "Bifurcation diagram: a route to chaos",
         "description" => "Poincaré-section brute-force diagram across a ∈ [0.001, 0.1] at (c, k) = (6.02e-6, 0.05), reproducing the Xu et al. (2017) Fig. 5 bifurcation diagram: period, period-doubling, chaos (a ∈ [0.025, 0.056]), the period-3 window near a ≈ 0.031, and the second bifurcation region beyond a ≈ 0.056.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -1438,7 +1438,7 @@ end
 function _mdb_bif_map_preset()
     Dict(
         "id" => "mdb-map-a-k",
-        "label" => "2D map: (a, k) periodicity",
+        "label" => "Bifurcation map: (a, k) periodicity",
         "description" => "Two-parameter periodicity map sweeping a = R²C/L against the BPF feedback ratio k = R_i/R_f at fixed c = 6.02e-6. Reveals how the period/chaos structure of the a-route shifts with the filter gain. Uses the stiff-aware auto solver.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1462,7 +1462,7 @@ end
 function _mdb_neighbor_preview_preset()
     Dict(
         "id" => "mdb-map-a-k-neighbor-preview",
-        "label" => "2D map preview: (a, k) neighbour continuation",
+        "label" => "Bifurcation map preview: (a, k) neighbour continuation",
         "description" => "Traversal-dependent preview of the (a, k) periodicity map using neighbour-seeded accelerated continuation with deterministic 4×4 tiles. Validated on threaded smoke benchmarks as a much faster exploratory branch-following view than the fixed-seed map, but it should not be interpreted as identical to the fixed-initial-condition classification in multistable regions.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1594,7 +1594,7 @@ function _buck_vm_atlas_preset()
     ))
     Dict(
         "id" => "buck_vm-atlas-period1-window",
-        "label" => "Automatic atlas: regulated period-1 window",
+        "label" => "Branch atlas: regulated period-1 window",
         "description" => "Conservative atlas preset over the stable regulated window gain ∈ [1.0, 1.44], just below the Neimark–Sacker bifurcation. Uses a large brute-force transient (4000 periods) because convergence is slow near the bifurcation.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -1621,7 +1621,7 @@ end
 function _buck_vm_brute_force_preset()
     Dict(
         "id" => "buck_vm-bf-neimark-sacker",
-        "label" => "Brute force: gain sweep (Neimark–Sacker route)",
+        "label" => "Bifurcation diagram: gain sweep (Neimark–Sacker route)",
         "description" => "Direct brute-force diagram across loop gain ∈ [1.0, 2.4] at E = 24 V. Renders the regulated period-1 region, the Neimark–Sacker bifurcation near gain ≈ 1.46, and the quasiperiodic torus with mode-locked windows (e.g. near gain ≈ 1.8) beyond it. Uses a 4000-period transient because the closed-loop multiplier sits near the unit circle.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -1682,7 +1682,7 @@ end
 function _buck_vm_bif_map_preset()
     Dict(
         "id" => "buck_vm-map-gain-E",
-        "label" => "2D map: (gain, E) Neimark–Sacker boundary",
+        "label" => "Bifurcation map: (gain, E) Neimark–Sacker boundary",
         "description" => "Two-parameter periodicity map sweeping loop gain against input voltage E at fixed R = 22 Ω, Vref = 11.3 V. The lower band (gain ≲ 1.46) is the regulated period-1 region; above it the Neimark–Sacker boundary gives way to quasiperiodic (period-0) and mode-locked behaviour. Uses 4000 iterations per grid point for settling.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(
@@ -1776,7 +1776,7 @@ function _boost_atlas_preset()
     ))
     Dict(
         "id" => "boost-atlas-pd-cascade",
-        "label" => "Automatic atlas: period-doubling cascade in Iref",
+        "label" => "Branch atlas: period-doubling cascade in Iref",
         "description" => "Atlas over the peak-current reference Iref ∈ [0.5, 2.6] with slope compensation off (Sc = 0). Brute-force reconnaissance discovers the period-1, period-2 and period-4 windows of the current-mode subharmonic cascade and seeds continuation on each.",
         "analysisType" => "atlas",
         "runConfig" => run_config
@@ -1805,7 +1805,7 @@ end
 function _boost_brute_force_preset()
     Dict(
         "id" => "boost-bf-pd-cascade",
-        "label" => "Brute force: Iref sweep (period-doubling cascade)",
+        "label" => "Bifurcation diagram: Iref sweep (period-doubling cascade)",
         "description" => "Direct brute-force diagram across the peak-current reference Iref ∈ [0.5, 5.0] at E = 10 V, R = 20 Ω, no slope compensation. Renders the period-1 region, the period-doubling cascade (period-2 near Iref ≈ 1.75, period-4 near Iref ≈ 2.4), the chaotic band beyond Iref ≈ 2.7, and the period-3 window near Iref ≈ 4.8.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
@@ -1843,7 +1843,7 @@ end
 function _boost_bif_map_preset()
     Dict(
         "id" => "boost-map-iref-sc",
-        "label" => "2D map: (Iref, Sc) slope-compensation stabilisation",
+        "label" => "Bifurcation map: (Iref, Sc) slope-compensation stabilisation",
         "description" => "Two-parameter periodicity map sweeping the peak-current reference Iref against the slope-compensation rate Sc at fixed E = 10 V, R = 20 Ω. At Sc = 0 the Iref axis shows the full period-1 → 2 → 4 → chaos cascade; increasing Sc widens the period-1 region, the textbook stabilisation of the current-mode subharmonic instability. Uses 2000 iterations per grid point for settling.",
         "analysisType" => "bifurcation_map",
         "runConfig" => Dict(

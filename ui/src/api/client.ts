@@ -1,0 +1,133 @@
+import type {
+  AnalysesResponse,
+  ProgressPayload,
+  RunRequest,
+  RunResponse,
+  SystemsResponse,
+} from './types'
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+/** The server reports failures as `{error: message}` (routes.jl `_api_error`),
+ * usually with a 4xx status; surface that message verbatim like the legacy UI. */
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...init,
+    })
+  } catch {
+    throw new ApiError(0, 'Server unreachable — is the Julia workbench running?')
+  }
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  if (!res.ok || data?.error) {
+    const message = data?.error
+      ? String(data.error)
+      : `${init?.method ?? 'GET'} ${path} → ${res.status}`
+    throw new ApiError(res.status, message)
+  }
+  return data as T
+}
+
+export const getHealth = () => api<{ ok: boolean }>('/api/health')
+export const getAnalyses = () => api<AnalysesResponse>('/api/analyses')
+export const getSystems = () => api<SystemsResponse>('/api/systems')
+
+export const postRun = (request: RunRequest) =>
+  api<RunResponse>('/api/runs', { method: 'POST', body: JSON.stringify(request) })
+export const getActiveProgress = () => api<ProgressPayload>('/api/runs/active-progress')
+export const postAbort = () =>
+  api<{ requested: boolean }>('/api/runs/abort', { method: 'POST', body: '{}' })
+
+export const postSkeletonParamSuggestion = (request: RunRequest) =>
+  api<{ suggestion: import('./types').SkeletonSuggestion }>('/api/suggestions/skeleton-params', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  })
+
+export const postRefinementPreview = (sessionId: string, payload: Record<string, unknown>) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+export const postPreviewApply = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview/apply`, {
+    method: 'POST',
+  })
+export const postPreviewDiscard = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview/discard`, {
+    method: 'POST',
+  })
+export const postRestoreSnapshot = (sessionId: string, snapshotId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ snapshotId }),
+  })
+
+export const postImportSystems = (body: {
+  filePath: string
+  constructorName?: string
+  label?: string
+  description?: string
+  constructorKwargs?: Record<string, unknown>
+}) =>
+  api<{
+    system?: import('./types').SystemSpec
+    systems?: import('./types').SystemSpec[]
+    items?: import('./types').SystemSpec[]
+    importedCount?: number
+    skippedCount?: number
+    errors?: { path?: string; error?: string }[]
+  }>('/api/systems/import', { method: 'POST', body: JSON.stringify(body) })
+
+export const postImportUpload = (body: {
+  files: { name: string; content: string }[]
+  constructorName?: string
+  label?: string
+  description?: string
+  constructorKwargs?: Record<string, unknown>
+}) =>
+  api<{
+    system?: import('./types').SystemSpec
+    systems?: import('./types').SystemSpec[]
+    items?: import('./types').SystemSpec[]
+    importedCount?: number
+    skippedCount?: number
+    errors?: { path?: string; error?: string }[]
+  }>('/api/systems/import-upload', { method: 'POST', body: JSON.stringify(body) })
+
+export const getCacheStats = () => api<import('./types').CacheStats>('/api/cache/stats')
+export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string, unknown>) =>
+  api<import('./types').CacheClearResult>('/api/cache/clear', {
+    method: 'POST',
+    body: JSON.stringify({ scope, payload }),
+  })
+
+export const getRun = (sessionId: string) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}`)
+
+export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
+export const postSaveSession = (
+  sessionId: string,
+  body: { name?: string; filePath?: string; uiState?: Record<string, unknown> },
+) =>
+  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/save`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+export const postLoadSession = (filePath: string) =>
+  api<{ session: import('./types').SessionPayload }>('/api/sessions/load', {
+    method: 'POST',
+    body: JSON.stringify({ filePath }),
+  })
+export const postDeleteSession = (filePath: string) =>
+  api<{ deleted: boolean; items: import('./types').SessionListItem[] }>('/api/sessions/delete', {
+    method: 'POST',
+    body: JSON.stringify({ filePath }),
+  })

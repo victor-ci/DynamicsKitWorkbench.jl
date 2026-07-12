@@ -1,28 +1,13 @@
 {
   "name": "dynamicskit-workbench-ui",
   "private": true,
-  "description": "TypeScript tooling for the DynamicsKitWorkbench frontend",
+  "description": "Orchestrates the ui/ frontend build the Julia server serves from src/assets",
   "scripts": {
-    "build:ui": "esbuild src/frontend/app.ts --bundle --format=iife --platform=browser --target=es2020 --outfile=src/assets/app.js",
-    "check:ui": "tsc -p tsconfig.json --noEmit",
-    "check:ui:tests": "tsc -p tsconfig.vitest.json --noEmit",
-    "check:ui:bundle": "npm run build:ui && git diff --exit-code src/assets/app.js",
-    "lint:ui": "eslint src/frontend --ext .ts",
-    "test:ui": "vitest run",
-    "verify:ui": "npm run check:ui && npm run check:ui:tests && npm run lint:ui && npm run test:ui && npm run build:ui",
-    "verify:ui:ci": "npm run verify:ui && git diff --exit-code src/assets/app.js"
-  },
-  "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^8.46.3",
-    "@typescript-eslint/parser": "^8.46.3",
-    "esbuild": "^0.25.12",
-    "eslint": "^9.39.1",
-    "globals": "^16.5.0",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
-  },
-  "dependencies": {
-    "jspdf": "^4.2.1",
-    "svg2pdf.js": "^2.7.0"
+    "dev:ui": "npm --prefix ui run dev",
+    "check:ui": "npm --prefix ui run check",
+    "test:ui": "npm --prefix ui test -- run",
+    "build:ui": "npm --prefix ui run build",
+    "verify:ui": "npm run check:ui && npm run test:ui && npm run build:ui",
+    "verify:ui:ci": "npm run verify:ui && git diff --exit-code src/assets"
   }
 }

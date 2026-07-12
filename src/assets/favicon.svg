@@ -1,18 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
-      <stop offset="0%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#1d4ed8" />
-    </linearGradient>
-    <linearGradient id="curve" x1="0" x2="1" y1="0" y2="1">
-      <stop offset="0%" stop-color="#facc15" />
-      <stop offset="100%" stop-color="#fb7185" />
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
-  <path d="M14 46c8-17 13-26 20-26 5 0 7 4 10 10 2 4 4 7 8 7 3 0 6-2 9-7"
-        fill="none" stroke="url(#curve)" stroke-width="5" stroke-linecap="round"/>
-  <circle cx="22" cy="28" r="3.5" fill="#93c5fd"/>
-  <circle cx="43" cy="38" r="3.5" fill="#bfdbfe"/>
+  <!-- Pitchfork bifurcation: one branch splitting in two, the unstable
+       continuation dashed — graphite surface, amber accent. -->
+  <rect width="64" height="64" rx="14" fill="#14181d"/>
+  <path d="M10 32 H28" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M28 32 C 38 32, 40 18, 54 15" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M28 32 C 38 32, 40 46, 54 49" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M30 32 H54" fill="none" stroke="#626b76" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="1.5 7"/>
 </svg>
-

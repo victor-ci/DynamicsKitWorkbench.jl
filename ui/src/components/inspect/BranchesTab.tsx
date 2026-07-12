@@ -1,0 +1,304 @@
+import { useMemo, useRef, useState } from 'react'
+import { useRunStore } from '../../store/run'
+import { branchIsVisible, useBranchViewStore } from '../../store/branch-view'
+import { usePlotControlsStore } from '../../store/plot-controls'
+import { periodColor } from '../../plot/color-utils'
+import type { OverlayPlotSpec, PlotSpec, SnapshotPlotSpec } from '../../plot/types'
+import type { BranchLike } from '../../plot/branch-visibility-utils'
+
+interface BranchRow {
+  id: string
+  layer: 'current' | 'preview'
+  period: number
+  source: string
+  pointCount: number
+  stableCount: number
+  unstableCount: number
+  generation: number
+}
+
+function snapshotRows(snapshot: SnapshotPlotSpec | null | undefined, layer: BranchRow['layer']): BranchRow[] {
+  return (snapshot?.branches ?? []).map((branch) => ({
+    id: String(branch.id ?? ''),
+    layer,
+    period: Number(branch.period) || 0,
+    source: String(branch.source ?? ''),
+    pointCount: Number(branch.pointCount) || 0,
+    stableCount: Number(branch.stableCount) || 0,
+    unstableCount: Number(branch.unstableCount) || 0,
+    generation: Number(branch.generation) || 0,
+  }))
+}
+
+function stabilityLabel(row: BranchRow): { label: string; tone: 'ok' | 'bad' | 'mixed' } {
+  if (row.unstableCount === 0) return { label: 'stable', tone: 'ok' }
+  if (row.stableCount === 0) return { label: 'unstable', tone: 'bad' }
+  return { label: 'mixed', tone: 'mixed' }
+}
+
+const eyePath = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z" />
+    <circle cx="12" cy="12" r="2.6" />
+  </svg>
+)
+const eyeOffPath = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 4l16 16M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.6M6 7.5A15.6 15.6 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 3.3-.6" />
+  </svg>
+)
+
+// Refined atlases can carry very many branches; past this count the table
+// windows its rows on scroll instead of mounting them all.
+const VIRTUALIZE_THRESHOLD = 120
+const ROW_HEIGHT = 33
+const OVERSCAN = 12
+
+export function BranchesTab() {
+  const session = useRunStore((s) => s.session)
+  const view = useBranchViewStore()
+  const colorBy = usePlotControlsStore((s) => s.colorBy)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+
+  const spec = session?.plot as PlotSpec | undefined
+  const overlay = spec && typeof spec === 'object' && spec.kind === 'overlay' ? (spec as OverlayPlotSpec) : null
+
+  const rows = useMemo(() => {
+    if (!overlay) return []
+    return [
+      ...snapshotRows(overlay.currentSnapshot, 'current'),
+      ...snapshotRows(overlay.previewSnapshot, 'preview'),
+    ]
+  }, [overlay])
+
+  const branchLikes: BranchLike[] = useMemo(
+    () => [
+      ...((overlay?.currentSnapshot?.branches ?? []) as BranchLike[]),
+      ...((overlay?.previewSnapshot?.branches ?? []) as BranchLike[]),
+    ],
+    [overlay],
+  )
+
+  const allPeriods = useMemo(
+    () => [...new Set(rows.map((row) => row.period))].sort((a, b) => a - b),
+    [rows],
+  )
+  const allSources = useMemo(
+    () => [...new Set(rows.map((row) => row.source).filter(Boolean))].sort(),
+    [rows],
+  )
+  const allGenerations = useMemo(
+    () => [...new Set(rows.map((row) => row.generation))].sort((a, b) => a - b),
+    [rows],
+  )
+
+  if (!session) {
+    return (
+      <div className="empty-state" style={{ margin: '18px auto' }}>
+        <span>Run an analysis to see its branches.</span>
+      </div>
+    )
+  }
+  if (!overlay || rows.length === 0) {
+    return (
+      <div className="empty-state" style={{ margin: '18px auto' }}>
+        <span>
+          {overlay
+            ? 'This run produced no branches.'
+            : 'Branches appear for analyses that produce them (atlas, continuation).'}
+        </span>
+      </div>
+    )
+  }
+
+  const hasPreview = rows.some((row) => row.layer === 'preview')
+
+  // Row windowing for very large tables: render only the scrolled-to slice
+  // between two spacer rows sized to the hidden row counts.
+  const virtualize = rows.length > VIRTUALIZE_THRESHOLD
+  const viewportHeight = scrollRef.current?.clientHeight ?? 480
+  const windowStart = virtualize
+    ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)
+    : 0
+  const windowEnd = virtualize
+    ? Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN)
+    : rows.length
+  const visibleRows = rows.slice(windowStart, windowEnd)
+
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button className="btn sm" onClick={() => view.showAll()}>
+          Show all
+        </button>
+        <button className="btn sm" onClick={() => view.hideAll(rows.map((row) => row.id))}>
+          Hide all
+        </button>
+        <button className="btn sm ghost" disabled={!view.isolatedIds} onClick={() => view.releaseIsolation()}>
+          Release isolation
+        </button>
+      </div>
+      {allPeriods.length > 1 && (
+        <>
+          <span className="micro">Periods</span>
+          <div className="chip-row" role="group" aria-label="Period filter">
+            {allPeriods.map((period) => {
+              const active = !view.selectedPeriods || view.selectedPeriods.includes(period)
+              return (
+                <button
+                  key={period}
+                  type="button"
+                  className={'chip mono' + (active ? ' on' : '')}
+                  aria-pressed={active}
+                  onClick={() => view.togglePeriod(period, allPeriods)}
+                >
+                  P{period}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+      {allSources.length > 1 && (
+        <>
+          <span className="micro">Sources</span>
+          <div className="chip-row" role="group" aria-label="Source filter">
+            {allSources.map((source) => {
+              const active = !view.selectedSources || view.selectedSources.includes(source)
+              return (
+                <button
+                  key={source}
+                  type="button"
+                  className={'chip mono' + (active ? ' on' : '')}
+                  aria-pressed={active}
+                  onClick={() => view.toggleSource(source, allSources)}
+                >
+                  {source}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+      {allGenerations.length > 1 && (
+        <>
+          <span className="micro">Generations</span>
+          <div className="chip-row" role="group" aria-label="Generation filter">
+            {allGenerations.map((generation) => {
+              const active = !view.selectedGenerations || view.selectedGenerations.includes(generation)
+              return (
+                <button
+                  key={generation}
+                  type="button"
+                  className={'chip mono' + (active ? ' on' : '')}
+                  aria-pressed={active}
+                  onClick={() => view.toggleGeneration(generation, allGenerations)}
+                >
+                  g{generation}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+      <div
+        className="table-scroll"
+        ref={scrollRef}
+        onScroll={(e) => {
+          if (rows.length > VIRTUALIZE_THRESHOLD) setScrollTop(e.currentTarget.scrollTop)
+        }}
+      >
+        <table className="data">
+          <thead>
+            <tr>
+              <th></th>
+              <th>Branch</th>
+              <th>Stability</th>
+              <th style={{ textAlign: 'right' }}>Pts</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {windowStart > 0 && (
+              <tr aria-hidden="true">
+                <td colSpan={5} style={{ height: windowStart * ROW_HEIGHT, padding: 0, border: 0 }} />
+              </tr>
+            )}
+            {visibleRows.map((row) => {
+              const visible = branchIsVisible(view, row.id, row.period, row.source, row.generation)
+              const stability = stabilityLabel(row)
+              return (
+                <tr
+                  key={`${row.layer}:${row.id}`}
+                  className={visible ? undefined : 'branch-hidden'}
+                  onMouseEnter={() => view.setHovered(row.id)}
+                  onMouseLeave={() => view.setHovered(null)}
+                >
+                  <td>
+                    <span
+                      className="swatch"
+                      style={{ background: colorBy === 'stability' ? (stability.tone === 'bad' ? '#f87171' : '#60a5fa') : periodColor(row.period) }}
+                    />
+                  </td>
+                  <td>
+                    <div className="branch-name" title={`${row.source} · ${row.id}`}>
+                      P{row.period}
+                      {row.generation > 0 && <span className="gen-chip num">g{row.generation}</span>}
+                      {hasPreview && row.layer === 'preview' && <span className="gen-chip">preview</span>}
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`stab ${stability.tone}`}>
+                      <span className="dot" />
+                      {stability.label}
+                    </span>
+                  </td>
+                  <td className="num" style={{ textAlign: 'right' }}>
+                    {row.pointCount.toLocaleString()}
+                  </td>
+                  <td>
+                    <div className="branch-actions">
+                      <button
+                        className="btn sm ghost"
+                        title="Isolate this branch and its refinement descendants"
+                        onClick={() => view.isolate(row.id, branchLikes)}
+                      >
+                        ⊙
+                      </button>
+                      <button
+                        className={'eye' + (visible ? '' : ' off')}
+                        title={visible ? 'Hide branch' : 'Show branch'}
+                        aria-pressed={!visible}
+                        onClick={() => view.toggleBranch(row.id)}
+                      >
+                        {visible ? eyePath : eyeOffPath}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+            {windowEnd < rows.length && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={5}
+                  style={{ height: (rows.length - windowEnd) * ROW_HEIGHT, padding: 0, border: 0 }}
+                />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <span className="set-note num">
+        {rows.length} branch{rows.length === 1 ? '' : 'es'}
+        {view.isolatedIds ? ' · isolation active' : ''}
+        {view.selectedPeriods ? ` · ${view.selectedPeriods.length}/${allPeriods.length} periods shown` : ''}
+        {view.selectedSources ? ` · ${view.selectedSources.length}/${allSources.length} sources shown` : ''}
+        {view.selectedGenerations
+          ? ` · ${view.selectedGenerations.length}/${allGenerations.length} generations shown`
+          : ''}
+      </span>
+    </>
+  )
+}

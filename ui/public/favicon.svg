@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Pitchfork bifurcation: one branch splitting in two, the unstable
+       continuation dashed — graphite surface, amber accent. -->
+  <rect width="64" height="64" rx="14" fill="#14181d"/>
+  <path d="M10 32 H28" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M28 32 C 38 32, 40 18, 54 15" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M28 32 C 38 32, 40 46, 54 49" fill="none" stroke="#e8a33c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M30 32 H54" fill="none" stroke="#626b76" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="1.5 7"/>
+</svg>

@@ -1,0 +1,235 @@
+/* Design tokens. Light is the base; dark overrides via media query, and an
+   explicit user choice (data-theme on <html>) wins in both directions. */
+:root {
+  --bg: #f2f2ef;
+  --surface: #fcfcfb;
+  --surface-2: #f3f2ee;
+  --surface-3: #eceae4;
+  --border: rgba(11, 11, 11, 0.1);
+  --border-strong: rgba(11, 11, 11, 0.18);
+  --ink: #17191c;
+  --ink-2: #52565c;
+  --ink-3: #82888f;
+  --accent: #8f5a00;
+  --accent-bg: #8f5a00;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(143, 90, 0, 0.12);
+  --good: #006300;
+  --crit: #c22f2f;
+  --s-p1: #2a78d6;
+  --s-p2: #1baf7a;
+  --s-p4: #b97e00;
+  --s-p8: #4a3aa7;
+  --s-unstable: #e34948;
+  --cloud: #565b63;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --shadow: 0 8px 28px rgba(15, 15, 14, 0.18);
+  --kbd-bg: #eceae4;
+  --control-h: 27px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1013;
+    --surface: #14181d;
+    --surface-2: #1b2026;
+    --surface-3: #232931;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --ink: #e8eaed;
+    --ink-2: #9aa3ad;
+    --ink-3: #626b76;
+    --accent: #e8a33c;
+    --accent-bg: #e8a33c;
+    --accent-fg: #241a05;
+    --accent-soft: rgba(232, 163, 60, 0.14);
+    --good: #21b421;
+    --crit: #e05c5c;
+    --s-p1: #3987e5;
+    --s-p2: #199e70;
+    --s-p4: #c98500;
+    --s-p8: #9085e9;
+    --s-unstable: #e66767;
+    --cloud: #7d8794;
+    --grid: #22272e;
+    --axis: #39404a;
+    --shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+    --kbd-bg: #232931;
+  }
+}
+:root[data-theme='light'] {
+  --bg: #f2f2ef;
+  --surface: #fcfcfb;
+  --surface-2: #f3f2ee;
+  --surface-3: #eceae4;
+  --border: rgba(11, 11, 11, 0.1);
+  --border-strong: rgba(11, 11, 11, 0.18);
+  --ink: #17191c;
+  --ink-2: #52565c;
+  --ink-3: #82888f;
+  --accent: #8f5a00;
+  --accent-bg: #8f5a00;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(143, 90, 0, 0.12);
+  --good: #006300;
+  --crit: #c22f2f;
+  --s-p1: #2a78d6;
+  --s-p2: #1baf7a;
+  --s-p4: #b97e00;
+  --s-p8: #4a3aa7;
+  --s-unstable: #e34948;
+  --cloud: #565b63;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --shadow: 0 8px 28px rgba(15, 15, 14, 0.18);
+  --kbd-bg: #eceae4;
+}
+:root[data-theme='dark'] {
+  --bg: #0d1013;
+  --surface: #14181d;
+  --surface-2: #1b2026;
+  --surface-3: #232931;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --ink: #e8eaed;
+  --ink-2: #9aa3ad;
+  --ink-3: #626b76;
+  --accent: #e8a33c;
+  --accent-bg: #e8a33c;
+  --accent-fg: #241a05;
+  --accent-soft: rgba(232, 163, 60, 0.14);
+  --good: #21b421;
+  --crit: #e05c5c;
+  --s-p1: #3987e5;
+  --s-p2: #199e70;
+  --s-p4: #c98500;
+  --s-p8: #9085e9;
+  --s-unstable: #e66767;
+  --cloud: #7d8794;
+  --grid: #22272e;
+  --axis: #39404a;
+  --shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+  --kbd-bg: #232931;
+}
+:root[data-density='comfortable'] {
+  --control-h: 31px;
+}
+
+/* ---------- base ---------- */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  overflow: hidden;
+}
+:root[data-density='comfortable'] body {
+  font-size: 13.5px;
+}
+.mono {
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.micro {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+input[type='number'],
+input.mono-input {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+}
+select {
+  height: var(--control-h);
+  padding: 2px 6px;
+}
+kbd {
+  font: 10.5px ui-monospace, Menlo, monospace;
+  background: var(--kbd-bg);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--ink-2);
+}
+/* Icon strokes, scoped to the app's own inline icons — a bare `svg` selector
+   would leak into Plotly's SVG output (legend frames, axis art). */
+.rail-btn svg,
+.icon-btn svg,
+.btn svg,
+.search-btn svg,
+.empty-state svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+:root[data-reduced-motion='true'] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Scrollbars (settled convention): thin, gutter permanently reserved so
+   content never reflows, thumb invisible until the pointer is over the
+   scrollable area. */
+.panel-body,
+.page-doc,
+.cmd-list,
+.log,
+.modal-body,
+.table-wrap,
+textarea {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  scrollbar-gutter: stable;
+}
+.panel-body:hover,
+.page-doc:hover,
+.cmd-list:hover,
+.log:hover,
+.modal-body:hover,
+.table-wrap:hover,
+textarea:hover {
+  scrollbar-color: var(--axis) transparent;
+}

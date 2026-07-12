@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>DynamicsKit Workbench</title>
+    <script>
+      // Apply persisted appearance before first paint to avoid a theme flash.
+      try {
+        var t = localStorage.getItem('dkw.theme')
+        if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t
+        var d = localStorage.getItem('dkw.density')
+        if (d === 'comfortable') document.documentElement.dataset.density = d
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

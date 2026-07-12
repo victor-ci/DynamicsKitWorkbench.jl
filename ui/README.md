@@ -1,0 +1,48 @@
+# DynamicsKit Workbench UI
+
+React + Vite + TypeScript frontend for the workbench. The Julia server
+serves the **built** app verbatim from `src/assets`; this directory is the
+source. Routing is hash-based, so the bundle needs no history fallback.
+
+## Development
+
+```sh
+# terminal 1 — the Julia server (provides /api and live data)
+julia --threads auto,2 --project=. examples/workbench.jl
+
+# terminal 2 — this app, with live reload
+cd ui
+npm install
+npm run dev        # http://localhost:5173, proxies /api → 127.0.0.1:9384
+```
+
+Without the Julia server the shell runs in offline mode (status chip shows
+"Server offline" and retries every 10 s).
+
+## Build & verify
+
+```sh
+npm run check      # type-check
+npm test           # vitest unit suite
+npm run build      # type-check + build to ../src/assets (what the server serves)
+```
+
+**After changing code here, rebuild** (`npm run build:ui` at the repo root)
+or the server keeps serving the previous build — the dev server on :5173 is
+the live-reload loop, the built app is what everyone else runs. CI fails if
+the committed `src/assets` build is stale (`npm run verify:ui:ci`).
+
+## Layout
+
+- `src/api/` — typed client for the server's `/api` contract
+- `src/schema/` — option-schema interpretation (defaults, applicability,
+  parsing/validation), section grouping
+- `src/plot/` — pure figure building for every plot kind (Plotly ships from
+  npm as a lazy chunk; no CDN)
+- `src/store/` — zustand stores, one per concern
+- `src/components/`, `src/pages/` — the shell, Configure panel, inspector
+  tabs, and nav-rail pages
+- `src/theme/tokens.css` + `src/styles/shell.css` — the design tokens and
+  app styles; components use the CSS variables, never raw colors
+
+Pure logic gets its own module with a Vitest file under `__tests__/`.
