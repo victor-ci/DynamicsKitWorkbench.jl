@@ -686,6 +686,13 @@ textarea.invalid {
   font-size: 12px;
   color: var(--crit);
   background: color-mix(in srgb, var(--crit) 8%, transparent);
+  /* Server errors can carry long, unbroken tokens (e.g. an absolute log path); wrap them inside
+     the banner instead of letting them clip at the panel edge. Cap the height and scroll if a
+     message is very long so the banner can never grow under the status strip. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 40vh;
+  overflow-y: auto;
 }
 .run-error ul {
   margin: 0;

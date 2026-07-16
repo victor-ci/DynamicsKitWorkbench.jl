@@ -25,7 +25,19 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   selectedAnalysisId: null,
   selectedSystemId: null,
   selectAnalysis: (selectedAnalysisId) => set({ selectedAnalysisId }),
-  selectSystem: (selectedSystemId) => set({ selectedSystemId }),
+  // Switching systems reconciles the selected analysis: if the current analysis is not in the new
+  // system's supported set (e.g. collocation/phase-portrait/power-spectrum are continuous-only, so
+  // they don't apply to a discrete map), fall back to the system's first supported analysis rather
+  // than leaving an unsupported (analysis, system) pair that only fails when Run is pressed.
+  selectSystem: (selectedSystemId) =>
+    set((s) => {
+      const system = s.systems.find((x) => x.id === selectedSystemId)
+      const supported = analysesForSystem(s.analyses, system)
+      if (supported.length === 0 || supported.some((a) => a.id === s.selectedAnalysisId)) {
+        return { selectedSystemId }
+      }
+      return { selectedSystemId, selectedAnalysisId: supported[0].id }
+    }),
   refresh: async () => {
     if (get().status === 'offline') set({ status: 'connecting' })
     try {
@@ -45,6 +57,18 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
     }
   },
 }))
+
+/** Analyses the given system supports, in catalog order. Falls back to the full list when the
+ *  system does not declare a `supportedAnalyses` set (so nothing is ever hidden by accident). */
+export function analysesForSystem(
+  analyses: AnalysisSpec[],
+  system: SystemSpec | undefined,
+): AnalysisSpec[] {
+  const supported = system?.supportedAnalyses
+  if (!supported || supported.length === 0) return analyses
+  const allowed = new Set(supported)
+  return analyses.filter((a) => allowed.has(a.id))
+}
 
 export const selectedAnalysis = (s: CatalogState): AnalysisSpec | undefined =>
   s.analyses.find((a) => a.id === s.selectedAnalysisId)
