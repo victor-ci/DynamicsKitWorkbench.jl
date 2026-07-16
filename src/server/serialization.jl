@@ -110,6 +110,43 @@ function _deserialize_lyapunov_diagram_result(data::AbstractDict{<:AbstractStrin
     )
 end
 
+function _serialize_lyapunov_spectrum_result(result::LyapunovSpectrumResult)
+    Dict(
+        "exponents" => copy(result.exponents),
+        # convergence is (accumulated intervals × k); ship row-major so it round-trips as a plain
+        # nested array and reshapes back to the same orientation.
+        "convergence" => [collect(Float64, view(result.convergence, i, :)) for i in 1:size(result.convergence, 1)],
+        "estimationStatus" => String(result.estimation_status),
+        "sampleCount" => result.sample_count,
+        "totalTime" => result.total_time,
+        "kind" => String(result.kind),
+        "params" => copy(result.params),
+        "systemName" => result.system_name,
+        "timestamp" => _serialize_timestamp(result.timestamp)
+    )
+end
+
+function _deserialize_lyapunov_spectrum_result(data::AbstractDict{<:AbstractString, <:Any})
+    rows = [Float64[_as_float(v) for v in row] for row in get(data, "convergence", Any[])]
+    ncols = isempty(rows) ? 0 : length(first(rows))
+    convergence = Matrix{Float64}(undef, length(rows), ncols)
+    for (i, row) in enumerate(rows)
+        length(row) == ncols || error("Serialized Lyapunov spectrum convergence rows must share one width.")
+        convergence[i, :] = row
+    end
+    LyapunovSpectrumResult(
+        Float64[_as_float(v) for v in get(data, "exponents", Float64[])],
+        convergence,
+        Symbol(_as_string(get(data, "estimationStatus", "ok"), "ok")),
+        _as_int(get(data, "sampleCount", 0), 0),
+        _as_float(get(data, "totalTime", 0.0), 0.0),
+        Symbol(_as_string(get(data, "kind", "discrete_map"), "discrete_map")),
+        Float64[_as_float(v) for v in get(data, "params", Float64[])],
+        _as_string(get(data, "systemName", ""), ""),
+        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+    )
+end
+
 function _serialize_basins_result(result::BasinsResult)
     Dict(
         "xGrid" => copy(result.x_grid),
@@ -321,8 +358,26 @@ function _deserialize_codim2_curve_result(data::AbstractDict{<:AbstractString, <
 end
 
 
+# A codim-2 session holds curves from whichever engine ran: slice tracking emits
+# `Codim2CurveResult` (workbench-owned wire format above), the defining-system engine emits
+# `Codim2ContinuationResult` (DynamicsKit owns that wire format — self-describing via its "format"
+# tag). Dispatch per item on serialize; on restore, the "format" tag selects the deserializer.
+_serialize_codim2_item(item::Codim2CurveResult) = _serialize_codim2_curve_result(item)
+_serialize_codim2_item(item::Codim2ContinuationResult) = _serialize_codim2_continuation_result(item)
+
+function _deserialize_codim2_item(data::AbstractDict{<:AbstractString, <:Any})
+    return haskey(data, "format") ? _deserialize_codim2_continuation_result(data) :
+           _deserialize_codim2_curve_result(data)
+end
+
 function _serialize_session_data(session::WorkbenchSession)
-    if session.analysis_type == "atlas"
+    if session.analysis_type == "continuation"
+        # Branches live in the snapshot; the only render-relevant `data` payload is the map-native
+        # special-point overlay (plain dicts aligned to the snapshot's branch order).
+        return Dict(
+            "map_special_points" => _plain(get(session.data, "map_special_points", Vector{Dict{String, Any}}[]))
+        )
+    elseif session.analysis_type == "atlas"
         return Dict(
             "brute_force" => _serialize_bruteforce_result(session.data["brute_force"]),
             "atlas_result" => _serialize_atlas_result(session.data["atlas_result"]),
@@ -340,6 +395,11 @@ function _serialize_session_data(session::WorkbenchSession)
         )
     elseif session.analysis_type == "lyapunov_diagram"
         return Dict("lyapunov_diagram" => _serialize_lyapunov_diagram_result(session.data["lyapunov_diagram"]))
+    elseif session.analysis_type == "lyapunov_spectrum"
+        return Dict("lyapunov_spectrum" => _serialize_lyapunov_spectrum_result(session.data["lyapunov_spectrum"]))
+    elseif session.analysis_type == "collocation"
+        # The orbit-branch summary is already a plain array bundle (no BifurcationKit internals).
+        return Dict("orbit_branch" => _plain(session.data["orbit_branch"]))
     elseif session.analysis_type == "lyapunov_field"
         return Dict(
             "lyapunov_field" => _serialize_lyapunov_field_result(session.data["lyapunov_field"]),
@@ -348,7 +408,7 @@ function _serialize_session_data(session::WorkbenchSession)
     elseif session.analysis_type == "codim2_curves"
         return Dict(
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
-            "codim2_curves" => [_serialize_codim2_curve_result(item) for item in get(session.data, "codim2_curves", Codim2CurveResult[])],
+            "codim2_curves" => [_serialize_codim2_item(item) for item in get(session.data, "codim2_curves", Codim2CurveResult[])],
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
     elseif session.analysis_type == "phase_portrait"
@@ -376,7 +436,25 @@ function _serialize_session_data(session::WorkbenchSession)
 end
 
 function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:AbstractString, <:Any})
-    if analysis_type == "atlas"
+    if analysis_type == "continuation"
+        # Tolerate older / malformed cache entries: a missing key, an explicit null, or a null
+        # branch slot must degrade to "no map points", never throw during session restore.
+        raw_sets = get(data, "map_special_points", nothing)
+        map_sets = Vector{Dict{String, Any}}[]
+        if raw_sets isa AbstractVector
+            for branch_set in raw_sets
+                entries = Dict{String, Any}[]
+                if branch_set isa AbstractVector
+                    for sp in branch_set
+                        sp isa AbstractDict || continue
+                        push!(entries, Dict{String, Any}(String(k) => v for (k, v) in pairs(sp)))
+                    end
+                end
+                push!(map_sets, entries)
+            end
+        end
+        return Dict{String, Any}("map_special_points" => map_sets)
+    elseif analysis_type == "atlas"
         brute_force = _deserialize_bruteforce_result(data["brute_force"])
         atlas_result = _deserialize_atlas_result(_jsonish_dict(get(data, "atlas_result", Dict{String, Any}())); brute_force=brute_force)
         return Dict(
@@ -396,6 +474,10 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
         )
     elseif analysis_type == "lyapunov_diagram"
         return Dict("lyapunov_diagram" => _deserialize_lyapunov_diagram_result(data["lyapunov_diagram"]))
+    elseif analysis_type == "lyapunov_spectrum"
+        return Dict("lyapunov_spectrum" => _deserialize_lyapunov_spectrum_result(data["lyapunov_spectrum"]))
+    elseif analysis_type == "collocation"
+        return Dict("orbit_branch" => _jsonish_dict(get(data, "orbit_branch", Dict{String, Any}())))
     elseif analysis_type == "lyapunov_field"
         return Dict(
             "lyapunov_field" => _deserialize_lyapunov_field_result(data["lyapunov_field"]),
@@ -404,7 +486,7 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
     elseif analysis_type == "codim2_curves"
         return Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
-            "codim2_curves" => Codim2CurveResult[_deserialize_codim2_curve_result(item) for item in get(data, "codim2_curves", Any[])],
+            "codim2_curves" => [_deserialize_codim2_item(item) for item in get(data, "codim2_curves", Any[])],
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
         )
     elseif analysis_type == "phase_portrait"

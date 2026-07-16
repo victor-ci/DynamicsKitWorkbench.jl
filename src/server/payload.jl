@@ -1192,6 +1192,48 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
             push!(points, item)
         end
     end
+    _append_map_special_points!(points, session, snapshot)
+    return points
+end
+
+# Overlay map-native PD/fold points (computed at run time from the return-map multipliers) as
+# additional special-point markers. Stored aligned to the snapshot's branch order; each located
+# point is placed against its branch trace so its state coordinates match the plotted curve, exactly
+# as the BifurcationKit special points above. Only the current continuation snapshot carries these.
+function _append_map_special_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    map_sets = get(session.data, "map_special_points", nothing)
+    isnothing(map_sets) && return points
+    for (i, entry) in enumerate(snapshot.branches)
+        i <= length(map_sets) || break
+        located = map_sets[i]
+        (located === nothing || isempty(located)) && continue
+        traces = _session_branch_phase_payloads_cached(session, entry)
+        isempty(traces) && continue
+        raw = traces[1]
+        np = length(raw.params)
+        np == 0 && continue
+        sorted_params, sorted_order = _sorted_param_lookup(raw.params)
+        for sp in located
+            sp_type = lowercase(_as_string(get(sp, "type", ""), ""))
+            sp_type in ("pd", "fold") || continue
+            sp_param = _as_float(get(sp, "param", NaN), NaN)
+            isfinite(sp_param) || continue
+            best = _nearest_sorted_param_index(sorted_params, sorted_order, sp_param)
+            item = Dict{String, Any}(
+                "type" => sp_type,
+                "param" => sp_param,
+                "period" => entry.branch.period,
+                "branchId" => entry.id,
+                "pointIndex" => best,
+                "source" => "map",
+                "converged" => _as_bool(get(sp, "converged", true), true),
+            )
+            for (label, values) in zip(raw.labels, raw.states)
+                item[label] = Float64(values[best])
+            end
+            push!(points, item)
+        end
+    end
     return points
 end
 
@@ -1246,6 +1288,21 @@ function _plot_layout_payload(session::WorkbenchSession)
             "xTitle" => String(result.param_name),
             "yTitle" => "Largest Lyapunov exponent",
             "title" => "$(session.system_label) — Lyapunov diagram"
+        )
+    elseif analysis_type == "lyapunov_spectrum"
+        result = session.data["lyapunov_spectrum"]
+        return Dict(
+            "xTitle" => result.kind == :continuous_flow ? "Flow time" : "Iterations",
+            "yTitle" => "Finite-time Lyapunov exponent",
+            "title" => "$(session.system_label) — Lyapunov spectrum"
+        )
+    elseif analysis_type == "collocation"
+        orbit = session.data["orbit_branch"]
+        state_index = _as_int(get(orbit, "stateIndex", 1), 1)
+        return Dict(
+            "xTitle" => _as_string(get(orbit, "paramName", "parameter"), "parameter"),
+            "yTitle" => "Orbit amplitude (x$(state_index) peak-to-peak)",
+            "title" => "$(session.system_label) — Collocation orbits"
         )
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
@@ -1316,9 +1373,10 @@ function _plot_layout_payload(session::WorkbenchSession)
     )
 end
 
+const _CODIM2_OVERLAY_PALETTE = ["#111827", "#0f766e", "#ea580c", "#7c3aed"]
+const _CODIM2_OVERLAY_DASHES = ["solid", "dash", "dot", "dashdot"]
+
 function _codim2_curve_overlay_payload(curve::Codim2CurveResult, index::Int)
-    palette = ["#111827", "#0f766e", "#ea580c", "#7c3aed"]
-    dashes = ["solid", "dash", "dot", "dashdot"]
     valid = findall(curve.valid_mask)
     return Dict(
         "name" => "$(uppercase(String(curve.bifurcation_kind))) (period $(curve.period))",
@@ -1327,8 +1385,107 @@ function _codim2_curve_overlay_payload(curve::Codim2CurveResult, index::Int)
         "period" => curve.period,
         "bifurcationKind" => String(curve.bifurcation_kind),
         "engine" => String(curve.engine),
-        "lineColor" => palette[mod1(index, length(palette))],
-        "lineDash" => dashes[mod1(index, length(dashes))]
+        "lineColor" => _CODIM2_OVERLAY_PALETTE[mod1(index, length(_CODIM2_OVERLAY_PALETTE))],
+        "lineDash" => _CODIM2_OVERLAY_DASHES[mod1(index, length(_CODIM2_OVERLAY_DASHES))]
+    )
+end
+
+# Convergence-curve payload for the full Lyapunov spectrum: one line per exponent showing its
+# finite-time estimate against the accumulation horizon (iterations for maps, flow time for ODEs),
+# plus a λ = 0 reference so the chaos threshold reads directly off the plot. Reuses the generic
+# `scatter` plot kind — no bespoke frontend renderer.
+function _lyapunov_spectrum_plot_payload(session::WorkbenchSession)
+    result = session.data["lyapunov_spectrum"]
+    n = size(result.convergence, 1)
+    k = size(result.convergence, 2)
+    horizon_unit = result.kind == :continuous_flow && n > 0 ? result.total_time / n : 1.0
+    horizon = Float64[i * horizon_unit for i in 1:n]
+    series = Dict{String, Any}[]
+    for i in 1:k
+        exponent = i <= length(result.exponents) ? result.exponents[i] : NaN
+        push!(series, Dict{String, Any}(
+            "name" => "λ$(i) → $(round(exponent; digits=5))",
+            "x" => copy(horizon),
+            "y" => Float64[result.convergence[j, i] for j in 1:n],
+            "mode" => "lines"
+        ))
+    end
+    if n > 0
+        push!(series, Dict{String, Any}(
+            "name" => "λ = 0",
+            "x" => Float64[first(horizon), last(horizon)],
+            "y" => Float64[0.0, 0.0],
+            "mode" => "lines",
+            "markerColor" => "#94a3b8"
+        ))
+    end
+    return Dict(
+        "kind" => "scatter",
+        "layout" => _plot_layout_payload(session),
+        "series" => series,
+        "availableProperties" => String[]
+    )
+end
+
+# Collocation orbit-branch payload: peak-to-peak orbit amplitude against the continuation parameter,
+# split into stable / unstable / indeterminate series by the return-map monodromy stability code.
+# `pointData` also exposes period and the raw arrays so the View tab can switch the X/Y axes
+# (e.g. orbit period vs parameter). Reuses the generic `scatter` plot kind.
+function _collocation_plot_payload(session::WorkbenchSession)
+    orbit = session.data["orbit_branch"]
+    params = Float64[_as_float(v) for v in get(orbit, "params", Float64[])]
+    amplitude = Float64[_as_float(v) for v in get(orbit, "amplitude", Float64[])]
+    periods = Float64[_as_float(v) for v in get(orbit, "periods", Float64[])]
+    codes = Int[_as_int(v, -1) for v in get(orbit, "stabilityCode", Int[])]
+    # Every per-orbit array must share one length so the series and pointData columns index
+    # consistently; a partial/mismatched result (e.g. after restore) is truncated to the common
+    # count rather than yielding misaligned points.
+    n = minimum((length(params), length(amplitude), length(periods), length(codes)))
+    params = params[1:n]
+    amplitude = amplitude[1:n]
+    periods = periods[1:n]
+    codes = codes[1:n]
+    group = (want) -> [i for i in 1:n if codes[i] == want]
+    series = Dict{String, Any}[]
+    for (want, name, color) in ((1, "Stable orbit", "#60a5fa"), (0, "Unstable orbit", "#f87171"), (-1, "Indeterminate", "#94a3b8"))
+        idx = group(want)
+        isempty(idx) && continue
+        push!(series, Dict{String, Any}(
+            "name" => name,
+            "x" => params[idx],
+            "y" => amplitude[idx],
+            "mode" => "markers",
+            "markerColor" => color
+        ))
+    end
+    point_data = Dict{String, Any}(
+        "param" => params,
+        "amplitude" => amplitude,
+        "period" => periods,
+        "stabilityCode" => Float64[Float64(c) for c in codes],
+        "pointIndex" => Float64[Float64(i) for i in 1:n]
+    )
+    return Dict(
+        "kind" => "scatter",
+        "layout" => _plot_layout_payload(session),
+        "series" => series,
+        "pointData" => point_data,
+        "availableProperties" => ["param", "amplitude", "period", "stabilityCode", "pointIndex"]
+    )
+end
+
+# The defining-system engine returns a continued locus: every sample sits on the curve (no
+# per-slice validity mask), and the samples already follow the curve arc, so they plot in order.
+function _codim2_curve_overlay_payload(curve::Codim2ContinuationResult, index::Int)
+    return Dict(
+        "name" => "$(uppercase(String(curve.bifurcation_kind))) (period $(curve.period))",
+        "x" => copy(curve.primary_values),
+        "y" => copy(curve.secondary_values),
+        "period" => curve.period,
+        "bifurcationKind" => String(curve.bifurcation_kind),
+        "engine" => String(curve.engine),
+        "lineColor" => _CODIM2_OVERLAY_PALETTE[mod1(index, length(_CODIM2_OVERLAY_PALETTE))],
+        "lineDash" => _CODIM2_OVERLAY_DASHES[mod1(index, length(_CODIM2_OVERLAY_DASHES))]
     )
 end
 
@@ -1461,6 +1618,10 @@ function _plot_payload(session::WorkbenchSession;
             "pointData" => _lyapunov_point_data_payload(result),
             "availableProperties" => ["param", "exponent", "sampleCount", "classificationCode", "estimationStatusCode", "stabilityCode", "pointIndex"]
         )
+    elseif analysis_type == "lyapunov_spectrum"
+        return _lyapunov_spectrum_plot_payload(session)
+    elseif analysis_type == "collocation"
+        return _collocation_plot_payload(session)
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
         layer = Dict(

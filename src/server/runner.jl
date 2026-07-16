@@ -689,13 +689,64 @@ function _run_continuation_analysis(sys::DynamicalSystem,
         diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config)
     )
     snapshot = WorkbenchSnapshot(snapshot_id, "Initial continuation", entries, now(), Dict{String, Any}[])
+    map_special_points = _continuation_map_special_points(sys, entries, base_params, cont_config, run_config;
+        solver=solver, reltol=reltol, abstol=abstol, log=log)
     return Dict(
         "cont_config" => cont_config,
         "search_min" => search_min,
         "search_max" => search_max,
         "periods" => periods,
-        "skeleton_params" => skeleton_params
+        "skeleton_params" => skeleton_params,
+        "map_special_points" => map_special_points
     ), snapshot
+end
+
+# Map-native PD/fold special points per continuation branch, aligned to `entries` order. On a
+# Poincaré return map the equilibrium-convention detector never sees a flip (multiplier → −1), so
+# BifurcationKit's own `specialpoint` list misses period-doublings on maps; `map_special_points`
+# recovers them (and folds) from the return-map multipliers. Only the located parameter/kind is
+# stored here — the payload layer places the marker against the branch trace so its state
+# coordinates match the plotted curve exactly (mirrors the BifurcationKit special-point path).
+function _continuation_map_special_points(sys::DynamicalSystem,
+                                          entries::Vector{WorkbenchBranchEntry},
+                                          base_params::Vector{Float64},
+                                          cont_config::ContinuationConfig,
+                                          run_config::Dict{String, Any};
+                                          solver=nothing,
+                                          reltol::Float64=1e-8,
+                                          abstol::Float64=1e-8,
+                                          log::Union{Nothing, Function}=nothing)
+    sets = [Dict{String, Any}[] for _ in eachindex(entries)]
+    _as_bool(get(run_config, "detectMapSpecialPoints", true), true) || return sets
+    is_ode = sys isa ContinuousODE
+    for (i, entry) in enumerate(entries)
+        located = Dict{String, Any}[]
+        try
+            points = if is_ode
+                _map_special_points(sys, entry.branch, base_params;
+                    linked_param_indices=cont_config.linked_param_indices,
+                    ode_jacobian_method=cont_config.ode_jacobian_method,
+                    solver=solver, reltol=reltol, abstol=abstol,
+                    min_crossing_time=_workbench_min_crossing_time(run_config))
+            else
+                _map_special_points(sys, entry.branch, base_params;
+                    linked_param_indices=cont_config.linked_param_indices)
+            end
+            for sp in points
+                push!(located, Dict{String, Any}(
+                    "type" => String(sp.kind),
+                    "param" => sp.param,
+                    "period" => sp.period,
+                    "converged" => sp.converged
+                ))
+            end
+        catch err
+            err isa InterruptException && rethrow()
+            !isnothing(log) && log("WARNING: map special-point detection failed for branch $(entry.id): $(sprint(showerror, err))")
+        end
+        sets[i] = located
+    end
+    return sets
 end
 
 function _run_atlas_analysis(sys::DynamicalSystem,
@@ -972,6 +1023,136 @@ function _run_lyapunov_analysis(sys::DynamicalSystem,
     return Dict("lyapunov_diagram" => result), nothing
 end
 
+# Full Lyapunov spectrum (Benettin/QR) at the single fixed analysis-parameter point. Unlike the
+# largest-exponent diagram this does not sweep a parameter; it reports the whole spectrum plus each
+# exponent's finite-time convergence toward its reported value.
+function _run_lyapunov_spectrum_analysis(sys::DynamicalSystem,
+                                         base_params::Vector{Float64},
+                                         run_config::Dict{String, Any};
+                                         log::Union{Nothing, Function}=nothing)
+    raw_cutoff = get(run_config, "lyapSpectrumDivergenceCutoff", nothing)
+    divergence_cutoff = if isnothing(raw_cutoff)
+        Inf
+    else
+        parsed = _as_float(raw_cutoff, Inf)
+        isfinite(parsed) && parsed > 0.0 ? parsed : Inf
+    end
+    cfg = LyapunovSpectrumConfig(
+        k=_as_int(get(run_config, "lyapSpectrumK", 0), 0),
+        transient=_as_int(get(run_config, "lyapSpectrumTransient", 200), 200),
+        steps=_as_int(get(run_config, "lyapSpectrumSteps", 2000), 2000),
+        renorm_dt=_as_float(get(run_config, "lyapSpectrumRenormDt", 0.5), 0.5),
+        divergence_cutoff=divergence_cutoff
+    )
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    !isnothing(log) && log("Lyapunov spectrum started: k=$(cfg.k == 0 ? "full ($(state_dim(sys)))" : cfg.k), transient=$(cfg.transient), steps=$(cfg.steps)")
+    started_ns = time_ns()
+    result = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        lyapunov_spectrum(
+            sys,
+            cfg;
+            params=copy(base_params),
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        )
+    else
+        lyapunov_spectrum(sys, cfg; params=copy(base_params), initial_point=copy(initial_point))
+    end
+    !isnothing(log) && log("Lyapunov spectrum complete: status=$(result.estimation_status), exponents=$(round.(result.exponents; digits=5)) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("lyapunov_spectrum" => result), nothing
+end
+
+# Collocation-based periodic-orbit continuation: continue the whole time-parameterized orbit and its
+# period as a boundary-value problem (an alternative to the default return-map shooting). The
+# `OrbitBranchResult` carries BifurcationKit collocation objects that don't serialize, so everything
+# the plot/session needs is extracted here into plain arrays via the public orbit accessors — the
+# session then holds no BifurcationKit internals (payload/serialization stay JSON-plain).
+function _run_collocation_analysis(sys::ContinuousODE,
+                                   base_params::Vector{Float64},
+                                   run_config::Dict{String, Any};
+                                   log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    cont_config = ContinuationConfig(
+        p_min=_as_float(get(run_config, "paramMin", 0.0), 0.0),
+        p_max=_as_float(get(run_config, "paramMax", 1.0), 1.0),
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    cfg = CollocationConfig(
+        continuation=cont_config,
+        ntst=_as_int(get(run_config, "collocationNtst", 40), 40),
+        m=_as_int(get(run_config, "collocationDegree", 4), 4),
+        mesh_adapt=_as_bool(get(run_config, "collocationMeshAdapt", false), false),
+        newton_max_iter=_as_int(get(run_config, "collocationNewtonMaxIter", 30), 30),
+        settle_time=_as_float(get(run_config, "collocationSettleTime", 200.0), 200.0),
+        seed_span_factor=_as_float(get(run_config, "collocationSeedSpan", 1.3), 1.3),
+        optimal_period=_as_bool(get(run_config, "collocationOptimalPeriod", true), true),
+        bothside=_as_bool(get(run_config, "collocationBothside", true), true)
+    )
+    period = max(1, _as_int(get(run_config, "collocationPeriod", 1), 1))
+    state_index = clamp(_as_int(get(run_config, "collocationStateIndex", 1), 1), 1, sys.dim)
+    solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    !isnothing(log) && log("Collocation continuation started: period=$(period), param=$(String(sys.param_names[param_index])), range=[$(cont_config.p_min), $(cont_config.p_max)], ntst=$(cfg.ntst), degree=$(cfg.m)")
+    started_ns = time_ns()
+    result = continuation_orbit_collocation(sys, cfg; period=period, params=copy(base_params),
+        initial_point=copy(initial_point), solver=solver, reltol=reltol, abstol=abstol)
+    orbit_data = _orbit_branch_payload(result, sys, state_index;
+        min_crossing_time=_workbench_min_crossing_time(run_config), solver=solver, reltol=reltol, abstol=abstol, log=log)
+    !isnothing(log) && log("Collocation continuation complete: $(orbit_data["count"]) orbit(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict("orbit_branch" => orbit_data), nothing
+end
+
+# Extract a plain, JSON-ready summary of a continued periodic-orbit branch: per-orbit continuation
+# parameter, period, peak-to-peak amplitude of the chosen state, and stability (return-map monodromy
+# — the same corrected criterion the shooting branches use). Stability is coded 1 (stable),
+# 0 (unstable), -1 (indeterminate) so a single failed monodromy solve never sinks the whole run.
+function _orbit_branch_payload(result::OrbitBranchResult, sys::ContinuousODE, state_index::Int;
+                               min_crossing_time::Float64=1e-6, solver=nothing,
+                               reltol::Float64=1e-9, abstol::Float64=1e-9,
+                               log::Union{Nothing, Function}=nothing)
+    params = orbit_branch_parameters(result)
+    periods = orbit_branch_periods(result)
+    amplitude = orbit_branch_amplitude(result; state_index=state_index)
+    n = length(params)
+    stability_code = fill(-1, n)
+    for i in 1:n
+        try
+            stable, _ = orbit_branch_stability(result, sys, i;
+                ode_jacobian_method=:variational,
+                solver=solver, reltol=reltol, abstol=abstol, min_crossing_time=min_crossing_time)
+            stability_code[i] = stable ? 1 : 0
+        catch err
+            err isa InterruptException && rethrow()
+            !isnothing(log) && log("WARNING: orbit stability failed at point $(i): $(sprint(showerror, err))")
+        end
+    end
+    return Dict{String, Any}(
+        "count" => n,
+        "params" => collect(Float64, params),
+        "periods" => collect(Float64, periods),
+        "amplitude" => collect(Float64, amplitude),
+        "stabilityCode" => stability_code,
+        "stateIndex" => state_index,
+        "paramName" => String(result.param_name),
+        "orbitPeriod" => result.period,
+        "method" => String(result.method)
+    )
+end
+
 function _run_lyapunov_field_analysis(sys::DynamicalSystem,
                                       system_key::AbstractString,
                                       system_options::AbstractDict{<:AbstractString, <:Any},
@@ -1134,7 +1315,9 @@ function _run_codim2_analysis(sys::DynamicalSystem,
         diagnostics_max_points=haskey(run_config, "codim2DiagnosticsMaxPoints") && !isnothing(get(run_config, "codim2DiagnosticsMaxPoints", nothing)) ?
             _as_int(get(run_config, "codim2DiagnosticsMaxPoints", 200), 200) : 200,
         fallback_to_stability_flips=_as_bool(get(run_config, "codim2FallbackToStabilityFlips", true), true),
-        threaded=_as_bool(get(run_config, "threaded", false), false)
+        threaded=_as_bool(get(run_config, "threaded", false), false),
+        engine=Symbol(_as_string(get(run_config, "codim2Engine", "slice_tracking"), "slice_tracking")),
+        curve_diagnostics=_as_bool(get(run_config, "codim2CurveDiagnostics", true), true)
     )
     !isnothing(log) && log("Codim-2 tracing started: periods=$(periods), primary=$(String(sys.param_names[a_index])), secondary=$(String(sys.param_names[b_index])), base_map=$(length(map_result.a_grid))x$(length(map_result.b_grid))")
     started_ns = time_ns()
@@ -1596,6 +1779,8 @@ function _run_workbench_analysis(payload::Dict{String, Any})
             _run_bruteforce_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "lyapunov_diagram"
             _run_lyapunov_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "lyapunov_spectrum"
+            _run_lyapunov_spectrum_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "lyapunov_field"
             _run_lyapunov_field_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "codim2_curves"
@@ -1606,6 +1791,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         elseif analysis_type == "power_spectrum"
             sys isa ContinuousODE || error("Power spectra are currently available only for continuous ODE systems.")
             _run_power_spectrum_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "collocation"
+            sys isa ContinuousODE || error("Collocation orbit continuation is currently available only for continuous ODE systems.")
+            _run_collocation_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "skeleton"
             _run_skeleton_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "basins"
