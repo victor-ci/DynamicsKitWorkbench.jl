@@ -490,6 +490,117 @@ with_temp_workbench_dirs() do _paths
         @test haskey(restored_spectrum.data, "power_spectrum")
     end
 
+    @testset "Extended analyses run, shape payloads, and round-trip" begin
+        # Codim-2 defining-system engine returns a continued locus (Codim2ContinuationResult)
+        # and the heatmap overlay reflects the engine; slice tracking is unaffected.
+        codim2_df_payload = Dict(
+            "analysisType" => "codim2_curves",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.4, "b" => 0.3),
+                "mapAParam" => "a", "mapBParam" => "b",
+                "mapAMin" => 0.15, "mapAMax" => 0.8, "mapASteps" => 20,
+                "mapBMin" => 0.1, "mapBMax" => 0.5, "mapBSteps" => 12,
+                "mapIterations" => 50, "mapTransient" => 40, "mapMaxPeriod" => 8,
+                "codim2Periods" => [1], "codim2Kind" => "pd",
+                "codim2Engine" => "defining_system",
+                "cacheSalt" => string(time_ns()),
+            ),
+        )
+        codim2_df = DynamicsKitWorkbench._run_workbench_analysis(codim2_df_payload)
+        curves = codim2_df.data["codim2_curves"]
+        @test curves[1] isa DynamicsKit.Codim2ContinuationResult
+        @test curves[1].engine == :defining_system
+        @test length(curves[1].primary_values) > 3
+        # Locates the Hénon analytic flip a = 3(1-b)^2/4.
+        @test maximum(abs.(curves[1].primary_values .- 3 .* (1 .- curves[1].secondary_values) .^ 2 ./ 4)) < 5e-3
+        codim2_df_plot = DynamicsKitWorkbench._session_payload(codim2_df)["plot"]
+        @test codim2_df_plot["curveOverlays"][1]["engine"] == "defining_system"
+        restored_codim2_df = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(codim2_df))
+        @test restored_codim2_df.data["codim2_curves"][1] isa DynamicsKit.Codim2ContinuationResult
+
+        # Full Lyapunov spectrum at the fixed parameter point (Hénon: Σλ = log|b|).
+        spectrum_payload = Dict(
+            "analysisType" => "lyapunov_spectrum",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.4, "b" => 0.3),
+                "lyapSpectrumK" => 0, "lyapSpectrumSteps" => 1500, "lyapSpectrumTransient" => 300,
+                "cacheSalt" => string(time_ns()),
+            ),
+        )
+        spectrum = DynamicsKitWorkbench._run_workbench_analysis(spectrum_payload)
+        result = spectrum.data["lyapunov_spectrum"]
+        @test result.estimation_status == :ok
+        @test length(result.exponents) == 2
+        @test abs(sum(result.exponents) - log(0.3)) < 0.02
+        lyap_plot = DynamicsKitWorkbench._session_payload(spectrum)["plot"]
+        @test lyap_plot["kind"] == "scatter"
+        @test length(lyap_plot["series"]) == 3   # 2 exponents + λ = 0 reference
+        restored_spectrum = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(spectrum))
+        @test restored_spectrum.data["lyapunov_spectrum"].exponents == result.exponents
+
+        # Collocation periodic-orbit continuation (continuous only).
+        collocation_payload = Dict(
+            "analysisType" => "collocation",
+            "systemKey" => "vilnius",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.25, "b" => 30.0, "ε" => 0.2),
+                "bifurcationParam" => "a", "paramMin" => 0.20, "paramMax" => 0.35,
+                "ds" => 0.02, "dsmax" => 0.03, "maxSteps" => 80,
+                "collocationPeriod" => 1, "collocationNtst" => 40, "collocationSettleTime" => 120.0,
+                "cacheSalt" => string(time_ns()),
+            ),
+        )
+        collocation = DynamicsKitWorkbench._run_workbench_analysis(collocation_payload)
+        orbit = collocation.data["orbit_branch"]
+        # Assert stable shape invariants rather than an exact orbit count (which shifts with solver /
+        # tolerance / step choices): a non-empty branch with consistent, physical per-orbit arrays.
+        @test orbit["count"] > 0
+        @test length(orbit["params"]) == orbit["count"]
+        @test length(orbit["amplitude"]) == orbit["count"]
+        @test length(orbit["periods"]) == orbit["count"]
+        @test all(a -> a >= 0, orbit["amplitude"])
+        @test all(t -> t > 0 && isfinite(t), orbit["periods"])
+        colloc_plot = DynamicsKitWorkbench._session_payload(collocation)["plot"]
+        @test colloc_plot["kind"] == "scatter"
+        @test Set(["param", "amplitude", "period", "stabilityCode", "pointIndex"]) ⊆ Set(keys(colloc_plot["pointData"]))
+        restored_collocation = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(collocation))
+        @test Int(restored_collocation.data["orbit_branch"]["count"]) == orbit["count"]
+        # Collocation is ODE-only.
+        @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(Dict(
+            "analysisType" => "collocation", "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}("analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3), "cacheSalt" => string(time_ns())),
+        ))
+
+        # Map-native PD/fold special points overlaid on continuation (Hénon flip at a = 0.3675,
+        # which BifurcationKit's equilibrium-convention detector misses on the map).
+        cont_payload = Dict(
+            "analysisType" => "continuation",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.3, "b" => 0.3),
+                "bifurcationParam" => "a", "paramMin" => 0.2, "paramMax" => 0.55,
+                "periods" => [1], "skeletonParams" => [0.3], "ds" => 0.005, "dsmax" => 0.02, "maxSteps" => 400,
+                "detectMapSpecialPoints" => true, "threaded" => false,
+                "cacheSalt" => string(time_ns()),
+            ),
+        )
+        cont = DynamicsKitWorkbench._run_workbench_analysis(cont_payload)
+        cont_specials = DynamicsKitWorkbench._session_payload(cont)["plot"]["currentSnapshot"]["specialPoints"]
+        map_pd = [p for p in cont_specials if lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map"]
+        @test !isempty(map_pd)
+        @test any(p -> abs(Float64(p["param"]) - 0.3675) < 5e-3, map_pd)
+        restored_cont = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(cont))
+        restored_specials = DynamicsKitWorkbench._session_payload(restored_cont)["plot"]["currentSnapshot"]["specialPoints"]
+        @test any(p -> lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map", restored_specials)
+    end
+
     @testset "Active progress tail is bounded and run reservation is exclusive" begin
         mktemp() do path, io
             for idx in 1:40

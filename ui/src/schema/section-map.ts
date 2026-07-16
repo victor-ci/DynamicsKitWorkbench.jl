@@ -12,6 +12,7 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'skeleton', title: 'Skeleton & seeding' },
   { group: 'atlas', title: 'Windows & recovery' },
   { group: 'continuation', title: 'Continuation numerics' },
+  { group: 'collocation', title: 'Orbit collocation' },
   { group: 'brute_force', title: 'Parameter sweep' },
   { group: 'lyapunov', title: 'Exponent sweep' },
   { group: 'codim2', title: 'Curve tracing' },

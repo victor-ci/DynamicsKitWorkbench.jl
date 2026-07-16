@@ -55,6 +55,19 @@ function _workbench_analysis_specs()
             )
         ),
         Dict(
+            "id" => "lyapunov_spectrum",
+            "label" => "Lyapunov spectrum",
+            "description" => "Estimates the full Lyapunov spectrum (Benettin/QR, tangent-space) at the fixed analysis-parameter point and shows each exponent's finite-time convergence toward its reported value.",
+            "supportsRefinement" => false,
+            "capabilities" => Dict(
+                "plotKind" => "scatter",
+                "producesBranches" => false,
+                "supportsRefinement" => false,
+                "supportsSlice" => false,
+                "viewToggles" => String[]
+            )
+        ),
+        Dict(
             "id" => "lyapunov_field",
             "label" => "Lyapunov field",
             "description" => "Sweeps two parameters directly and estimates the largest Lyapunov exponent at each grid cell without first running period classification.",
@@ -100,6 +113,19 @@ function _workbench_analysis_specs()
             "supportsRefinement" => false,
             "capabilities" => Dict(
                 "plotKind" => "spectrum",
+                "producesBranches" => false,
+                "supportsRefinement" => false,
+                "supportsSlice" => false,
+                "viewToggles" => String[]
+            )
+        ),
+        Dict(
+            "id" => "collocation",
+            "label" => "Collocation orbits",
+            "description" => "Continues the full time-parameterized periodic orbit and its period as an orthogonal-collocation boundary-value problem (an alternative to return-map shooting), plotting orbit amplitude against the continuation parameter with return-map stability.",
+            "supportsRefinement" => false,
+            "capabilities" => Dict(
+                "plotKind" => "scatter",
                 "producesBranches" => false,
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
@@ -164,6 +190,7 @@ function _workbench_analysis_option_docs()
         "bfTransient" => "Initial iterations or crossings discarded before measurements are recorded.",
         "bruteForceGridCache" => "Reuse exact previously computed one-dimensional brute-force parameter-sample blocks when every classification-affecting setting matches. No interpolation or orbit resampling is used.",
         "codim2Periods" => "Comma-separated orbit periods whose codimension-2 curves should be traced and overlaid on the current 2D parameter-plane heatmap.",
+        "codim2Engine" => "How the codimension-2 locus is traced. Slice tracking stitches a family of independent one-dimensional continuation slices; the defining-system engine locates one point of the locus and then continues the bifurcation condition itself in the secondary parameter, giving a smoother, Newton-accurate curve.",
         "codim2Kind" => "Select which bifurcation family to trace across the secondary-parameter sweep.",
         "codim2TrackingMode" => "Choose how multiple slice-local codim-2 candidates are promoted to the returned curve: track the nearest continuous family, or select the minimum/maximum candidate independently on each slice.",
         "codim2EndpointMargin" => "Ignore slice candidates that lie too close to the primary continuation endpoints, which often removes edge artefacts from the stitched curve.",
@@ -208,6 +235,7 @@ function _workbench_analysis_option_docs()
         "threaded" => "When enabled, the workbench asks the Julia backend to use threaded implementations where available. This only speeds things up when the server was launched with more than one Julia thread.",
         "reuseNeighborSeeds" => "For continuous systems, reuse converged seeds from nearby parameter values to accelerate further branch discovery.",
         "trimToMinimalPeriod" => "Trim each period-N continuation branch to the points whose minimal period is exactly N, dropping lower-period alias segments.",
+        "detectMapSpecialPoints" => "Locate period-doubling and fold points directly from the return-map multipliers along each branch and overlay them as markers. Catches the flips a Poincaré return map hides from the standard equilibrium-convention detector. Toggle marker visibility from the View tab.",
         "basinsBifParam" => "Fixed bifurcation-parameter value used while computing a basins-of-attraction grid.",
         "gridXMin" => "Lower x bound of the initial-condition grid used for basins analyses.",
         "gridXMax" => "Upper x bound of the initial-condition grid used for basins analyses.",
@@ -253,6 +281,12 @@ function _workbench_analysis_option_docs()
         "lyapunovPerturbation" => "Initial separation between the two trajectories used to estimate the largest Lyapunov exponent.",
         "lyapunovNeutralTolerance" => "Exponents within this absolute band of zero are treated as neutral/periodic rather than chaotic.",
         "lyapunovDivergenceCutoff" => "Optional state-amplitude limit that aborts a sample if the orbit blows up; leave blank to disable.",
+        # Lyapunov spectrum
+        "lyapSpectrumK" => "How many exponents to track, from the largest down. Leave at 0 to compute the full spectrum (one exponent per state dimension).",
+        "lyapSpectrumTransient" => "Reorthonormalization intervals discarded before the exponent averages begin, so the tangent frame settles onto the leading directions first. One interval is a map iteration or a flow renormalization window.",
+        "lyapSpectrumSteps" => "Reorthonormalization intervals accumulated into the estimate. More intervals tighten the exponents and lengthen the convergence curves.",
+        "lyapSpectrumRenormDt" => "Flow-only integration time between successive QR reorthonormalizations. Ignored for discrete maps, which use one iteration per interval.",
+        "lyapSpectrumDivergenceCutoff" => "Optional state-amplitude limit that aborts the estimate if the trajectory blows up; leave blank to disable.",
         # Power spectrum
         "spectrumMaxIters" => "Maximum ODE solver steps allowed for the uniformly sampled power-spectrum integration.",
         # Codim-2 (advanced)
@@ -261,6 +295,18 @@ function _workbench_analysis_option_docs()
         "codim2AnchorCandidateIndex" => "Which detected bifurcation point to start from on the anchor slice when several are present (1 = first).",
         "codim2DiagnosticsMaxPoints" => "Maximum branch points sampled per slice when the period-doubling fallback inspects Floquet stability.",
         "codim2FallbackToStabilityFlips" => "If no explicit period-doubling point is detected on a slice, fall back to locating where branch stability flips.",
+        "codim2CurveDiagnostics" => "Defining-system engine only: record the per-point fixed-point residual norm and return-map multipliers along the traced locus.",
+        # Collocation orbits
+        "collocationPeriod" => "Period multiple of the seed orbit: 1 continues the fundamental cycle, higher values target a subharmonic (period-N) orbit.",
+        "collocationStateIndex" => "Which state coordinate the plotted peak-to-peak orbit amplitude is measured on.",
+        "collocationNtst" => "Number of mesh intervals in the collocation discretization. More intervals resolve sharper orbits at higher cost.",
+        "collocationDegree" => "Polynomial degree per mesh interval (Gauss collocation points), between 2 and 7.",
+        "collocationSettleTime" => "Flow time integrated from the initial condition to settle onto the attractor before the seed orbit is extracted.",
+        "collocationSeedSpan" => "The seed orbit is integrated over this many estimated periods to give the collocation initial guess a full cycle with margin.",
+        "collocationMeshAdapt" => "Let BifurcationKit adapt the collocation mesh during continuation.",
+        "collocationNewtonMaxIter" => "Newton iteration budget for the collocation orbit corrector (heavier than a return-map solve, so it defaults higher).",
+        "collocationOptimalPeriod" => "Let BifurcationKit refine the seed period around the detected estimate before continuation.",
+        "collocationBothside" => "Continue in both parameter directions from the seed so a mid-range seed covers the whole continuation interval.",
         # Solver / continuation (advanced)
         "reltol" => "Relative error tolerance for the ODE integrator on continuous systems.",
         "abstol" => "Absolute error tolerance for the ODE integrator on continuous systems.",
@@ -326,10 +372,10 @@ end
 
 function _workbench_analysis_option_schema()
     schema = [
-        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins"], "default" => ""),
+        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins"], "default" => ""),
         Dict("key" => "linkedBifurcationParams", "label" => "Linked bifurcation parameters", "type" => "multi_select", "group" => "analysis", "fieldId" => "linkedBifurcationParamsField", "inputId" => "linkedBifurcationParams", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton"], "default" => String[]),
-        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "skeleton"], "default" => 0.0),
-        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "skeleton"], "default" => 1.0),
+        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "skeleton"], "default" => 0.0),
+        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "skeleton"], "default" => 1.0),
         Dict("key" => "periods", "label" => "Periods", "type" => "csv_int", "group" => "analysis", "fieldId" => "periodsField", "inputId" => "periodsInput", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => [1, 2]),
         Dict("key" => "skeletonParams", "label" => "Skeleton parameters", "type" => "csv_number", "group" => "analysis", "fieldId" => "skeletonParamsField", "inputId" => "skeletonParamsInput", "appliesTo" => ["continuation"], "default" => [0.5]),
         Dict("key" => "highPeriodSplitAt", "label" => "High-period split", "type" => "optional_nonnegative_int", "group" => "analysis", "fieldId" => "highPeriodSplitAtField", "inputId" => "highPeriodSplitAt", "appliesTo" => ["continuation"], "default" => 0),
@@ -342,10 +388,17 @@ function _workbench_analysis_option_schema()
         Dict("key" => "lyapunovSteps", "label" => "Steps", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovStepsField", "inputId" => "lyapunovSteps", "appliesTo" => ["lyapunov_diagram"], "default" => 160),
         Dict("key" => "lyapunovIterations", "label" => "Iterations", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovIterationsField", "inputId" => "lyapunovIterations", "appliesTo" => ["lyapunov_diagram"], "default" => 240),
         Dict("key" => "lyapunovTransient", "label" => "Transient", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovTransientField", "inputId" => "lyapunovTransient", "appliesTo" => ["lyapunov_diagram"], "default" => 180),
+        Dict("key" => "lyapSpectrumK", "label" => "Exponents", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumKField", "inputId" => "lyapSpectrumK", "appliesTo" => ["lyapunov_spectrum"], "default" => 0),
+        Dict("key" => "lyapSpectrumSteps", "label" => "Steps", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumStepsField", "inputId" => "lyapSpectrumSteps", "appliesTo" => ["lyapunov_spectrum"], "default" => 2000),
+        Dict("key" => "lyapSpectrumTransient", "label" => "Transient", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumTransientField", "inputId" => "lyapSpectrumTransient", "appliesTo" => ["lyapunov_spectrum"], "default" => 200),
+        Dict("key" => "lyapSpectrumRenormDt", "label" => "Renormalization dt", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapSpectrumRenormDtField", "inputId" => "lyapSpectrumRenormDt", "appliesTo" => ["lyapunov_spectrum"], "systemKinds" => ["continuous"], "default" => 0.5),
+        Dict("key" => "lyapSpectrumDivergenceCutoff", "label" => "Divergence cutoff", "type" => "optional_positive_number", "group" => "lyapunov", "fieldId" => "lyapSpectrumDivergenceCutoffField", "inputId" => "lyapSpectrumDivergenceCutoff", "appliesTo" => ["lyapunov_spectrum"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2Periods", "label" => "Periods", "type" => "csv_int", "group" => "codim2", "fieldId" => "codim2PeriodsField", "inputId" => "codim2PeriodsInput", "appliesTo" => ["codim2_curves"], "default" => [1]),
+        Dict("key" => "codim2Engine", "label" => "Engine", "type" => "select", "group" => "codim2", "fieldId" => "codim2EngineField", "inputId" => "codim2Engine", "appliesTo" => ["codim2_curves"], "default" => "slice_tracking", "options" => [Dict("value" => "slice_tracking", "label" => "Slice tracking"), Dict("value" => "defining_system", "label" => "Defining system")]),
         Dict("key" => "codim2Kind", "label" => "Bifurcation kind", "type" => "select", "group" => "codim2", "fieldId" => "codim2KindField", "inputId" => "codim2Kind", "appliesTo" => ["codim2_curves"], "default" => "pd", "options" => [Dict("value" => "pd", "label" => "Period-doubling"), Dict("value" => "fold", "label" => "Fold"), Dict("value" => "ns", "label" => "Neimark-Sacker / Hopf")]),
         Dict("key" => "codim2EndpointMargin", "label" => "Endpoint margin", "type" => "number", "group" => "codim2", "fieldId" => "codim2EndpointMarginField", "inputId" => "codim2EndpointMargin", "appliesTo" => ["codim2_curves"], "default" => 0.0),
-        Dict("key" => "codim2TrackingMode", "label" => "Tracking mode", "type" => "select", "group" => "codim2", "fieldId" => "codim2TrackingModeField", "inputId" => "codim2TrackingMode", "appliesTo" => ["codim2_curves"], "default" => "nearest", "options" => [Dict("value" => "nearest", "label" => "Track nearest family"), Dict("value" => "minimum", "label" => "Minimum candidate per slice"), Dict("value" => "maximum", "label" => "Maximum candidate per slice")], "advanced" => true),
+        Dict("key" => "codim2TrackingMode", "label" => "Tracking mode", "type" => "select", "group" => "codim2", "fieldId" => "codim2TrackingModeField", "inputId" => "codim2TrackingMode", "appliesTo" => ["codim2_curves"], "default" => "nearest", "options" => [Dict("value" => "nearest", "label" => "Track nearest family"), Dict("value" => "minimum", "label" => "Minimum candidate per slice"), Dict("value" => "maximum", "label" => "Maximum candidate per slice")], "dependsOn" => Dict("key" => "codim2Engine", "equals" => "slice_tracking"), "advanced" => true),
+        Dict("key" => "codim2CurveDiagnostics", "label" => "Record curve diagnostics", "type" => "bool", "group" => "codim2", "fieldId" => "codim2CurveDiagnosticsField", "inputId" => "codim2CurveDiagnostics", "appliesTo" => ["codim2_curves"], "default" => true, "dependsOn" => Dict("key" => "codim2Engine", "equals" => "defining_system"), "advanced" => true),
         Dict("key" => "spectrumParamValues", "label" => "Parameter values", "type" => "csv_number", "group" => "spectrum", "fieldId" => "spectrumParamValuesField", "inputId" => "spectrumParamValues", "appliesTo" => ["power_spectrum"], "default" => Float64[]),
         Dict("key" => "spectrumTimeStart", "label" => "Time start", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStartField", "inputId" => "spectrumTimeStart", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.0),
         Dict("key" => "spectrumTimeStop", "label" => "Time stop", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStopField", "inputId" => "spectrumTimeStop", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 20.0),
@@ -353,19 +406,29 @@ function _workbench_analysis_option_schema()
         Dict("key" => "spectrumTailFraction", "label" => "Tail fraction", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTailFractionField", "inputId" => "spectrumTailFraction", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.6),
         Dict("key" => "spectrumStateIndex", "label" => "State index", "type" => "int", "group" => "spectrum", "fieldId" => "spectrumStateIndexField", "inputId" => "spectrumStateIndex", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "spectrumWindow", "label" => "Window", "type" => "select", "group" => "spectrum", "fieldId" => "spectrumWindowField", "inputId" => "spectrumWindow", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None")]),
-        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "power_spectrum", "skeleton"], "systemKinds" => ["continuous"], "default" => "auto"),
+        Dict("key" => "collocationPeriod", "label" => "Period", "type" => "int", "group" => "collocation", "fieldId" => "collocationPeriodField", "inputId" => "collocationPeriod", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
+        Dict("key" => "collocationStateIndex", "label" => "Amplitude state index", "type" => "int", "group" => "collocation", "fieldId" => "collocationStateIndexField", "inputId" => "collocationStateIndex", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
+        Dict("key" => "collocationNtst", "label" => "Mesh intervals", "type" => "int", "group" => "collocation", "fieldId" => "collocationNtstField", "inputId" => "collocationNtst", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 40),
+        Dict("key" => "collocationDegree", "label" => "Polynomial degree", "type" => "int", "group" => "collocation", "fieldId" => "collocationDegreeField", "inputId" => "collocationDegree", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 4),
+        Dict("key" => "collocationSettleTime", "label" => "Settle time", "type" => "number", "group" => "collocation", "fieldId" => "collocationSettleTimeField", "inputId" => "collocationSettleTime", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 200.0),
+        Dict("key" => "collocationSeedSpan", "label" => "Seed span (periods)", "type" => "number", "group" => "collocation", "fieldId" => "collocationSeedSpanField", "inputId" => "collocationSeedSpan", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1.3, "advanced" => true),
+        Dict("key" => "collocationNewtonMaxIter", "label" => "Newton iterations", "type" => "int", "group" => "collocation", "fieldId" => "collocationNewtonMaxIterField", "inputId" => "collocationNewtonMaxIter", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 30, "advanced" => true),
+        Dict("key" => "collocationMeshAdapt", "label" => "Adaptive mesh", "type" => "bool", "group" => "collocation", "fieldId" => "collocationMeshAdaptField", "inputId" => "collocationMeshAdapt", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => false, "advanced" => true),
+        Dict("key" => "collocationOptimalPeriod", "label" => "Refine seed period", "type" => "bool", "group" => "collocation", "fieldId" => "collocationOptimalPeriodField", "inputId" => "collocationOptimalPeriod", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
+        Dict("key" => "collocationBothside", "label" => "Continue both directions", "type" => "bool", "group" => "collocation", "fieldId" => "collocationBothsideField", "inputId" => "collocationBothside", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
+        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "skeleton"], "systemKinds" => ["continuous"], "default" => "auto"),
         Dict("key" => "nInitial", "label" => "Initial seeds", "type" => "int", "group" => "solver", "fieldId" => "nInitialField", "inputId" => "nInitial", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 8),
         Dict("key" => "maxBranchesPerPeriod", "label" => "Max branches per period", "type" => "int", "group" => "continuation", "fieldId" => "maxBranchesPerPeriodField", "inputId" => "maxBranchesPerPeriod", "appliesTo" => ["continuation"], "default" => 3),
-        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => 0.01),
-        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => 0.05),
-        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => 1e-6),
-        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => 600),
-        Dict("key" => "palcAggressiveness", "label" => "PALC aggressiveness", "type" => "number", "group" => "continuation", "fieldId" => "palcAggressivenessField", "inputId" => "palcAggressiveness", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => 0.5),
+        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "default" => 0.01),
+        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "default" => 0.05),
+        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "default" => 1e-6),
+        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "default" => 600),
+        Dict("key" => "palcAggressiveness", "label" => "PALC aggressiveness", "type" => "number", "group" => "continuation", "fieldId" => "palcAggressivenessField", "inputId" => "palcAggressiveness", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "default" => 0.5),
         Dict("key" => "reseedEnabled", "label" => "Enable reseeding", "type" => "bool", "group" => "continuation", "fieldId" => "reseedEnabledField", "inputId" => "reseedEnabled", "appliesTo" => ["atlas", "continuation"], "default" => true),
         Dict("key" => "reseedMaxAttempts", "label" => "Reseed attempts", "type" => "int", "group" => "continuation", "fieldId" => "reseedMaxAttemptsField", "inputId" => "reseedMaxAttempts", "appliesTo" => ["atlas", "continuation"], "default" => 3),
         Dict("key" => "reseedSkeletonInitial", "label" => "Reseed skeleton initials", "type" => "int", "group" => "continuation", "fieldId" => "reseedSkeletonInitialField", "inputId" => "reseedSkeletonInitial", "appliesTo" => ["atlas", "continuation"], "default" => 10),
-        Dict("key" => "newtonTol", "label" => "Newton tolerance", "type" => "number", "group" => "continuation", "fieldId" => "newtonTolField", "inputId" => "newtonTol", "appliesTo" => ["atlas", "continuation"], "default" => 1e-8),
-        Dict("key" => "newtonMaxIter", "label" => "Newton max iterations", "type" => "int", "group" => "continuation", "fieldId" => "newtonMaxIterField", "inputId" => "newtonMaxIter", "appliesTo" => ["atlas", "continuation"], "default" => 30),
+        Dict("key" => "newtonTol", "label" => "Newton tolerance", "type" => "number", "group" => "continuation", "fieldId" => "newtonTolField", "inputId" => "newtonTol", "appliesTo" => ["atlas", "continuation", "collocation"], "default" => 1e-8),
+        Dict("key" => "newtonMaxIter", "label" => "Newton max iterations", "type" => "int", "group" => "continuation", "fieldId" => "newtonMaxIterField", "inputId" => "newtonMaxIter", "appliesTo" => ["atlas", "continuation", "collocation"], "default" => 30),
         Dict("key" => "tol", "label" => "Skeleton Newton tolerance", "type" => "number", "group" => "solver", "fieldId" => "tolField", "inputId" => "tol", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 1e-8),
         Dict("key" => "maxIter", "label" => "Skeleton Newton max iterations", "type" => "int", "group" => "solver", "fieldId" => "maxIterField", "inputId" => "maxIter", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 40),
         Dict("key" => "fdStep", "label" => "Finite-difference step", "type" => "number", "group" => "solver", "fieldId" => "fdStepField", "inputId" => "fdStep", "appliesTo" => ["atlas", "continuation", "skeleton"], "systemKinds" => ["continuous"], "default" => 1e-6),
@@ -389,6 +452,7 @@ function _workbench_analysis_option_schema()
         Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves"], "default" => Threads.nthreads() > 1, "advanced" => true),
         Dict("key" => "reuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "continuation", "fieldId" => "reuseNeighborSeedsField", "inputId" => "reuseNeighborSeeds", "appliesTo" => ["atlas", "continuation"], "systemKinds" => ["continuous"], "default" => false),
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
+        Dict("key" => "detectMapSpecialPoints", "label" => "Map-native PD/fold points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
         Dict("key" => "basinsBifParam", "label" => "Parameter value", "type" => "optional_number", "group" => "basins", "fieldId" => "basinsBifParamField", "inputId" => "basinsBifParam", "appliesTo" => ["basins"], "default" => nothing),
         Dict("key" => "gridXMin", "label" => "Grid x minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMinField", "inputId" => "gridXMin", "appliesTo" => ["basins"], "default" => -2.0),
         Dict("key" => "gridXMax", "label" => "Grid x maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMaxField", "inputId" => "gridXMax", "appliesTo" => ["basins"], "default" => 2.0),
@@ -428,12 +492,12 @@ function _workbench_analysis_option_schema()
         Dict("key" => "phaseTailFraction", "label" => "Tail fraction", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTailFractionField", "inputId" => "phaseTailFraction", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 0.35),
         Dict("key" => "phasePoincareCrossings", "label" => "Poincaré crossings", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phasePoincareCrossingsField", "inputId" => "phasePoincareCrossings", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 50),
         Dict("key" => "phaseMaxSavedPoints", "label" => "Max saved points", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phaseMaxSavedPointsField", "inputId" => "phaseMaxSavedPoints", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 5000),
-        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "default" => true, "advanced" => true),
-        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "default" => "", "advanced" => true),
-        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
-        Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
+        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "default" => true, "advanced" => true),
+        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "default" => "", "advanced" => true),
+        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "collocation", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
+        Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
         Dict("key" => "detectBifurcation", "label" => "Detect bifurcation points", "type" => "bool", "group" => "continuation", "fieldId" => "detectBifurcationField", "inputId" => "detectBifurcation", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => true, "advanced" => true),
         Dict("key" => "searchMin", "label" => "Search minimum", "type" => "vector", "group" => "skeleton", "fieldId" => "searchMinField", "inputId" => "searchMin", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => nothing, "advanced" => true),
         Dict("key" => "searchMax", "label" => "Search maximum", "type" => "vector", "group" => "skeleton", "fieldId" => "searchMaxField", "inputId" => "searchMax", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => nothing, "advanced" => true),
@@ -501,56 +565,153 @@ function _workbench_schema_default_run_config(kind::AbstractString)
     return defaults
 end
 
+# The extended-analysis presets below are curated per system: each `runConfig` is populated from
+# that system's own `analysisDefaults` (its studied sweep window, operating point, and parameter
+# plane), so the preset lands on the regime the system was set up for rather than a blank
+# "use whatever is on screen" run. Descriptions name the actual window/point. These builders run
+# after `analysisDefaults` is finalized in `_apply_workbench_extended_analysis_support!`.
+
+# Compact "a = 1.0, b = 0.3" summary of a parameter operating point for preset descriptions.
+function _preset_point_summary(params::AbstractDict)
+    isempty(params) && return ""
+    return join(["$(k) = $(params[k])" for k in sort(collect(keys(params)); by=String)], ", ")
+end
+
+# Copy the studied fixed-parameter operating point into a preset runConfig (if the system declares one).
+function _preset_operating_point!(run_config::AbstractDict, defaults::AbstractDict)
+    point = _jsonish_dict(get(defaults, "analysisParams", Dict{String, Any}()))
+    isempty(point) || (run_config["analysisParams"] = deepcopy(point))
+    return point
+end
+
+# Copy the studied 1D bifurcation sweep (parameter + interval + linked parameters) into a preset.
+function _preset_sweep_window!(run_config::AbstractDict, defaults::AbstractDict)
+    param = _as_string(get(defaults, "bifurcationParam", ""), "")
+    isempty(param) || (run_config["bifurcationParam"] = param)
+    haskey(defaults, "paramMin") && (run_config["paramMin"] = defaults["paramMin"])
+    haskey(defaults, "paramMax") && (run_config["paramMax"] = defaults["paramMax"])
+    linked = get(defaults, "linkedBifurcationParams", nothing)
+    if linked isa AbstractVector && !isempty(linked)
+        run_config["linkedBifurcationParams"] = collect(linked)
+    end
+    return (param, get(defaults, "paramMin", nothing), get(defaults, "paramMax", nothing))
+end
+
+# Copy the studied 2D parameter plane (axes + bounds + linked parameters) into a preset.
+function _preset_map_plane!(run_config::AbstractDict, defaults::AbstractDict)
+    for key in ("mapAParam", "mapBParam", "mapAMin", "mapAMax", "mapASteps",
+                "mapBMin", "mapBMax", "mapBSteps", "mapALinkedParams", "mapBLinkedParams")
+        if haskey(defaults, key)
+            value = defaults[key]
+            run_config[key] = value isa AbstractVector ? collect(value) : value
+        end
+    end
+    return (_as_string(get(defaults, "mapAParam", ""), ""), _as_string(get(defaults, "mapBParam", ""), ""),
+            get(defaults, "mapAMin", nothing), get(defaults, "mapAMax", nothing),
+            get(defaults, "mapBMin", nothing), get(defaults, "mapBMax", nothing))
+end
+
+function _preset_interval_note(param, pmin, pmax)
+    (isempty(param) || isnothing(pmin) || isnothing(pmax)) && return ""
+    return " across $(param) ∈ [$(pmin), $(pmax)]"
+end
+
+function _preset_plane_note(a_param, b_param, amin, amax, bmin, bmax)
+    (isempty(a_param) || isempty(b_param)) && return "the parameter plane"
+    (isnothing(amin) || isnothing(amax) || isnothing(bmin) || isnothing(bmax)) &&
+        return "the $(a_param)–$(b_param) plane"
+    return "the $(a_param) ∈ [$(amin), $(amax)] × $(b_param) ∈ [$(bmin), $(bmax)] plane"
+end
+
 function _default_lyapunov_preset(spec::AbstractDict{<:AbstractString, <:Any})
     defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
-    param_name = _as_string(get(defaults, "bifurcationParam", "the selected parameter"), "the selected parameter")
-    param_min = get(defaults, "paramMin", nothing)
-    param_max = get(defaults, "paramMax", nothing)
-    interval_note = isnothing(param_min) || isnothing(param_max) ? "" : " over $(param_name) ∈ [$(param_min), $(param_max)]"
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}()
+    param, pmin, pmax = _preset_sweep_window!(run_config, defaults)
     return Dict(
         "id" => "$(_as_string(get(spec, "id", "system"), "system"))-lyapunov-default",
-        "label" => "Lyapunov: largest exponent sweep",
-        "description" => "Estimate the largest Lyapunov exponent along the current default bifurcation sweep$(interval_note).",
+        "label" => "Lyapunov diagram: largest-exponent sweep",
+        "description" => "Largest Lyapunov exponent for the $(label)$(_preset_interval_note(param, pmin, pmax)), over the system's studied bifurcation sweep.",
         "analysisType" => "lyapunov_diagram",
-        "runConfig" => Dict{String, Any}()
+        "runConfig" => run_config
     )
 end
 
 function _default_lyapunov_field_preset(spec::AbstractDict{<:AbstractString, <:Any})
     defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
-    a_param = _as_string(get(defaults, "mapAParam", "parameter A"), "parameter A")
-    b_param = _as_string(get(defaults, "mapBParam", "parameter B"), "parameter B")
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}()
+    a_param, b_param, amin, amax, bmin, bmax = _preset_map_plane!(run_config, defaults)
     return Dict(
         "id" => "$(_as_string(get(spec, "id", "system"), "system"))-lyapunov-field-default",
-        "label" => "Lyapunov field: direct 2D sweep",
-        "description" => "Estimate the largest Lyapunov exponent directly over the default $(a_param) vs $(b_param) parameter plane without first computing a period map.",
+        "label" => "Lyapunov field: parameter-plane exponents",
+        "description" => "Largest Lyapunov exponent for the $(label) sampled directly over $(_preset_plane_note(a_param, b_param, amin, amax, bmin, bmax)), without first computing a period map.",
         "analysisType" => "lyapunov_field",
-        "runConfig" => Dict{String, Any}()
+        "runConfig" => run_config
     )
 end
 
 function _default_codim2_preset(spec::AbstractDict{<:AbstractString, <:Any})
     defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
-    a_param = _as_string(get(defaults, "mapAParam", "parameter A"), "parameter A")
-    b_param = _as_string(get(defaults, "mapBParam", "parameter B"), "parameter B")
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}(
+        "codim2Kind" => _as_string(get(defaults, "codim2Kind", "pd"), "pd"),
+        "codim2Periods" => _as_int_vector(get(defaults, "codim2Periods", [1]), [1]),
+        "codim2Engine" => "slice_tracking"
+    )
+    a_param, b_param, amin, amax, bmin, bmax = _preset_map_plane!(run_config, defaults)
     return Dict(
         "id" => "$(_as_string(get(spec, "id", "system"), "system"))-codim2-default",
-        "label" => "Codim-2: traced curve overlay",
-        "description" => "Trace codimension-2 curves over the $(a_param) vs $(b_param) heatmap using the current default map window.",
+        "label" => "Codim-2: period-doubling locus",
+        "description" => "Trace the period-doubling codimension-2 locus for the $(label) over $(_preset_plane_note(a_param, b_param, amin, amax, bmin, bmax)), overlaid on the periodicity heatmap.",
         "analysisType" => "codim2_curves",
-        "runConfig" => Dict{String, Any}()
+        "runConfig" => run_config
     )
 end
 
 function _default_power_spectrum_preset(spec::AbstractDict{<:AbstractString, <:Any})
     defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
-    param_name = _as_string(get(defaults, "bifurcationParam", "the selected parameter"), "the selected parameter")
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}()
+    point = _preset_operating_point!(run_config, defaults)
+    summary = _preset_point_summary(point)
+    point_note = isempty(summary) ? "the system's operating point" : "$(summary)"
     return Dict(
         "id" => "$(_as_string(get(spec, "id", "system"), "system"))-power-spectrum-default",
         "label" => "Power spectrum: time tail + FFT",
-        "description" => "Integrate the current fixed-parameter state and show the retained time tail plus one-sided FFT spectrum. Add explicit $(param_name) values to compare a few parameter points in one run.",
+        "description" => "Time-tail waveform and one-sided FFT power spectrum for the $(label) at $(point_note).",
         "analysisType" => "power_spectrum",
-        "runConfig" => Dict{String, Any}()
+        "runConfig" => run_config
+    )
+end
+
+function _default_lyapunov_spectrum_preset(spec::AbstractDict{<:AbstractString, <:Any})
+    defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}("lyapSpectrumK" => 0)
+    point = _preset_operating_point!(run_config, defaults)
+    summary = _preset_point_summary(point)
+    point_note = isempty(summary) ? "the system's operating point" : "$(summary)"
+    return Dict(
+        "id" => "$(_as_string(get(spec, "id", "system"), "system"))-lyapunov-spectrum-default",
+        "label" => "Lyapunov spectrum: full exponents",
+        "description" => "Full Lyapunov spectrum for the $(label) at $(point_note), with each exponent's finite-time convergence.",
+        "analysisType" => "lyapunov_spectrum",
+        "runConfig" => run_config
+    )
+end
+
+function _default_collocation_preset(spec::AbstractDict{<:AbstractString, <:Any})
+    defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
+    label = _as_string(get(spec, "label", "system"), "system")
+    run_config = Dict{String, Any}("collocationPeriod" => 1)
+    param, pmin, pmax = _preset_sweep_window!(run_config, defaults)
+    return Dict(
+        "id" => "$(_as_string(get(spec, "id", "system"), "system"))-collocation-default",
+        "label" => "Collocation: period-1 orbit branch",
+        "description" => "Continue the period-1 limit cycle of the $(label) by orthogonal collocation$(_preset_interval_note(param, pmin, pmax)), plotting orbit amplitude with return-map stability.",
+        "analysisType" => "collocation",
+        "runConfig" => run_config
     )
 end
 
@@ -559,6 +720,9 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         supported = unique!(filter(!isempty, [lowercase(strip(_as_string(item, ""))) for item in get(spec, "supportedAnalyses", String[])]))
         if "lyapunov_diagram" ∉ supported
             push!(supported, "lyapunov_diagram")
+        end
+        if "lyapunov_spectrum" ∉ supported
+            push!(supported, "lyapunov_spectrum")
         end
         defaults = Dict{String, Any}(String(k) => deepcopy(v) for (k, v) in pairs(get(spec, "analysisDefaults", Dict{String, Any}())))
         param_defaults = _jsonish_dict(get(defaults, "analysisParams", Dict{String, Any}()))
@@ -572,6 +736,9 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         if _as_string(get(spec, "kind", "discrete"), "discrete") == "continuous" && "power_spectrum" ∉ supported
             push!(supported, "power_spectrum")
         end
+        if _as_string(get(spec, "kind", "discrete"), "discrete") == "continuous" && "collocation" ∉ supported
+            push!(supported, "collocation")
+        end
         unique!(supported)
         spec["supportedAnalyses"] = supported
 
@@ -580,6 +747,10 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["lyapunovTransient"] = get(defaults, "lyapunovTransient", _as_int(get(defaults, "bfTransient", 180), 180))
         defaults["mapLyapunovIterations"] = get(defaults, "mapLyapunovIterations", get(defaults, "lyapunovIterations", _as_int(get(defaults, "mapIterations", 240), 240)))
         defaults["mapLyapunovTransient"] = get(defaults, "mapLyapunovTransient", get(defaults, "lyapunovTransient", _as_int(get(defaults, "bfTransient", 180), 180)))
+        defaults["lyapSpectrumK"] = get(defaults, "lyapSpectrumK", 0)
+        defaults["lyapSpectrumSteps"] = get(defaults, "lyapSpectrumSteps", 2000)
+        defaults["lyapSpectrumTransient"] = get(defaults, "lyapSpectrumTransient", 200)
+        defaults["lyapSpectrumRenormDt"] = get(defaults, "lyapSpectrumRenormDt", 0.5)
         defaults["codim2Periods"] = get(defaults, "codim2Periods", [max(1, first(_as_int_vector(get(defaults, "periods", [1]), [1])))])
         defaults["codim2Kind"] = get(defaults, "codim2Kind", "pd")
         defaults["codim2EndpointMargin"] = get(defaults, "codim2EndpointMargin", 0.0)
@@ -595,11 +766,27 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["spectrumStateIndex"] = get(defaults, "spectrumStateIndex", 1)
         defaults["spectrumWindow"] = get(defaults, "spectrumWindow", "hann")
         defaults["spectrumMaxIters"] = get(defaults, "spectrumMaxIters", 10_000_000)
+        defaults["collocationPeriod"] = get(defaults, "collocationPeriod", 1)
+        defaults["collocationNtst"] = get(defaults, "collocationNtst", 40)
+        defaults["collocationDegree"] = get(defaults, "collocationDegree", 4)
+        defaults["collocationStateIndex"] = get(defaults, "collocationStateIndex", 1)
+        defaults["collocationSettleTime"] = get(defaults, "collocationSettleTime", get(defaults, "phaseTimeStop", 200.0))
+        defaults["collocationSeedSpan"] = get(defaults, "collocationSeedSpan", 1.3)
+        defaults["collocationMeshAdapt"] = get(defaults, "collocationMeshAdapt", false)
+        defaults["collocationNewtonMaxIter"] = get(defaults, "collocationNewtonMaxIter", 30)
+        defaults["collocationOptimalPeriod"] = get(defaults, "collocationOptimalPeriod", true)
+        defaults["collocationBothside"] = get(defaults, "collocationBothside", true)
         spec["analysisDefaults"] = defaults
 
         presets = Dict{String, Any}[Dict{String, Any}(String(k) => deepcopy(v) for (k, v) in pairs(item)) for item in get(spec, "analysisPresets", Any[])]
         if !any(_as_string(get(item, "analysisType", ""), "") == "lyapunov_diagram" for item in presets)
             push!(presets, _default_lyapunov_preset(spec))
+        end
+        if "lyapunov_spectrum" in supported && !any(_as_string(get(item, "analysisType", ""), "") == "lyapunov_spectrum" for item in presets)
+            push!(presets, _default_lyapunov_spectrum_preset(spec))
+        end
+        if "collocation" in supported && !any(_as_string(get(item, "analysisType", ""), "") == "collocation" for item in presets)
+            push!(presets, _default_collocation_preset(spec))
         end
         if has_two_params && "lyapunov_field" in supported && !any(_as_string(get(item, "analysisType", ""), "") == "lyapunov_field" for item in presets)
             push!(presets, _default_lyapunov_field_preset(spec))

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { analysesForSystem, analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import {
@@ -143,7 +143,7 @@ export function WorkbenchPage() {
               onChange={(e) => selectAnalysis(e.target.value)}
             >
               {!online && <option value="">—</option>}
-              {analyses.map((a) => (
+              {analysesForSystem(analyses, system).map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.label}
                 </option>

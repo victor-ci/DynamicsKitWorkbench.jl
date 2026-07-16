@@ -4,22 +4,24 @@
     # never at load, so the check adds cost without value here.
     Aqua.test_all(DynamicsKitWorkbench; ambiguities=false, persistent_tasks=false)
 
-    @testset "DynamicsKit source is reproducible" begin
+    @testset "DynamicsKit is a reproducible registry dependency" begin
+        # DynamicsKit is a registered package resolved from the General registry: no `[sources]`
+        # override for it, and the committed Manifest pins an exact version with no local path and no
+        # git-repo tracking. A path source would pin to a local checkout; a `[sources]`/repo pin would
+        # reintroduce the private-repo git-auth dance. Either breaks CI and downstream consumers.
         project_text = read(joinpath(@__DIR__, "..", "Project.toml"), String)
         sources_match = match(r"(?ms)^\[sources\]\s*(.*?)(?:^\[|\z)", project_text)
-        @test !isnothing(sources_match)
-        source_match = match(r"(?m)^DynamicsKit\s*=\s*\{([^}]*)\}", sources_match.captures[1])
-        @test !isnothing(source_match)
-        source_body = source_match.captures[1]
-        @test !occursin(r"(?m)(^|,)\s*path\s*=", source_body)
-        @test occursin(r"(?m)(^|,)\s*url\s*=", source_body)
-        @test occursin(r"(?m)(^|,)\s*rev\s*=", source_body)
+        if !isnothing(sources_match)
+            @test isnothing(match(r"(?m)^DynamicsKit\s*=", sources_match.captures[1]))
+        end
 
         manifest_text = read(joinpath(@__DIR__, "..", "Manifest.toml"), String)
         dynamicskit_entries = collect(eachmatch(r"(?ms)^\[\[deps\.DynamicsKit\]\]\s*(.*?)(?:^\[\[|\z)", manifest_text))
         @test !isempty(dynamicskit_entries)
         for entry in dynamicskit_entries
-            @test !occursin(r"(?m)^\s*path\s*=", entry.captures[1])
+            body = entry.captures[1]
+            @test !occursin(r"(?m)^\s*path\s*=", body)
+            @test !occursin(r"(?m)^\s*repo-url\s*=", body)
         end
     end
 end

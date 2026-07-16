@@ -22,6 +22,10 @@ const _detect_continuous_poincare_period = detect_continuous_poincare_period
 const _bifurcation_map = bifurcation_map_kernel
 const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
 
+# Map-aware PD/fold special-point emission on continued map / Poincaré return-map branches
+# (locates flips the equilibrium-convention detector misses on maps).
+const _map_special_points = map_special_points
+
 # Result & diagnostics accessors
 const _branch_points = branch_points
 const _trim_branch_to_period = trim_branch_to_period
@@ -63,6 +67,8 @@ const _serialize_branch_result = serialize_branch_result
 const _deserialize_branch_result = deserialize_branch_result
 const _serialize_atlas_result = serialize_atlas_result
 const _deserialize_atlas_result = deserialize_atlas_result
+const _serialize_codim2_continuation_result = serialize_codim2_continuation_result
+const _deserialize_codim2_continuation_result = deserialize_codim2_continuation_result
 
 # Trace-data helpers (data behind the Plots recipes)
 const _branch_plot_traces = branch_plot_traces

@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "e5d6aa8660eaa022a0dea5214ff7107ee7e0417d"
+project_hash = "a4ecc184e9c9c68d01ac331160502a8b6447176e"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "d9aaef7c63466eee4de23b4d9dad03629df54bea"
@@ -508,11 +508,9 @@ version = "1.7.0"
 
 [[deps.DynamicsKit]]
 deps = ["Accessors", "BifurcationKit", "Dates", "DifferentialEquations", "FFTW", "ForwardDiff", "JLD2", "LinearAlgebra", "Parameters", "Plots", "SHA", "Setfield", "StaticArrays", "Statistics", "UUIDs", "Unicode"]
-git-tree-sha1 = "f30a6d77a6fb2a56e5de4c96f9e5e86fed7c9198"
-repo-rev = "v0.1.5"
-repo-url = "git@github.com:victor-ci/DynamicsKit.jl.git"
+git-tree-sha1 = "6073a22849f2fe0d6df82c6a89ea1295134194b8"
 uuid = "2afe95f4-12e3-475a-b169-cd848969dbfb"
-version = "0.1.5"
+version = "0.2.0"
 
 [[deps.DynamicsKitWorkbench]]
 deps = ["BifurcationKit", "Dates", "DifferentialEquations", "DynamicsKit", "ForwardDiff", "HTTP", "JLD2", "JSON3", "LinearAlgebra", "Plots", "SHA", "StaticArrays", "UUIDs", "Unicode"]
