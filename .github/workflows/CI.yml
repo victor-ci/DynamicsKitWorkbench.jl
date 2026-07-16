@@ -23,17 +23,10 @@ jobs:
     # (Multi-version/compat-floor coverage is the LIBRARY's job, in DynamicsKit.jl's CI.)
     name: Julia 1 - ubuntu-latest
     runs-on: ubuntu-latest
-    # DynamicsKit is pinned via [sources] to a tag of the PRIVATE victor-ci/DynamicsKit.jl repo, so the
-    # buildpkg/instantiate step has to fetch it. That needs git auth: a read-only SSH deploy key for
-    # DynamicsKit.jl is provided as the secret DYNAMICSKIT_DEPLOY_KEY, and Pkg shells out to the
-    # authenticated git CLI (JULIA_PKG_USE_CLI_GIT).
-    env:
-      JULIA_PKG_USE_CLI_GIT: 'true'
+    # DynamicsKit is a registered package in the Julia General registry, so buildpkg/instantiate
+    # resolves it from the registry with no git auth or deploy key required.
     steps:
       - uses: actions/checkout@v7
-      - uses: webfactory/ssh-agent@v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.DYNAMICSKIT_DEPLOY_KEY }}
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
