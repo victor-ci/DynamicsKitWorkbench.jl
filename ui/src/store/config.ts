@@ -49,6 +49,7 @@ interface ConfigState {
   setOption: (key: string, value: unknown) => void
   setAnalysisParam: (name: string, value: number) => void
   setSystemOption: (name: string, value: unknown) => void
+  adoptSystemOptions: (options: Record<string, unknown>) => void
   setFieldError: (key: string, message: string | null) => void
   applyPreset: (system: SystemSpec, preset: AnalysisPreset, schema: AnalysisOptionDescriptor[]) => void
   /** Initialize from a loaded session's stored run config (defaults + the
@@ -92,6 +93,8 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   },
   setSystemOption: (name, value) =>
     set((s) => ({ systemOptions: { ...s.systemOptions, [name]: value } })),
+  adoptSystemOptions: (options) =>
+    set((s) => ({ systemOptions: { ...s.systemOptions, ...clone(options) } })),
   applyPreset: (system, preset, schema) => {
     const base = systemDefaults(system, schema)
     const overrides = clone((preset.runConfig as Record<string, unknown>) ?? {})
@@ -102,7 +105,15 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       ...((base.analysisParams as Record<string, number>) ?? {}),
       ...((overrides.analysisParams as Record<string, number>) ?? {}),
     }
-    set({ systemId: system.id, runConfig: merged, fieldErrors: {} })
+    set({
+      systemId: system.id,
+      runConfig: merged,
+      systemOptions: {
+        ...constructorDefaults(system),
+        ...clone((preset.systemOptions as Record<string, unknown> | undefined) ?? {}),
+      },
+      fieldErrors: {},
+    })
   },
   adoptRunConfig: (system, runConfig, schema) => {
     const base = systemDefaults(system, schema)

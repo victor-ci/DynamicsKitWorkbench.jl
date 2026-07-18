@@ -79,3 +79,8 @@ const _phase_jump_break_indices = phase_jump_break_indices
 const _trace_breaks = trace_breaks
 const _codim2_curve_label = codim2_curve_label
 const _codim2_valid_runs = codim2_valid_runs
+
+# Robust-chaos certificate
+const _robust_chaos_certificate = robust_chaos_certificate
+const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
+const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate

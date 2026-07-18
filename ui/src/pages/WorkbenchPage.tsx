@@ -1,25 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { analysesForSystem, analysisCapabilities, analysisLabel, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { analysisCapabilities, analysisLabel, primaryAnalysesForSystem, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import {
+  certifyEligible,
+  certifyThisRegion,
   heatmapZoomRerunAvailable,
   promoteToAtlas,
   rerunHeatmapAtZoom,
+  stageAtlasFromWindow,
+  stageBasinsFromCert,
+  stageLyapunovFromCert,
   stageOrbitsFromPhase,
 } from '../store/derived-actions'
+import { certProvenance, goBackToCertSource } from '../store/cert-nav'
 import { usePlotControlsStore } from '../store/plot-controls'
 import { usePlotViewStore } from '../store/plot-view'
 import { useSliceStore } from '../store/slice'
 import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
+import { formatFiniteNumber, formatFinitePercent } from '../schema/certificate-view'
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
+import { CertificateSurface } from '../components/CertificateSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
 import { HistoryTab } from '../components/inspect/HistoryTab'
 import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
+import type { CertificatePlotPayload, StableWindowEvidence } from '../api/types'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
@@ -46,9 +55,12 @@ export function WorkbenchPage() {
   const progressLabel = useRunStore((s) => s.progressLabel)
   const elapsedMs = useRunStore((s) => s.elapsedMs)
   const session = useRunStore((s) => s.session)
+  const pendingDerivedFrom = useRunStore((s) => s.pendingDerivedFrom)
+  const setPendingDerivedFrom = useRunStore((s) => s.setPendingDerivedFrom)
   const titleOverride = usePlotControlsStore((s) =>
     session && s.labelOverrides?.sessionId === session.id ? s.labelOverrides.title ?? null : null,
   )
+  const xProperty = usePlotControlsStore((s) => s.xProperty)
   const lastRun = useRunStore((s) => s.lastRun)
 
   const [tab, setTab] = useState<InspectTab>('View')
@@ -62,6 +74,19 @@ export function WorkbenchPage() {
   const viewY = usePlotViewStore((s) => s.y)
   const zoomRerunReady = heatmapZoomRerunAvailable(session, { x: viewX, y: viewY })
   const derivedFrom = (session?.uiState as { derivedFrom?: { sourceMapSessionId?: string; sourceMapLabel?: string } } | undefined)?.derivedFrom
+
+  // Certificate provenance — for the "Back to <source>" chip on a cert session.
+  const certProv = certProvenance(session?.uiState)
+  const [certNavBusy, setCertNavBusy] = useState(false)
+
+  // Cert-eligible: only when the current session is a completed 1D analysis.
+  const parameterAxisVisible = xProperty === '' || xProperty === 'param'
+  const certificateStaged = pendingDerivedFrom?.kind === 'robust-chaos-certificate'
+  const canCertify =
+    !certificateStaged &&
+    certifyEligible(session, parameterAxisVisible) &&
+    runPhase === 'idle'
+
   const [presetId, setPresetId] = useState('')
   const [filter, setFilter] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
@@ -85,7 +110,7 @@ export function WorkbenchPage() {
   }, [system, configSystemId, initFromSystem, optionSchema])
 
   // Presets belonging to the selected system, narrowed to the selected
-  // analysis when the preset declares one.
+  // analysis when the preset declares one. Derived-only presets are excluded.
   const presets = useMemo(() => {
     const all = system?.analysisPresets ?? []
     return all.filter((p) => !p.analysisType || p.analysisType === analysis?.id)
@@ -97,9 +122,44 @@ export function WorkbenchPage() {
 
   const online = status === 'online'
 
+  const certPlot = session?.plot != null && (session.plot as CertificatePlotPayload).kind === 'certificate'
+    ? (session.plot as CertificatePlotPayload)
+    : null
+
+  const certTelemetry = certPlot != null
+    ? `verdict: ${certPlot.certificate.overallVerdict} · score: ${formatFiniteNumber(certPlot.certificate.robustnessScore, 3)} · λ+ ${formatFinitePercent(certPlot.certificate.lyapunovPositiveFraction)} · basin ${formatFinitePercent(certPlot.certificate.basinChaoticFraction)}`
+    : null
+  const inspectTabs: readonly InspectTab[] = certPlot != null ? ['History'] : INSPECT_TABS
+  const toolbarSubtitle = certPlot != null
+    ? `Bounded evidence · [${certPlot.certificate.paramMin.toFixed(4)}, ${certPlot.certificate.paramMax.toFixed(4)}]`
+    : plotMeta.subtitle
+
+  useEffect(() => {
+    if (certPlot != null && tab !== 'History') setTab('History')
+  }, [certPlot, tab])
+
+  // Primary picker analyses: hide derived-only. Append current derived analysis
+  // when a derived session is active so the picker still shows its value.
+  const pickerAnalyses = useMemo(() => {
+    const primary = primaryAnalysesForSystem(analyses, system)
+    const currentAnalysis = analyses.find((a) => a.id === analysis?.id)
+    if (currentAnalysis?.entryPoint === 'derived' && !primary.some((a) => a.id === currentAnalysis.id)) {
+      return [...primary, currentAnalysis]
+    }
+    return primary
+  }, [analyses, system, analysis])
+
+  // Pending derived-from note for Configure panel (shown when robust_chaos is staged).
+  const pendingSourceLabel =
+    typeof pendingDerivedFrom?.sourceLabel === 'string' ? pendingDerivedFrom.sourceLabel : null
+  const certStagedFrom = analysis?.id === 'robust_chaos'
+    ? pendingSourceLabel
+    : null
+
   const onApplyPreset = () => {
     const preset = presets.find((p) => p.id === presetId)
     if (!system || !preset) return
+    setPendingDerivedFrom(null)
     if (preset.analysisType && preset.analysisType !== analysis?.id) {
       selectAnalysis(preset.analysisType)
     }
@@ -140,10 +200,13 @@ export function WorkbenchPage() {
               id="cfgAnalysis"
               value={analysis?.id ?? ''}
               disabled={!online}
-              onChange={(e) => selectAnalysis(e.target.value)}
+              onChange={(e) => {
+                setPendingDerivedFrom(null)
+                selectAnalysis(e.target.value)
+              }}
             >
               {!online && <option value="">—</option>}
-              {analysesForSystem(analyses, system).map((a) => (
+              {pickerAnalyses.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.label}
                 </option>
@@ -156,7 +219,10 @@ export function WorkbenchPage() {
               id="cfgSystem"
               value={system?.id ?? ''}
               disabled={!online}
-              onChange={(e) => selectSystem(e.target.value)}
+              onChange={(e) => {
+                setPendingDerivedFrom(null)
+                selectSystem(e.target.value)
+              }}
             >
               {!online && <option value="">—</option>}
               {systems.map((s) => (
@@ -199,12 +265,20 @@ export function WorkbenchPage() {
           />
         </div>
         {online && analysis && system && system.id === configSystemId ? (
-          <ConfigureSections
-            schema={optionSchema}
-            analysisId={analysis.id}
-            system={system}
-            query={filter}
-          />
+          <>
+            {certStagedFrom && (
+              <div className="derived-cert-note" role="note">
+                Staged from <em>{certStagedFrom}</em>; review the interval, evidence budgets,
+                thresholds, and state-space grid, then Run.
+              </div>
+            )}
+            <ConfigureSections
+              schema={optionSchema}
+              analysisId={analysis.id}
+              system={system}
+              query={filter}
+            />
+          </>
         ) : (
           <div className="empty-state" style={{ margin: '18px auto' }}>
             <span>Analysis settings render here once the server is reachable.</span>
@@ -224,9 +298,9 @@ export function WorkbenchPage() {
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}
           </span>
-          {session && plotMeta.subtitle ? (
-            <span className="plot-sub" title={plotMeta.subtitle}>
-              {plotMeta.subtitle}
+          {session && toolbarSubtitle ? (
+            <span className="plot-sub" title={toolbarSubtitle}>
+              {toolbarSubtitle}
             </span>
           ) : (
             analysis?.capabilities?.plotKind && (
@@ -242,6 +316,16 @@ export function WorkbenchPage() {
               onClick={rerunHeatmapAtZoom}
             >
               ⌖ Re-run at zoom
+            </button>
+          )}
+          {canCertify && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a robust-chaos certificate over the visible parameter interval"
+              onClick={certifyThisRegion}
+            >
+              ✓ Certify this region
             </button>
           )}
           {session?.analysisType === 'continuation' && (
@@ -272,6 +356,19 @@ export function WorkbenchPage() {
               onClick={() => void goBackToMap()}
             >
               ◂ {derivedFrom.sourceMapLabel ?? 'Back to map'}
+            </button>
+          )}
+          {certProv && !derivedFrom?.sourceMapSessionId && (
+            <button
+              className="ctx-chip"
+              disabled={certNavBusy}
+              title={`Return to ${certProv.sourceLabel}`}
+              onClick={() => {
+                setCertNavBusy(true)
+                void goBackToCertSource(certProv).finally(() => setCertNavBusy(false))
+              }}
+            >
+              ◂ {certProv.sourceLabel}
             </button>
           )}
           {sessionSupportsSlice && sliceForwardId && (
@@ -305,7 +402,7 @@ export function WorkbenchPage() {
           )}
           <button
             className="icon-btn"
-            title="Fullscreen plot"
+            title={certPlot != null ? 'Fullscreen result' : 'Fullscreen plot'}
             onClick={() => {
               const el = document.getElementById('plotSection')
               if (document.fullscreenElement) void document.exitFullscreen()
@@ -320,7 +417,18 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            <PlotSurface session={session} onMeta={onPlotMeta} />
+            certPlot != null ? (
+              <CertificateSurface
+                certificate={certPlot.certificate}
+                onOpenLyapunov={stageLyapunovFromCert}
+                onOpenBasins={stageBasinsFromCert}
+                onExploreWindow={(w: StableWindowEvidence) =>
+                  stageAtlasFromWindow({ paramMin: w.paramMin, paramMax: w.paramMax, period: w.period })
+                }
+              />
+            ) : (
+              <PlotSurface session={session} onMeta={onPlotMeta} />
+            )
           ) : (
             <div className="empty-state">
               <IconPlot />
@@ -341,7 +449,7 @@ export function WorkbenchPage() {
             </>
           ) : (
             <>
-              <span>{session ? plotMeta.telemetry || '—' : 'No results'}</span>
+              <span>{session ? (certTelemetry ?? plotMeta.telemetry ?? '—') : 'No results'}</span>
               <div className="grow" />
               {lastRun && (
                 <span>
@@ -366,7 +474,7 @@ export function WorkbenchPage() {
 
       <SidePanel side="right" title="Inspect" collapsed={rightCollapsed} onToggle={toggleRight}>
         <div className="tabs" role="tablist">
-          {INSPECT_TABS.map((t) => (
+          {inspectTabs.map((t) => (
             <button
               key={t}
               role="tab"

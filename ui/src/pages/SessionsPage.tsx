@@ -54,7 +54,10 @@ export function SessionsPage() {
     try {
       await postSaveSession(session.id, {
         name: saveName.trim(),
-        uiState: { plotControls: plotControlsSnapshot() },
+        uiState: {
+          ...((session.uiState as Record<string, unknown> | undefined) ?? {}),
+          plotControls: plotControlsSnapshot(),
+        },
       })
       addLog(`Saved session “${saveName.trim()}”.`, 'success')
       toast(`Saved “${saveName.trim()}”`)

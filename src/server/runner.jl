@@ -1700,6 +1700,352 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem, base_params::Vector
     return _run_bifurcation_map_analysis(sys, "ad_hoc:$(replace(sys.name, ' ' => '_'))", Dict{String, Any}(), Dict{String, Any}(), base_params, run_config; log=log)
 end
 
+# Robust-chaos certificate: constructs the three nested configs required by RobustChaosConfig and
+# calls the library kernel. The analysis is render-only — no atlas manual refinement session.
+# The atlas inside the certificate runs with cache_enabled=false (its intermediate result is not
+# separately cached outside the certificate artifact) and reseed disabled (the brute-force scan that
+# seeds the atlas must match the Lyapunov scan exactly, so we never extend it).
+#
+# When `run_config["rcSourceSessionId"]` is set (populated by `buildCertifyRunConfig` for atlas
+# and lyapunov_diagram source sessions), the runner attempts to reuse the source session's result
+# for the corresponding certificate layer.  Reuse requires conservative compatibility checks and
+# always falls back gracefully — a missing or incompatible source never fails the certificate run.
+function _robust_chaos_string_list(config::AbstractDict, key::AbstractString)
+    raw = get(config, key, String[])
+    raw isa AbstractVector || return String[]
+    return sort(String.(raw))
+end
+
+function _run_robust_chaos_analysis(sys::DynamicalSystem,
+                                    base_params::Vector{Float64},
+                                    run_config::Dict{String, Any};
+                                    log::Union{Nothing, Function}=nothing,
+                                    system_key::Union{Nothing, AbstractString}=nothing,
+                                    system_options::Union{Nothing, AbstractDict}=nothing,
+                                    import_source::Union{Nothing, AbstractDict}=nothing,
+                                    _source_sessions_override::Union{Nothing, Dict{String, Any}}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+
+    param_min = _as_float(get(run_config, "paramMin", 0.0), 0.0)
+    param_max = _as_float(get(run_config, "paramMax", 1.0), 1.0)
+    isfinite(param_min) && isfinite(param_max) && param_max > param_min || throw(ArgumentError(
+        "Robust-chaos certificate requires finite parameter bounds with paramMax > paramMin; " *
+        "got paramMin=$param_min and paramMax=$param_max."
+    ))
+
+    lyap_cfg = LyapunovConfig(
+        param_min=param_min,
+        param_max=param_max,
+        param_steps=_as_int(get(run_config, "lyapunovSteps", 80), 80),
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        fixed_params=copy(base_params),
+        transient=_as_int(get(run_config, "lyapunovTransient", 180), 180),
+        iterations=_as_int(get(run_config, "lyapunovIterations", 240), 240),
+        perturbation=_as_float(get(run_config, "lyapunovPerturbation", 1e-8), 1e-8),
+        neutral_tolerance=_as_float(get(run_config, "lyapunovNeutralTolerance", 1e-3), 1e-3),
+        divergence_cutoff=(
+            haskey(run_config, "lyapunovDivergenceCutoff") &&
+            !isnothing(run_config["lyapunovDivergenceCutoff"])
+        ) ? _as_float(run_config["lyapunovDivergenceCutoff"], Inf) : Inf,
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+
+    bf_steps = _as_int(get(run_config, "bfSteps", 80), 80)
+    bf_config = BruteForceConfig(
+        param_min=param_min,
+        param_max=param_max,
+        param_steps=bf_steps,
+        iterations=_as_int(get(run_config, "bfIterations", 260), 260),
+        transient=_as_int(get(run_config, "bfTransient", 200), 200),
+        param_index=param_index,
+        fixed_params=copy(base_params),
+        linked_param_indices=linked_param_indices
+    )
+    cont_config = ContinuationConfig(
+        p_min=param_min,
+        p_max=param_max,
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=1,
+        param_index=param_index,
+        linked_param_indices=linked_param_indices,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    max_period = _as_int(get(run_config, "atlasMaxPeriod", 4), 4)
+    atlas_cfg = AtlasConfig(
+        max_period=max_period,
+        periods=collect(1:max_period),
+        brute_force=bf_config,
+        continuation=cont_config,
+        recon_steps=max(24, bf_steps ÷ 2),
+        recon_precision=sys isa ContinuousODE ? 1e-3 : 1e-4,
+        window_min_support=3,
+        window_merge_gap=1,
+        seed_points_per_window=4,
+        seed_box_padding=0.15,
+        skeleton_retry_budget=2,
+        continuation_retry_budget=2,
+        max_refinement_depth=1,
+        max_total_windows=64,
+        max_total_branches=64,
+        coverage_threshold=0.75,
+        threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        cache_enabled=false,
+        reseed=ReseedConfig(enabled=false, max_attempts=0, n_skeleton_initial=1)
+    )
+
+    # Basins bif_param must lie in [param_min, param_max]; default to midpoint.
+    rc_basins_bif_param_raw = get(run_config, "rcBasinsBifParam", nothing)
+    basins_bif_param = if isnothing(rc_basins_bif_param_raw)
+        (param_min + param_max) / 2.0
+    else
+        value = _as_float(rc_basins_bif_param_raw, (param_min + param_max) / 2.0)
+        param_min <= value <= param_max || throw(ArgumentError(
+            "Representative basin parameter must lie within [$param_min, $param_max]; got $value."
+        ))
+        value
+    end
+
+    x_index = clamp(_as_int(get(run_config, "basinsXIndex", 1), 1), 1, sys.dim)
+    y_index = clamp(_as_int(get(run_config, "basinsYIndex", min(sys.dim, 2)), min(sys.dim, 2)), 1, sys.dim)
+    ic_template = if sys isa ContinuousODE
+        _as_float_vector(get(run_config, "basinsIcTemplate", sys.default_initial_state), sys.default_initial_state)
+    else
+        _as_float_vector(get(run_config, "basinsIcTemplate", Float64[]), Float64[])
+    end
+
+    # fixed_params for basins: base_params with linked param positions set to basins_bif_param.
+    basins_fixed_params = copy(base_params)
+    for idx in vcat([param_index], linked_param_indices)
+        basins_fixed_params[idx] = basins_bif_param
+    end
+
+    basins_cfg = BasinsConfig(
+        bif_param=basins_bif_param,
+        max_period=_as_int(get(run_config, "basinsMaxPeriod", sys isa ContinuousODE ? 6 : 8), sys isa ContinuousODE ? 6 : 8),
+        precision=_as_float(get(run_config, "basinsPrecision", sys isa ContinuousODE ? 1e-3 : 1e-4), sys isa ContinuousODE ? 1e-3 : 1e-4),
+        iterations=_as_int(get(run_config, "bfIterations", sys isa ContinuousODE ? 120 : 260), sys isa ContinuousODE ? 120 : 260),
+        x_min=_as_float(get(run_config, "gridXMin", -2.0), -2.0),
+        x_max=_as_float(get(run_config, "gridXMax", 2.0), 2.0),
+        x_steps=_as_int(get(run_config, "gridXSteps", 20), 20),
+        y_min=_as_float(get(run_config, "gridYMin", -2.0), -2.0),
+        y_max=_as_float(get(run_config, "gridYMax", 2.0), 2.0),
+        y_steps=_as_int(get(run_config, "gridYSteps", 20), 20),
+        fixed_params=basins_fixed_params,
+        param_index=param_index,
+        min_crossing_time=sys isa ContinuousODE ? _workbench_min_crossing_time(run_config) : 0.0,
+        x_index=x_index,
+        y_index=y_index,
+        ic_template=ic_template
+    )
+
+    rc_cfg = RobustChaosConfig(
+        lyapunov=lyap_cfg,
+        atlas=atlas_cfg,
+        basins=basins_cfg,
+        min_lyapunov_positive_fraction=_as_float(get(run_config, "rcMinLyapunovPositiveFraction", 0.9), 0.9),
+        min_lyapunov_resolved_fraction=_as_float(get(run_config, "rcMinLyapunovResolvedFraction", 0.9), 0.9),
+        min_chaotic_basin_fraction=_as_float(get(run_config, "rcMinChaoticBasinFraction", 0.8), 0.8),
+        min_basin_resolved_fraction=_as_float(get(run_config, "rcMinBasinResolvedFraction", 0.8), 0.8)
+    )
+
+    # --- Source-result reuse ---
+    # Attempt to reuse a completed atlas or lyapunov_diagram session result as
+    # evidence for the corresponding certificate layer.  All checks are conservative
+    # and every failure falls back to fresh computation without aborting the run.
+    source_session_id = let v = get(run_config, "rcSourceSessionId", nothing)
+        s = _as_string(v, "")
+        isempty(s) ? nothing : s
+    end
+
+    source_reuse_info = Dict{String, Any}()
+    supplied_atlas_result = nothing
+    supplied_lyapunov_result = nothing
+
+    if !isnothing(source_session_id)
+        # Briefly acquire the lock to get a reference to the source session; analysis
+        # runs outside the lock so this is safe for long-running certificates.
+        sessions_snap = if isnothing(_source_sessions_override)
+            lock(_WORKBENCH_LOCK) do
+                haskey(_WORKBENCH_SESSIONS, source_session_id) ?
+                    Dict{String, Any}("session" => _WORKBENCH_SESSIONS[source_session_id]) :
+                    Dict{String, Any}()
+            end
+        else
+            _source_sessions_override
+        end
+
+        source_session = get(sessions_snap, "session", nothing)
+
+        if isnothing(source_session)
+            !isnothing(log) && log("Source reuse: session '$source_session_id' not found in active sessions; computing all layers.")
+            source_reuse_info["sourceSessionId"] = source_session_id
+            source_reuse_info["fallbackReason"] = "source session not found"
+        else
+            source_reuse_info["sourceSessionId"] = source_session_id
+            source_reuse_info["sourceAnalysisType"] = source_session.analysis_type
+
+            # Workbench-level compatibility: same model identity, parameterization,
+            # initial condition, and numerical context for the reusable source layer.
+            same_system = isnothing(system_key) ?
+                source_session.system.name == sys.name :
+                source_session.system_key == String(system_key)
+            same_system_options = isnothing(system_options) ||
+                _plain(source_session.system_options) == _plain(system_options)
+            same_import_source = isnothing(import_source) ||
+                _workbench_import_fingerprint(source_session.import_source) ==
+                _workbench_import_fingerprint(import_source)
+            src_rc = _jsonish_dict(source_session.run_config)
+            same_interval = (
+                isapprox(_as_float(get(src_rc, "paramMin", NaN), NaN), param_min; rtol=1e-12, atol=0.0) &&
+                isapprox(_as_float(get(src_rc, "paramMax", NaN), NaN), param_max; rtol=1e-12, atol=0.0)
+            )
+            same_bif_param = _as_string(get(src_rc, "bifurcationParam", ""), "") ==
+                             _as_string(get(run_config, "bifurcationParam", ""), "")
+            same_base_params = source_session.base_params == base_params
+            source_linked = _robust_chaos_string_list(src_rc, "linkedBifurcationParams")
+            current_linked = _robust_chaos_string_list(run_config, "linkedBifurcationParams")
+            same_linked = source_linked == current_linked
+            same_initial_point = _workbench_initial_point_override(source_session.system, src_rc) == initial_point
+            common_numerics_match = if sys isa ContinuousODE
+                _as_string(get(src_rc, "solver", "auto"), "auto") ==
+                    _as_string(get(run_config, "solver", "auto"), "auto") &&
+                isapprox(_as_float(get(src_rc, "reltol", NaN), NaN), _as_float(get(run_config, "reltol", NaN), NaN); rtol=1e-12) &&
+                isapprox(_as_float(get(src_rc, "abstol", NaN), NaN), _as_float(get(run_config, "abstol", NaN), NaN); rtol=1e-12) &&
+                isapprox(_workbench_min_crossing_time(src_rc), _workbench_min_crossing_time(run_config); rtol=1e-12)
+            else
+                true
+            end
+
+            if !same_system || !same_system_options || !same_import_source ||
+               !same_interval || !same_bif_param || !same_base_params ||
+               !same_linked || !same_initial_point || !common_numerics_match
+                reason = !same_system ? "system key mismatch" :
+                         !same_system_options ? "system constructor options mismatch" :
+                         !same_import_source ? "import source mismatch" :
+                         !same_interval ? "parameter interval mismatch (source=[$(get(src_rc, "paramMin", "?")), $(get(src_rc, "paramMax", "?"))], cert=[$param_min, $param_max])" :
+                         !same_bif_param ? "bifurcationParam mismatch" :
+                         !same_base_params ? "base parameter mismatch" :
+                         !same_linked ? "linked parameter mismatch" :
+                         !same_initial_point ? "initial point mismatch" :
+                         "solver or tolerance mismatch"
+                !isnothing(log) && log("Source reuse: session '$source_session_id' incompatible ($reason); computing all layers.")
+                source_reuse_info["fallbackReason"] = reason
+            elseif source_session.analysis_type == "atlas"
+                candidate = get(source_session.data, "atlas_result", nothing)
+                if candidate isa AtlasResult
+                    # Check atlas-specific settings: periods searched cover configured range
+                    src_periods_raw = Int[_as_int(x) for x in get(_jsonish_dict(candidate.diagnostics), "periods", Int[])]
+                    required_periods = Set(rc_cfg.atlas.periods)
+                    missing_ps = setdiff(required_periods, Set(src_periods_raw))
+                    if !isempty(missing_ps)
+                        reason = "atlas source searched periods $(sort(src_periods_raw)); cert needs $( sort(collect(required_periods))); missing $(sort(collect(missing_ps)))"
+                        !isnothing(log) && log("Source reuse: atlas incompatible ($reason); computing all layers.")
+                        source_reuse_info["fallbackReason"] = reason
+                    else
+                        supplied_atlas_result = candidate
+                        source_reuse_info["reusedLayers"] = ["atlas"]
+                        !isnothing(log) && log("Source reuse: will pass source atlas result (session=$source_session_id) to certificate layer 2.")
+                    end
+                else
+                    reason = "atlas session data missing atlas_result"
+                    !isnothing(log) && log("Source reuse: $reason; computing all layers.")
+                    source_reuse_info["fallbackReason"] = reason
+                end
+            elseif source_session.analysis_type == "lyapunov_diagram"
+                candidate = get(source_session.data, "lyapunov_diagram", nothing)
+                if candidate isa LyapunovDiagramResult
+                    # Check lyapunov-specific settings that affect the evidence
+                    src_steps = _as_int(get(src_rc, "lyapunovSteps", -1), -1)
+                    cert_steps = lyap_cfg.param_steps
+                    src_transient = _as_int(get(src_rc, "lyapunovTransient", -1), -1)
+                    src_iterations = _as_int(get(src_rc, "lyapunovIterations", -1), -1)
+                    src_perturbation = _as_float(get(src_rc, "lyapunovPerturbation", NaN), NaN)
+                    src_neutral_tol = _as_float(get(src_rc, "lyapunovNeutralTolerance", NaN), NaN)
+                    src_divergence = let v = get(src_rc, "lyapunovDivergenceCutoff", nothing)
+                        isnothing(v) ? Inf : _as_float(v, Inf)
+                    end
+
+                    lya_compat = (
+                        src_steps == cert_steps &&
+                        src_transient == lyap_cfg.transient &&
+                        src_iterations == lyap_cfg.iterations &&
+                        isfinite(src_perturbation) &&
+                        isapprox(src_perturbation, lyap_cfg.perturbation; rtol=1e-12) &&
+                        isfinite(src_neutral_tol) &&
+                        isapprox(src_neutral_tol, lyap_cfg.neutral_tolerance; rtol=1e-12) &&
+                        (isinf(src_divergence) || isinf(lyap_cfg.divergence_cutoff) ?
+                            isinf(src_divergence) && isinf(lyap_cfg.divergence_cutoff) :
+                            isapprox(src_divergence, lyap_cfg.divergence_cutoff; rtol=1e-10))
+                    )
+                    if !lya_compat
+                        reason = "lyapunov settings differ (steps: $src_steps vs $cert_steps, transient: $src_transient vs $(lyap_cfg.transient), iterations: $src_iterations vs $(lyap_cfg.iterations))"
+                        !isnothing(log) && log("Source reuse: lyapunov source incompatible ($reason); computing all layers.")
+                        source_reuse_info["fallbackReason"] = reason
+                    else
+                        supplied_lyapunov_result = candidate
+                        source_reuse_info["reusedLayers"] = ["lyapunov"]
+                        !isnothing(log) && log("Source reuse: will pass source Lyapunov result (session=$source_session_id) to certificate layer 1.")
+                    end
+                else
+                    reason = "lyapunov_diagram session data missing lyapunov_diagram result"
+                    !isnothing(log) && log("Source reuse: $reason; computing all layers.")
+                    source_reuse_info["fallbackReason"] = reason
+                end
+            else
+                reason = "analysis type '$(source_session.analysis_type)' does not support direct layer reuse (only atlas and lyapunov_diagram)"
+                !isnothing(log) && log("Source reuse: $reason; computing all layers.")
+                source_reuse_info["fallbackReason"] = reason
+            end
+        end
+    end
+
+    !isnothing(log) && log("Robust-chaos certificate started: param_index=$(param_index), interval=[$(param_min), $(param_max)], lyapunov_steps=$(lyap_cfg.param_steps), atlas_max_period=$(atlas_cfg.max_period), basins_grid=$(basins_cfg.x_steps + 1)x$(basins_cfg.y_steps + 1), basins_bif_param=$(basins_bif_param)")
+    started_ns = time_ns()
+
+    cert = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        _robust_chaos_certificate(
+            sys,
+            rc_cfg;
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            log=log,
+            lyapunov_result=supplied_lyapunov_result,
+            atlas_result=supplied_atlas_result,
+        )
+    else
+        _robust_chaos_certificate(
+            sys,
+            rc_cfg;
+            initial_point=copy(initial_point),
+            log=log,
+            lyapunov_result=supplied_lyapunov_result,
+            atlas_result=supplied_atlas_result,
+        )
+    end
+
+    !isnothing(log) && log("Robust-chaos certificate complete: overall_verdict=$(cert.overall_verdict) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+
+    result_data = Dict{String, Any}("robust_chaos_certificate" => cert)
+    if !isempty(source_reuse_info)
+        result_data["diagnostics"] = Dict{String, Any}("sourceReuse" => source_reuse_info)
+    end
+    return result_data, nothing
+end
+
 function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
                                       log::Union{Nothing, Function}=nothing)
     cfg = PhasePortraitConfig(
@@ -1800,6 +2146,16 @@ function _run_workbench_analysis(payload::Dict{String, Any})
             _run_basins_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "bifurcation_map"
             _run_bifurcation_map_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "robust_chaos"
+            _run_robust_chaos_analysis(
+                sys,
+                base_params,
+                merged_run_config;
+                log=log,
+                system_key=system_key,
+                system_options=resolved_options,
+                import_source=import_source,
+            )
         else
             error("Unsupported analysis type '$analysis_type'.")
         end
@@ -2300,5 +2656,3 @@ function _ensure_imported_spec(source::AbstractDict{<:AbstractString, <:Any})
     isempty(constructor_name) && return nothing
     return only(_commit_imported_specs!([_register_imported_source(source_dict)]))
 end
-
-

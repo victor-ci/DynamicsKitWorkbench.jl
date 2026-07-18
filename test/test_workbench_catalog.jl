@@ -188,10 +188,14 @@ using JSON3
 
         # Every built-in system must ship at least one preset for every analysis
         # method it advertises, so the preset picker is never empty for a
-        # supported analysis.
+        # supported analysis. Derived-only analyses (entryPoint == "derived") are
+        # exempt because they are staged contextually rather than through the picker.
+        all_specs = DynamicsKitWorkbench._workbench_analysis_specs()
+        derived_only_ids = Set(item["id"] for item in all_specs if get(item, "entryPoint", "") == "derived")
         for spec in specs
             preset_types = Set(item["analysisType"] for item in get(spec, "analysisPresets", Any[]))
             for analysis in get(spec, "supportedAnalyses", String[])
+                analysis in derived_only_ids && continue
                 @test analysis in preset_types
             end
         end
@@ -1487,5 +1491,49 @@ end
         # Path traversal stays refused.
         escape_response = DynamicsKitWorkbench._static_asset_response("/../Project.toml")
         @test escape_response.status in (403, 404)
+    end
+
+    @testset "Robust-chaos certificate catalog and schema" begin
+        analyses = DynamicsKitWorkbench._workbench_analysis_specs()
+        ids = [item["id"] for item in analyses]
+        @test "robust_chaos" in ids
+
+        rc_spec = only(filter(item -> item["id"] == "robust_chaos", analyses))
+        @test rc_spec["label"] isa AbstractString && !isempty(rc_spec["label"])
+        @test get(rc_spec, "supportsRefinement", true) == false
+        @test get(rc_spec, "capabilities", Dict())["plotKind"] == "certificate"
+        # Derived-only entry point: should not appear in the primary picker.
+        @test get(rc_spec, "entryPoint", "") == "derived"
+
+        schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
+        schema_keys = Set(String(item["key"]) for item in schema)
+        @test "rcBasinsBifParam" in schema_keys
+        @test "rcMinLyapunovPositiveFraction" in schema_keys
+        @test "rcMinLyapunovResolvedFraction" in schema_keys
+        @test "rcMinChaoticBasinFraction" in schema_keys
+        @test "rcMinBasinResolvedFraction" in schema_keys
+
+        rc_schema = filter(item -> "robust_chaos" in get(item, "appliesTo", String[]), schema)
+        @test length(rc_schema) >= 5
+
+        specs = DynamicsKitWorkbench._workbench_system_specs()
+        henon_spec = only(filter(spec -> spec["id"] == "henon", specs))
+        @test "robust_chaos" in henon_spec["supportedAnalyses"]
+
+        # The standalone preset has been removed; contextual staging replaces it.
+        henon_preset_ids = Set(item["id"] for item in get(henon_spec, "analysisPresets", Any[]))
+        @test "henon-robust-chaos-quick" ∉ henon_preset_ids
+        @test all(
+            item -> item["analysisType"] != "robust_chaos",
+            filter(item -> item isa AbstractDict && haskey(item, "analysisType"), get(henon_spec, "analysisPresets", Any[]))
+        )
+
+        # All systems that declare basins support should also support robust_chaos.
+        for spec in specs
+            supported = get(spec, "supportedAnalyses", String[])
+            if "basins" in supported
+                @test "robust_chaos" in supported
+            end
+        end
     end
 end

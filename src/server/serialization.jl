@@ -431,6 +431,10 @@ function _serialize_session_data(session::WorkbenchSession)
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
+    elseif session.analysis_type == "robust_chaos"
+        cert = get(session.data, "robust_chaos_certificate", nothing)
+        isnothing(cert) && return Dict{String, Any}()
+        return Dict("robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert))
     end
     return Dict{String, Any}()
 end
@@ -509,6 +513,13 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
         )
+    elseif analysis_type == "robust_chaos"
+        raw_cert = get(data, "robust_chaos_certificate", nothing)
+        isnothing(raw_cert) && return Dict{String, Any}()
+        cert_dict = raw_cert isa AbstractDict ? _jsonish_dict(raw_cert) : Dict{String, Any}()
+        isempty(cert_dict) && return Dict{String, Any}()
+        cert = _deserialize_robust_chaos_certificate(cert_dict)
+        return Dict("robust_chaos_certificate" => cert)
     end
     return Dict{String, Any}()
 end

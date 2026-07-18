@@ -2,11 +2,29 @@ import type { SessionPayload } from '../api/types'
 import { resolvePhasePortraitSkeletonSeed } from '../plot/derived-analysis-utils'
 import { heatmapZoomAssignments } from '../plot/heatmap-utils'
 import { analysisLabel, useCatalogStore } from './catalog'
+import {
+  buildAtlasWindowDrillConfig,
+  buildBasinsDrillConfig,
+  buildCertifyRunConfig,
+  buildLyapunovDrillConfig,
+  certifyEligible,
+  visibleParamInterval,
+} from './cert-helpers'
 import { useConfigStore } from './config'
+import { usePlotControlsStore } from './plot-controls'
 import { usePlotViewStore, type PlotViewState } from './plot-view'
 import { useRunStore } from './run'
 import { startAnalysisRun } from './run-action'
 import { useUiStore } from './ui'
+
+export {
+  buildAtlasWindowDrillConfig,
+  buildBasinsDrillConfig,
+  buildCertifyRunConfig,
+  buildLyapunovDrillConfig,
+  certifyEligible,
+  visibleParamInterval,
+}
 
 /** Cross-analysis staging shortcuts (legacy contextual toolbar actions):
  * re-run a heatmap at the zoomed window, promote a continuation run to an
@@ -42,7 +60,11 @@ function stageIntoConfigure(
   }
   catalog.selectSystem(system.id)
   catalog.selectAnalysis(targetAnalysis)
-  useConfigStore.getState().adoptRunConfig(system, carried, catalog.optionSchema)
+  const config = useConfigStore.getState()
+  config.adoptRunConfig(system, carried, catalog.optionSchema)
+  config.adoptSystemOptions(
+    (session.systemOptions as Record<string, unknown> | undefined) ?? {},
+  )
   return true
 }
 
@@ -123,4 +145,130 @@ export function stageOrbitsFromPhase() {
   useUiStore
     .getState()
     .toast(`Orbit search staged at ${seed.bifurcationParam} = ${seed.fixedValue.toPrecision(4)} — review, then Run`, 'warn')
+}
+
+// ─── Certify this region ────────────────────────────────────────────────────
+
+/**
+ * Stage a robust_chaos certificate from the current session.
+ * Uses the visible x zoom interval (clamped to stored paramMin/paramMax) when
+ * finite, or the stored interval otherwise. Stamps pendingDerivedFrom with
+ * certificate provenance so the completed run gets source navigation.
+ */
+export function certifyThisRegion() {
+  const run = useRunStore.getState()
+  const session = run.session
+  const view = usePlotViewStore.getState()
+  const xProperty = usePlotControlsStore.getState().xProperty
+  const parameterAxisVisible = xProperty === '' || xProperty === 'param'
+  if (!session || !certifyEligible(session, parameterAxisVisible) || run.phase !== 'idle') return
+
+  const interval = visibleParamInterval(session, view, parameterAxisVisible)
+  if (!interval) {
+    run.addLog('Cannot stage certificate: no finite parameter interval found.', 'error')
+    useUiStore.getState().toast('No finite parameter interval to certify', 'warn')
+    return
+  }
+
+  const carried = buildCertifyRunConfig(session, interval)
+  if (!stageIntoConfigure(session, 'robust_chaos', carried)) return
+
+  const [lo, hi] = interval
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const storedMin = typeof rc.paramMin === 'number' ? rc.paramMin : null
+  const storedMax = typeof rc.paramMax === 'number' ? rc.paramMax : null
+  const isZoomed = storedMin !== null && storedMax !== null && (lo !== storedMin || hi !== storedMax)
+  const intervalDesc = isZoomed ? `visible interval [${lo.toFixed(4)}, ${hi.toFixed(4)}]` : `full interval [${lo.toFixed(4)}, ${hi.toFixed(4)}]`
+
+  run.setPendingDerivedFrom({
+    kind: 'robust-chaos-certificate',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+
+  run.addLog(
+    `Certificate staged for the ${intervalDesc} from ${analysisLabel(session.analysisType)} — review evidence budgets, thresholds, and state-space grid, then Run.`,
+    'success',
+  )
+  useUiStore
+    .getState()
+    .toast(
+      `Certificate staged for the ${intervalDesc} — review thresholds and state-space grid, then Run`,
+      'warn',
+    )
+}
+
+// ─── Certificate drill-down actions ─────────────────────────────────────────
+
+/** Stage a lyapunov_diagram run over the certificate interval. */
+export function stageLyapunovFromCert() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || session.analysisType !== 'robust_chaos') return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const carried = buildLyapunovDrillConfig(rc)
+  if (!stageIntoConfigure(session, 'lyapunov_diagram', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'cert-drill-lyapunov',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('robust_chaos')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'robust_chaos',
+  })
+  run.addLog('Lyapunov sweep staged from certificate — review settings, then Run.', 'success')
+  useUiStore.getState().toast('Lyapunov sweep staged from certificate — review, then Run', 'warn')
+}
+
+/** Stage a basins run at the certificate's representative basin parameter. */
+export function stageBasinsFromCert() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || session.analysisType !== 'robust_chaos') return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const certPlot = (session.plot as { certificate?: Record<string, unknown> } | undefined)?.certificate
+  const basinParam = typeof certPlot?.basinParam === 'number' ? certPlot.basinParam
+    : (typeof rc.paramMin === 'number' && typeof rc.paramMax === 'number'
+      ? (rc.paramMin + rc.paramMax) / 2
+      : undefined)
+  const carried = buildBasinsDrillConfig(rc, basinParam)
+  if (!stageIntoConfigure(session, 'basins', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'cert-drill-basins',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('robust_chaos')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'robust_chaos',
+  })
+  const paramDesc = basinParam !== undefined ? ` at p = ${basinParam.toFixed(4)}` : ''
+  run.addLog(`Basin map staged from certificate${paramDesc} — review grid, then Run.`, 'success')
+  useUiStore.getState().toast(`Basin map staged${paramDesc} — review grid, then Run`, 'warn')
+}
+
+/** Stage an atlas run narrowed to a stable-window evidence interval and period. */
+export function stageAtlasFromWindow(opts: {
+  paramMin: number
+  paramMax: number
+  period: number
+}) {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || session.analysisType !== 'robust_chaos') return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const carried = buildAtlasWindowDrillConfig(rc, opts)
+  if (!stageIntoConfigure(session, 'atlas', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'cert-drill-atlas-window',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('robust_chaos')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'robust_chaos',
+  })
+  run.addLog(
+    `Atlas staged for stable window [${Number(carried.paramMin).toFixed(5)}, ${Number(carried.paramMax).toFixed(5)}] period ${opts.period} — review, then Run.`,
+    'success',
+  )
+  useUiStore
+    .getState()
+    .toast(
+      `Atlas staged for window [${Number(carried.paramMin).toFixed(4)}, ${Number(carried.paramMax).toFixed(4)}] p${opts.period} — review, then Run`,
+      'warn',
+    )
 }

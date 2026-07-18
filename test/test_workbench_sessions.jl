@@ -305,5 +305,277 @@ with_temp_workbench_dirs() do _paths
         @test !isfile(DynamicsKitWorkbench._workbench_session_sidecar_path(named_path))
         @test isempty(DynamicsKitWorkbench._list_workbench_sessions())
     end
+
+    @testset "Robust-chaos certificate session serialization roundtrip" begin
+        @test_throws ArgumentError DynamicsKitWorkbench._run_robust_chaos_analysis(
+            henon_map(),
+            [1.0, 0.3],
+            Dict{String, Any}("paramMin" => 1.0, "paramMax" => 1.0)
+        )
+        @test_throws ArgumentError DynamicsKitWorkbench._run_robust_chaos_analysis(
+            henon_map(),
+            [1.0, 0.3],
+            Dict{String, Any}("paramMin" => 1.1, "paramMax" => 0.9)
+        )
+
+        rc_payload = Dict{String, Any}(
+            "analysisType" => "robust_chaos",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a",
+                "paramMin" => 0.9,
+                "paramMax" => 1.05,
+                "lyapunovSteps" => 15,
+                "lyapunovIterations" => 80,
+                "lyapunovTransient" => 50,
+                "bfSteps" => 15,
+                "bfIterations" => 80,
+                "bfTransient" => 50,
+                "atlasMaxPeriod" => 2,
+                "gridXMin" => -2.0,
+                "gridXMax" => 2.0,
+                "gridXSteps" => 5,
+                "gridYMin" => -1.0,
+                "gridYMax" => 1.0,
+                "gridYSteps" => 5,
+                "basinsMaxPeriod" => 4,
+                "basinsPrecision" => 1e-3,
+                "rcMinLyapunovPositiveFraction" => 0.9,
+                "rcMinLyapunovResolvedFraction" => 0.9,
+                "rcMinChaoticBasinFraction" => 0.8,
+                "rcMinBasinResolvedFraction" => 0.8,
+                "fileCache" => false
+            )
+        )
+        rc_session = DynamicsKitWorkbench._run_workbench_analysis(rc_payload)
+        @test rc_session.analysis_type == "robust_chaos"
+        @test haskey(rc_session.data, "robust_chaos_certificate")
+        cert = rc_session.data["robust_chaos_certificate"]
+        @test cert isa DynamicsKit.RobustChaosCertificate
+
+        payload = DynamicsKitWorkbench._session_payload(rc_session)
+        @test payload["plot"]["kind"] == "certificate"
+        @test haskey(payload["plot"], "certificate")
+        wire = payload["plot"]["certificate"]
+        @test haskey(wire, "overallVerdict")
+        @test wire["overallVerdict"] isa AbstractString
+        @test haskey(wire, "robustnessScore")
+        @test haskey(wire, "certificateItems")
+        @test haskey(wire, "stableEvidence")
+        @test wire["stableEvidence"] isa AbstractVector
+        @test all(item -> haskey(item, "layer") && haskey(item, "verdict"), wire["certificateItems"])
+        @test all(
+            item -> all(haskey(item, key) for key in (
+                "branchId", "windowId", "period", "paramMin", "paramMax", "stableSampleCount"
+            )),
+            wire["stableEvidence"]
+        )
+
+        # Session file roundtrip.
+        session_path = joinpath(_paths.root, "rc-session.jld2")
+        DynamicsKitWorkbench._save_workbench_session(rc_session, session_path)
+        @test isfile(session_path)
+
+        loaded = DynamicsKitWorkbench._load_workbench_session(session_path)
+        @test loaded.analysis_type == "robust_chaos"
+        @test haskey(loaded.data, "robust_chaos_certificate")
+        loaded_cert = loaded.data["robust_chaos_certificate"]
+        @test loaded_cert isa DynamicsKit.RobustChaosCertificate
+        @test loaded_cert.overall_verdict == cert.overall_verdict
+        @test loaded_cert.robustness_score ≈ cert.robustness_score atol=1e-10
+        @test loaded_cert.lyapunov_n_total == cert.lyapunov_n_total
+
+        loaded_payload = DynamicsKitWorkbench._session_payload(loaded)
+        @test loaded_payload["plot"]["kind"] == "certificate"
+    end
+
+    @testset "Robust-chaos source-result reuse — atlas layer" begin
+        # Run a minimal atlas session to use as source evidence.
+        atlas_payload = Dict{String, Any}(
+            "analysisType" => "atlas",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a",
+                "paramMin" => 0.9,
+                "paramMax" => 1.05,
+                "atlasMaxPeriod" => 2,
+                "bfSteps" => 10,
+                "bfIterations" => 60,
+                "bfTransient" => 40,
+                "fileCache" => false
+            )
+        )
+        atlas_session = DynamicsKitWorkbench._run_workbench_analysis(atlas_payload)
+        @test atlas_session.analysis_type == "atlas"
+        @test haskey(atlas_session.data, "atlas_result")
+
+        # Build a compatible robust-chaos run config pointing at the atlas session.
+        rc_run_config = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+            "bifurcationParam" => "a",
+            "paramMin" => 0.9,
+            "paramMax" => 1.05,
+            "lyapunovSteps" => 12,
+            "lyapunovIterations" => 80,
+            "lyapunovTransient" => 50,
+            "bfSteps" => 10,
+            "bfIterations" => 60,
+            "bfTransient" => 40,
+            "atlasMaxPeriod" => 2,
+            "gridXMin" => -2.0, "gridXMax" => 2.0, "gridXSteps" => 4,
+            "gridYMin" => -1.0, "gridYMax" => 1.0, "gridYSteps" => 4,
+            "basinsMaxPeriod" => 4,
+            "rcMinLyapunovPositiveFraction" => 0.9,
+            "rcMinLyapunovResolvedFraction" => 0.9,
+            "rcMinChaoticBasinFraction" => 0.8,
+            "rcMinBasinResolvedFraction" => 0.8,
+            "rcSourceSessionId" => atlas_session.id,
+            "fileCache" => false
+        )
+
+        sys = DynamicsKitWorkbench._instantiate_workbench_system("henon", Dict{String, Any}())[1]
+        base_params = [1.0, 0.3]
+
+        log_msgs = String[]
+        result_data, _ = DynamicsKitWorkbench._run_robust_chaos_analysis(
+            sys, base_params, rc_run_config;
+            log=msg -> push!(log_msgs, msg),
+            system_key="henon",
+            system_options=atlas_session.system_options,
+            import_source=atlas_session.import_source,
+            _source_sessions_override=Dict{String, Any}("session" => atlas_session)
+        )
+
+        @test haskey(result_data, "robust_chaos_certificate")
+        @test haskey(result_data, "diagnostics")
+        sr = result_data["diagnostics"]["sourceReuse"]
+        @test get(sr, "reusedLayers", String[]) == ["atlas"]
+        @test !any(contains(m, "Atlas reconnaissance started") for m in log_msgs)
+        @test any(contains(m, "reusing supplied AtlasResult") for m in log_msgs)
+    end
+
+    @testset "Robust-chaos source-result reuse — fallback on incompatible interval" begin
+        # Create a fake session with a mismatched interval.
+        dummy_atlas = DynamicsKitWorkbench._run_workbench_analysis(Dict{String, Any}(
+            "analysisType" => "atlas",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a",
+                "paramMin" => 0.8,   # different from cert interval [0.9, 1.05]
+                "paramMax" => 1.1,
+                "atlasMaxPeriod" => 2,
+                "bfSteps" => 10, "bfIterations" => 60, "bfTransient" => 40,
+                "fileCache" => false
+            )
+        ))
+
+        sys = DynamicsKitWorkbench._instantiate_workbench_system("henon", Dict{String, Any}())[1]
+        base_params = [1.0, 0.3]
+
+        rc_run_config = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+            "bifurcationParam" => "a",
+            "paramMin" => 0.9, "paramMax" => 1.05,
+            "lyapunovSteps" => 12, "lyapunovIterations" => 80, "lyapunovTransient" => 50,
+            "bfSteps" => 10, "bfIterations" => 60, "bfTransient" => 40,
+            "atlasMaxPeriod" => 2,
+            "gridXMin" => -2.0, "gridXMax" => 2.0, "gridXSteps" => 4,
+            "gridYMin" => -1.0, "gridYMax" => 1.0, "gridYSteps" => 4,
+            "basinsMaxPeriod" => 4,
+            "rcMinLyapunovPositiveFraction" => 0.9,
+            "rcMinLyapunovResolvedFraction" => 0.9,
+            "rcMinChaoticBasinFraction" => 0.8,
+            "rcMinBasinResolvedFraction" => 0.8,
+            "rcSourceSessionId" => dummy_atlas.id,
+            "fileCache" => false
+        )
+
+        log_msgs = String[]
+        result_data, _ = DynamicsKitWorkbench._run_robust_chaos_analysis(
+            sys, base_params, rc_run_config;
+            log=msg -> push!(log_msgs, msg),
+            _source_sessions_override=Dict{String, Any}("session" => dummy_atlas)
+        )
+
+        # Certificate still completes; reuse was skipped.
+        @test haskey(result_data, "robust_chaos_certificate")
+        @test haskey(result_data, "diagnostics")
+        sr = result_data["diagnostics"]["sourceReuse"]
+        @test isempty(get(sr, "reusedLayers", String[]))
+        @test contains(get(sr, "fallbackReason", ""), "interval")
+    end
+
+    @testset "Robust-chaos source-result reuse — fallback on missing session" begin
+        sys = DynamicsKitWorkbench._instantiate_workbench_system("henon", Dict{String, Any}())[1]
+        base_params = [1.0, 0.3]
+
+        rc_run_config = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+            "bifurcationParam" => "a",
+            "paramMin" => 0.9, "paramMax" => 1.05,
+            "lyapunovSteps" => 12, "lyapunovIterations" => 80, "lyapunovTransient" => 50,
+            "bfSteps" => 10, "bfIterations" => 60, "bfTransient" => 40,
+            "atlasMaxPeriod" => 2,
+            "gridXMin" => -2.0, "gridXMax" => 2.0, "gridXSteps" => 4,
+            "gridYMin" => -1.0, "gridYMax" => 1.0, "gridYSteps" => 4,
+            "basinsMaxPeriod" => 4,
+            "rcMinLyapunovPositiveFraction" => 0.9,
+            "rcMinLyapunovResolvedFraction" => 0.9,
+            "rcMinChaoticBasinFraction" => 0.8,
+            "rcMinBasinResolvedFraction" => 0.8,
+            "rcSourceSessionId" => "nonexistent-session-id",
+            "fileCache" => false
+        )
+
+        log_msgs = String[]
+        result_data, _ = DynamicsKitWorkbench._run_robust_chaos_analysis(
+            sys, base_params, rc_run_config;
+            log=msg -> push!(log_msgs, msg)
+            # no _source_sessions_override — uses empty _WORKBENCH_SESSIONS
+        )
+
+        @test haskey(result_data, "robust_chaos_certificate")
+        @test haskey(result_data, "diagnostics")
+        sr = result_data["diagnostics"]["sourceReuse"]
+        @test contains(get(sr, "fallbackReason", ""), "not found")
+    end
+
+    @testset "Robust-chaos source-result reuse — rcSourceSessionId persists in session roundtrip" begin
+        rc_payload = Dict{String, Any}(
+            "analysisType" => "robust_chaos",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a",
+                "paramMin" => 0.9, "paramMax" => 1.05,
+                "lyapunovSteps" => 12, "lyapunovIterations" => 80, "lyapunovTransient" => 50,
+                "bfSteps" => 10, "bfIterations" => 60, "bfTransient" => 40,
+                "atlasMaxPeriod" => 2,
+                "gridXMin" => -2.0, "gridXMax" => 2.0, "gridXSteps" => 4,
+                "gridYMin" => -1.0, "gridYMax" => 1.0, "gridYSteps" => 4,
+                "basinsMaxPeriod" => 4,
+                "rcMinLyapunovPositiveFraction" => 0.9,
+                "rcMinLyapunovResolvedFraction" => 0.9,
+                "rcMinChaoticBasinFraction" => 0.8,
+                "rcMinBasinResolvedFraction" => 0.8,
+                "rcSourceSessionId" => "some-source-session-id",
+                "fileCache" => false
+            )
+        )
+        rc_session = DynamicsKitWorkbench._run_workbench_analysis(rc_payload)
+        @test get(rc_session.run_config, "rcSourceSessionId", nothing) == "some-source-session-id"
+
+        session_path = joinpath(_paths.root, "rc-reuse-session.jld2")
+        DynamicsKitWorkbench._save_workbench_session(rc_session, session_path)
+        loaded = DynamicsKitWorkbench._load_workbench_session(session_path)
+        @test get(loaded.run_config, "rcSourceSessionId", nothing) == "some-source-session-id"
+    end
 end
 end

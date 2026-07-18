@@ -20,6 +20,7 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'basins', title: 'State-space grid' },
   { group: 'map', title: 'Parameter plane' },
   { group: 'phase', title: 'Trajectory & section' },
+  { group: 'robust_chaos', title: 'Certificate thresholds' },
   { group: 'solver', title: 'Solver & tolerances' },
 ]
 
@@ -43,8 +44,10 @@ export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: strin
 
 /** Schema keys that stay in run payloads but never render in Configure:
  * `threaded` is owned by Settings → Compute defaults (a per-run field would
- * duplicate it), and `cacheSalt` is a scripting concern with no UI value. */
-export const HIDDEN_OPTION_KEYS = new Set(['threaded', 'cacheSalt'])
+ * duplicate it), `cacheSalt` is a scripting concern with no UI value, and
+ * `rcSourceSessionId` is set programmatically when staging a certificate from
+ * a compatible source session and has no user-editable representation. */
+export const HIDDEN_OPTION_KEYS = new Set(['threaded', 'cacheSalt', 'rcSourceSessionId'])
 
 /** Selects whose options are the selected system's parameter names. */
 export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])

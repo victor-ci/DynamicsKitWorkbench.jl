@@ -102,7 +102,12 @@ export const useRunStore = create<RunState>((set, get) => ({
     syncBranchView(session)
     set({ session })
   },
-  clearSession: () => set({ session: null, lastRun: null, runError: null }),
+  clearSession: () => set({
+    session: null,
+    lastRun: null,
+    runError: null,
+    pendingDerivedFrom: null,
+  }),
   run: async (request) => {
     if (get().phase !== 'idle') return
     const toast = useUiStore.getState().toast

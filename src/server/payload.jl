@@ -1791,5 +1791,15 @@ function _plot_payload(session::WorkbenchSession;
         return payload
     end
 
+    if analysis_type == "robust_chaos"
+        cert = get(session.data, "robust_chaos_certificate", nothing)
+        isnothing(cert) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "certificate",
+            "layout" => _plot_layout_payload(session),
+            "certificate" => _serialize_robust_chaos_certificate(cert)
+        )
+    end
+
     return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
 end

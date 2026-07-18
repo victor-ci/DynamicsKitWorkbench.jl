@@ -45,8 +45,14 @@ export function CommandPalette() {
         category: 'Export',
         label: 'Export figure…',
         run: () => {
-          if (useRunStore.getState().session) useUiStore.getState().setExportOpen(true)
-          else toast('Run an analysis first — there is nothing to export yet', 'warn')
+          const session = useRunStore.getState().session
+          if (!session) {
+            toast('Run an analysis first — there is nothing to export yet', 'warn')
+          } else if ((session.plot as { kind?: string } | undefined)?.kind === 'certificate') {
+            toast('Figure export is unavailable for structured certificates; save the session to preserve its data.', 'warn')
+          } else {
+            useUiStore.getState().setExportOpen(true)
+          }
         },
       },
       {

@@ -709,6 +709,17 @@ textarea.invalid {
   font-size: 11px;
   padding: 2px;
 }
+
+.derived-cert-note {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .progress-indet {
   position: absolute;
   left: 0;

@@ -15,6 +15,9 @@ export interface AnalysisSpec {
   label: string
   description?: string
   supportsRefinement?: boolean
+  /** "derived" means this analysis is not shown in the primary picker; it is
+   * only staged contextually (e.g. robust_chaos via "Certify this region"). */
+  entryPoint?: string
   capabilities?: AnalysisCapabilities
   [extra: string]: unknown
 }
@@ -29,6 +32,7 @@ export interface AnalysisPreset {
   description?: string
   analysisType?: string
   runConfig?: Record<string, unknown>
+  systemOptions?: Record<string, unknown>
   [extra: string]: unknown
 }
 
@@ -158,4 +162,66 @@ export interface SessionListItem {
 
 export interface SystemsResponse {
   items: SystemSpec[]
+}
+
+/** Stable-window evidence entry from robust_chaos_certificate. */
+export interface StableWindowEvidence {
+  branchId: string
+  windowId: string
+  period: number
+  paramMin: number
+  paramMax: number
+  stableSampleCount: number
+}
+
+/** Single ordered layer summary in the certificate audit trail. */
+export interface CertificateItem {
+  layer?: string
+  verdict?: string
+  [metric: string]: unknown
+}
+
+/** camelCase payload produced by serialize_robust_chaos_certificate. */
+export interface RobustChaosCertificatePayload {
+  paramMin: number
+  paramMax: number
+  systemName?: string
+  paramIndex?: number
+  lyapunovVerdict: string
+  atlasVerdict: string
+  basinVerdict: string
+  overallVerdict: string
+  lyapunovPositiveFraction: number
+  lyapunovResolvedFraction: number
+  lyapunovMinResolvedExponent: number | null
+  lyapunovNTotal: number
+  lyapunovNResolved: number
+  lyapunovNPositive: number
+  atlasSearchedPeriods: number[]
+  atlasSearchComplete: boolean
+  atlasCoverageEffort: number
+  atlasNWindows: number
+  atlasNCovered: number
+  atlasNPartial: number
+  atlasNUnresolved: number
+  atlasNGaps: number
+  atlasUnresolvedStabilityCount: number
+  stableEvidence: StableWindowEvidence[]
+  basinParam: number
+  basinChaoticFraction: number
+  basinResolvedFraction: number
+  basinNTotal: number
+  basinNResolved: number
+  basinNChaotic: number
+  basinClassCounts: Record<string, number>
+  robustnessScore: number
+  certificateItems: CertificateItem[]
+  timestamp?: string
+}
+
+/** Plot payload produced by the robust_chaos payload handler. */
+export interface CertificatePlotPayload {
+  kind: 'certificate'
+  layout?: Record<string, unknown>
+  certificate: RobustChaosCertificatePayload
 }

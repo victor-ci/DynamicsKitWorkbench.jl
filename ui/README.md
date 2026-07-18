@@ -46,3 +46,12 @@ the committed `src/assets` build is stale (`npm run verify:ui:ci`).
   app styles; components use the CSS variables, never raw colors
 
 Pure logic gets its own module with a Vitest file under `__tests__/`.
+
+## Feature status
+
+| Feature | Status |
+|---|---|
+| Robust-chaos certificate | Derived-only; staged from completed 1D sessions via "✓ Certify this region" chip |
+| Certificate drill-downs | Open Lyapunov sweep, Open basin map, Explore per stable window |
+| Certificate source navigation | "◂ Back to \<source\>" chip when provenance is present |
+| Configure orientation note | Shown above schema sections when a derived cert is staged |

@@ -5,7 +5,7 @@
   "scripts": {
     "dev:ui": "npm --prefix ui run dev",
     "check:ui": "npm --prefix ui run check",
-    "test:ui": "npm --prefix ui test -- run",
+    "test:ui": "npm --prefix ui run test",
     "build:ui": "npm --prefix ui run build",
     "verify:ui": "npm run check:ui && npm run test:ui && npm run build:ui",
     "verify:ui:ci": "npm run verify:ui && git diff --exit-code src/assets"

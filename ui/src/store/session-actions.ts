@@ -81,9 +81,13 @@ export function adoptSession(session: SessionPayload, sourceLabel: string) {
     useConfigStore
       .getState()
       .adoptRunConfig(system, (session.runConfig as Record<string, unknown>) ?? {}, catalog.optionSchema)
+    useConfigStore
+      .getState()
+      .adoptSystemOptions((session.systemOptions as Record<string, unknown> | undefined) ?? {})
   }
   restorePlotControls(session.uiState)
   const run = useRunStore.getState()
+  run.setPendingDerivedFrom(null)
   run.setSession(session)
   run.addLog(`Loaded session from ${sourceLabel}.`, 'success')
   useUiStore.getState().toast(`Loaded “${sourceLabel}”`)
