@@ -1,3 +1,5 @@
+import { formatSignificantNumber } from '../format-utils'
+
 export interface SpecialPointStyle {
   /** Plotly marker symbol. */
   symbol: string;
@@ -5,6 +7,13 @@ export interface SpecialPointStyle {
   label: string;
   /** Marker fill color. */
   color: string;
+}
+
+export interface NormalFormPresentation {
+  coefficient: string
+  criticality: string
+  status: string
+  summary: string
 }
 
 // Canonical BifurcationKit special-point tags → display style. Keys are
@@ -39,6 +48,48 @@ export function specialPointStyle(type: unknown): SpecialPointStyle {
   if (known) return known;
   if (!key) return FALLBACK_STYLE;
   return { ...FALLBACK_STYLE, label: key.toUpperCase() };
+}
+
+function humanize(value: string): string {
+  return value.replaceAll('_', ' ')
+}
+
+export function normalFormPresentation(value: unknown): NormalFormPresentation | null {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  const coefficientName =
+    typeof raw.coefficientName === 'string' && raw.coefficientName ? raw.coefficientName : '?'
+  const coefficientValue =
+    typeof raw.coefficient === 'number' && Number.isFinite(raw.coefficient)
+      ? raw.coefficient
+      : null
+  const criticality =
+    typeof raw.criticality === 'string' && raw.criticality
+      ? humanize(raw.criticality)
+      : 'unclassified'
+  const status =
+    typeof raw.status === 'string' && raw.status ? humanize(raw.status) : 'unavailable'
+  const coefficient =
+    coefficientValue === null
+      ? `${coefficientName} = —`
+      : `${coefficientName} = ${formatSignificantNumber(coefficientValue)}`
+  return {
+    coefficient,
+    criticality,
+    status,
+    summary: `${coefficient} · ${criticality}${status === 'ok' ? '' : ` · ${status}`}`,
+  }
+}
+
+export function specialPointDisplayLabel(type: unknown, normalForm: unknown): string {
+  const base = specialPointStyle(type).label
+  const normal = normalFormPresentation(normalForm)
+  if (!normal) return base
+  if (normal.criticality === 'supercritical' || normal.criticality === 'subcritical') {
+    return `${base} — ${normal.criticality}`
+  }
+  if (normal.criticality === 'degenerate') return `${base} — degenerate`
+  return base
 }
 
 /** Stable list of the recognized tags (used by tests and any catalog UI). */

@@ -372,10 +372,9 @@ end
 
 function _serialize_session_data(session::WorkbenchSession)
     if session.analysis_type == "continuation"
-        # Branches live in the snapshot; the only render-relevant `data` payload is the map-native
-        # special-point overlay (plain dicts aligned to the snapshot's branch order).
         return Dict(
-            "map_special_points" => _plain(get(session.data, "map_special_points", Vector{Dict{String, Any}}[]))
+            "map_special_points" => _plain(get(session.data, "map_special_points", Dict{String, Any}())),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
     elseif session.analysis_type == "atlas"
         return Dict(
@@ -385,6 +384,7 @@ function _serialize_session_data(session::WorkbenchSession)
             "search_min" => copy(session.data["search_min"]),
             "search_max" => copy(session.data["search_max"]),
             "periods" => copy(session.data["periods"]),
+            "map_special_points" => _plain(get(session.data, "map_special_points", Dict{String, Any}())),
             "coverage_summary" => _plain(session.data["coverage_summary"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", session.data["atlas_result"].diagnostics))
         )
@@ -439,25 +439,46 @@ function _serialize_session_data(session::WorkbenchSession)
     return Dict{String, Any}()
 end
 
+function _deserialize_map_special_points(raw_sets)
+    if raw_sets isa AbstractDict
+        mapped = Dict{String, Any}()
+        for (branch_id, branch_set) in pairs(raw_sets)
+            entries = Dict{String, Any}[]
+            if branch_set isa AbstractVector
+                for sp in branch_set
+                    sp isa AbstractDict || continue
+                    push!(entries, Dict{String, Any}(String(k) => v for (k, v) in pairs(sp)))
+                end
+            end
+            mapped[String(branch_id)] = entries
+        end
+        return mapped
+    end
+
+    # Version-3 continuation results stored branch sets positionally. Preserve that shape so
+    # the payload layer can align it with the single restored continuation snapshot.
+    mapped = Vector{Dict{String, Any}}[]
+    if raw_sets isa AbstractVector
+        for branch_set in raw_sets
+            entries = Dict{String, Any}[]
+            if branch_set isa AbstractVector
+                for sp in branch_set
+                    sp isa AbstractDict || continue
+                    push!(entries, Dict{String, Any}(String(k) => v for (k, v) in pairs(sp)))
+                end
+            end
+            push!(mapped, entries)
+        end
+    end
+    return mapped
+end
+
 function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:AbstractString, <:Any})
     if analysis_type == "continuation"
-        # Tolerate older / malformed cache entries: a missing key, an explicit null, or a null
-        # branch slot must degrade to "no map points", never throw during session restore.
-        raw_sets = get(data, "map_special_points", nothing)
-        map_sets = Vector{Dict{String, Any}}[]
-        if raw_sets isa AbstractVector
-            for branch_set in raw_sets
-                entries = Dict{String, Any}[]
-                if branch_set isa AbstractVector
-                    for sp in branch_set
-                        sp isa AbstractDict || continue
-                        push!(entries, Dict{String, Any}(String(k) => v for (k, v) in pairs(sp)))
-                    end
-                end
-                push!(map_sets, entries)
-            end
-        end
-        return Dict{String, Any}("map_special_points" => map_sets)
+        return Dict{String, Any}(
+            "map_special_points" => _deserialize_map_special_points(get(data, "map_special_points", nothing)),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+        )
     elseif analysis_type == "atlas"
         brute_force = _deserialize_bruteforce_result(data["brute_force"])
         atlas_result = _deserialize_atlas_result(_jsonish_dict(get(data, "atlas_result", Dict{String, Any}())); brute_force=brute_force)
@@ -468,6 +489,7 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "search_min" => _as_float_vector(get(data, "search_min", Float64[]), Float64[]),
             "search_max" => _as_float_vector(get(data, "search_max", Float64[]), Float64[]),
             "periods" => _as_int_vector(get(data, "periods", Int[]), Int[]),
+            "map_special_points" => _deserialize_map_special_points(get(data, "map_special_points", nothing)),
             "coverage_summary" => _jsonish_dict(get(data, "coverage_summary", Dict{String, Any}())),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", atlas_result.diagnostics))
         )
@@ -819,4 +841,3 @@ function _restore_snapshot!(session::WorkbenchSession, snapshot_id::String)
     _prune_session_trace_cache!(session)
     return session
 end
-

@@ -55,3 +55,5 @@ Pure logic gets its own module with a Vitest file under `__tests__/`.
 | Certificate drill-downs | Open Lyapunov sweep, Open basin map, Explore per stable window |
 | Certificate source navigation | "◂ Back to \<source\>" chip when provenance is present |
 | Configure orientation note | Shown above schema sections when a derived cert is staged |
+| Map normal forms | Fold/flip/NS coefficients enrich continuation and atlas marker hover plus the Branches table |
+| Partial continuation | Successful periods remain visible; skipped candidates and unresolved periods are reported in Branches |

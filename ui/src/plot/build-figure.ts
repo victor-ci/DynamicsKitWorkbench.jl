@@ -41,7 +41,12 @@ import {
   type PeriodLabelCandidate,
 } from './period-label-utils'
 import { plotPropertyLabel } from './plot-property-utils'
-import { normalizeSpecialPointTypeKey, specialPointStyle } from './special-points'
+import {
+  normalFormPresentation,
+  normalizeSpecialPointTypeKey,
+  specialPointDisplayLabel,
+  specialPointStyle,
+} from './special-points'
 import { traceNumericArray } from './trace-data'
 
 export interface PlotThemeColors {
@@ -161,7 +166,14 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
   if (!points.length) return []
   const groups = new Map<
     string,
-    { x: number[]; y: number[]; periods: number[]; style: ReturnType<typeof specialPointStyle> }
+    {
+      x: number[]
+      y: number[]
+      periods: number[]
+      hover: string[]
+      label: string
+      style: ReturnType<typeof specialPointStyle>
+    }
   >()
   for (const sp of points) {
     const x = Number(sp[xKey])
@@ -169,29 +181,37 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue
     const type = String(sp.type ?? '')
     const typeKey = normalizeSpecialPointTypeKey(type)
-    let group = groups.get(typeKey)
+    const label = specialPointDisplayLabel(type, sp.normalForm)
+    const normalForm = normalFormPresentation(sp.normalForm)
+    const groupKey = `${typeKey}:${label}`
+    let group = groups.get(groupKey)
     if (!group) {
-      group = { x: [], y: [], periods: [], style: specialPointStyle(type) }
-      groups.set(typeKey, group)
+      group = { x: [], y: [], periods: [], hover: [], label, style: specialPointStyle(type) }
+      groups.set(groupKey, group)
     }
     group.x.push(x)
     group.y.push(y)
     group.periods.push(Number(sp.period) || 0)
+    group.hover.push(
+      `${label}<br>P${Number(sp.period) || 0} · ${x.toFixed(5)}, ${y.toFixed(5)}` +
+        (normalForm ? `<br>${normalForm.summary}` : ''),
+    )
   }
   return Array.from(groups.values()).map((group) => ({
     type: 'scattergl',
     mode: 'markers',
     x: group.x,
     y: group.y,
-    name: group.style.label,
+    name: group.label,
     customdata: group.periods,
+    text: group.hover,
     marker: {
       symbol: group.style.symbol,
       color: group.style.color,
       size: 9,
       line: { color: '#0b1220', width: 1 },
     },
-    hovertemplate: `${group.style.label}<br>P%{customdata} · %{x:.5f}, %{y:.5f}<extra></extra>`,
+    hovertemplate: '%{text}<extra></extra>',
     showlegend: true,
   }))
 }

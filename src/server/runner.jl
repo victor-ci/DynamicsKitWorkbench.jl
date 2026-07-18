@@ -454,6 +454,16 @@ function _atlas_branch_entries_for_snapshot(result::AtlasResult, snapshot_id::St
     return entries
 end
 
+function _discrete_candidate_outcome(work::Function, failure::Dict{String, Any})
+    try
+        return (branch=work(), failure=nothing)
+    catch err
+        (err isa InterruptException || err isa WorkbenchAbortedError) && rethrow()
+        failure["message"] = _continuation_error_message(err)
+        return (branch=nothing, failure=failure)
+    end
+end
+
 function _discrete_candidate_branches(sys::DiscreteMap, cont_config::ContinuationConfig, period::Int,
                                       skeleton_param::Float64,
                                       base_params::Vector{Float64};
@@ -469,7 +479,8 @@ function _discrete_candidate_branches(sys::DiscreteMap, cont_config::Continuatio
                                       max_iter::Int,
                                       initial_point::Union{Nothing, AbstractVector}=nothing,
                                       threaded_skeleton::Bool=false,
-                                      threaded_branches::Bool=false)
+                                      threaded_branches::Bool=false,
+                                      on_error::Union{Nothing, Function}=nothing)
     local_params = _inject_param(base_params, cont_config.param_index, skeleton_param)
     seed_points = isnothing(initial_point) ? nothing : [collect(Float64, initial_point)]
     cache_info = _workbench_skeleton_cache_payload(
@@ -508,14 +519,36 @@ function _discrete_candidate_branches(sys::DiscreteMap, cont_config::Continuatio
         cache_enabled=get(cache_info, "enabled", true)
     )
 
-    if threaded_branches && Threads.nthreads() > 1 && length(seeds) > 1
-        tasks = map(seeds) do seed
-            Threads.@spawn continuation_branch(sys, cont_config, period; initial_point=seed.point, params=local_params)
+    candidate_work = [
+        () -> continuation_branch(sys, cont_config, period; initial_point=seed.point, params=local_params)
+        for seed in seeds
+    ]
+    failures = [
+        Dict{String, Any}(
+            "period" => period,
+            "skeletonParam" => skeleton_param,
+            "seedIndex" => index,
+        )
+        for index in eachindex(seeds)
+    ]
+    outcomes = if threaded_branches && Threads.nthreads() > 1 && length(seeds) > 1
+        tasks = map(eachindex(candidate_work)) do index
+            Threads.@spawn _discrete_candidate_outcome(candidate_work[index], failures[index])
         end
-        return fetch.(tasks)
+        fetch.(tasks)
+    else
+        [_discrete_candidate_outcome(candidate_work[index], failures[index]) for index in eachindex(candidate_work)]
     end
 
-    [continuation_branch(sys, cont_config, period; initial_point=seed.point, params=local_params) for seed in seeds]
+    branches = BranchResult[]
+    for outcome in outcomes
+        if isnothing(outcome.failure)
+            push!(branches, outcome.branch)
+        else
+            !isnothing(on_error) && on_error(outcome.failure)
+        end
+    end
+    return branches
 end
 
 function _discrete_period_branches(sys::DiscreteMap,
@@ -538,7 +571,8 @@ function _discrete_period_branches(sys::DiscreteMap,
                                    signature_state_tol::Float64,
                                    initial_point::Union{Nothing, AbstractVector}=nothing,
                                    threaded_skeleton::Bool=false,
-                                   threaded_branches::Bool=false)
+                                   threaded_branches::Bool=false,
+                                   on_error::Union{Nothing, Function}=nothing)
     candidate_sets = Vector{Vector{BranchResult}}()
 
     for batch in _batch_periods([period], skeleton_params, run_config)
@@ -561,7 +595,8 @@ function _discrete_period_branches(sys::DiscreteMap,
                 max_iter=max_iter,
                 initial_point=initial_point,
                 threaded_skeleton=threaded_skeleton,
-                threaded_branches=threaded_branches
+                threaded_branches=threaded_branches,
+                on_error=on_error
             ))
         end
     end
@@ -619,6 +654,18 @@ function _run_continuation_analysis(sys::DynamicalSystem,
     solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) : nothing
     reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
     abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    continuation_failures = Dict{String, Any}[]
+    record_discrete_failure = function(failure::Dict{String, Any})
+        push!(continuation_failures, failure)
+        if !isnothing(log)
+            log(
+                "WARNING: skipped non-convergent P$(failure["period"]) candidate " *
+                "$(failure["seedIndex"]) at skeleton parameter $(failure["skeletonParam"]): " *
+                failure["message"]
+            )
+        end
+        return nothing
+    end
 
     branches = if sys isa ContinuousODE
         continuation_branches(
@@ -668,11 +715,26 @@ function _run_continuation_analysis(sys::DynamicalSystem,
                 signature_state_tol=_as_float(get(run_config, "signatureStateTol", 0.5), 0.5),
                 initial_point=copy(initial_point),
                 threaded_skeleton=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
-                threaded_branches=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1)
+                threaded_branches=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+                on_error=record_discrete_failure
             )
             for period in periods
         ]; init=BranchResult[])
     end
+    resolved_periods = sort(unique(branch.period for branch in branches))
+    unresolved_periods = setdiff(periods, resolved_periods)
+    if isempty(branches)
+        details = isempty(continuation_failures) ? "" :
+                  " First failure: $(continuation_failures[1]["message"])"
+        error("No continuation branches converged for requested periods $(periods).$(details)")
+    end
+    diagnostics = Dict{String, Any}(
+        "requestedPeriods" => periods,
+        "resolvedPeriods" => resolved_periods,
+        "unresolvedPeriods" => unresolved_periods,
+        "continuationFailures" => continuation_failures,
+        "incomplete" => !isempty(unresolved_periods),
+    )
 
     snapshot_id = string(uuid4())
     entries = _branch_entries_for_snapshot(
@@ -697,16 +759,14 @@ function _run_continuation_analysis(sys::DynamicalSystem,
         "search_max" => search_max,
         "periods" => periods,
         "skeleton_params" => skeleton_params,
-        "map_special_points" => map_special_points
+        "map_special_points" => map_special_points,
+        "diagnostics" => diagnostics,
     ), snapshot
 end
 
-# Map-native PD/fold special points per continuation branch, aligned to `entries` order. On a
-# Poincaré return map the equilibrium-convention detector never sees a flip (multiplier → −1), so
-# BifurcationKit's own `specialpoint` list misses period-doublings on maps; `map_special_points`
-# recovers them (and folds) from the return-map multipliers. Only the located parameter/kind is
-# stored here — the payload layer places the marker against the branch trace so its state
-# coordinates match the plotted curve exactly (mirrors the BifurcationKit special-point path).
+# Map-native fold/flip/NS points keyed by branch identity.
+# The payload layer places each point against its branch trace and carries the attached
+# normal-form classification into hover/inspection views.
 function _continuation_map_special_points(sys::DynamicalSystem,
                                           entries::Vector{WorkbenchBranchEntry},
                                           base_params::Vector{Float64},
@@ -716,10 +776,10 @@ function _continuation_map_special_points(sys::DynamicalSystem,
                                           reltol::Float64=1e-8,
                                           abstol::Float64=1e-8,
                                           log::Union{Nothing, Function}=nothing)
-    sets = [Dict{String, Any}[] for _ in eachindex(entries)]
+    sets = Dict{String, Any}()
     _as_bool(get(run_config, "detectMapSpecialPoints", true), true) || return sets
     is_ode = sys isa ContinuousODE
-    for (i, entry) in enumerate(entries)
+    for entry in entries
         located = Dict{String, Any}[]
         try
             points = if is_ode
@@ -737,15 +797,47 @@ function _continuation_map_special_points(sys::DynamicalSystem,
                     "type" => String(sp.kind),
                     "param" => sp.param,
                     "period" => sp.period,
-                    "converged" => sp.converged
+                    "converged" => sp.converged,
+                    "criticalMultiplier" => [
+                        real(sp.critical_multiplier),
+                        imag(sp.critical_multiplier),
+                    ],
+                    "normalForm" => isnothing(sp.normal_form) ? nothing :
+                                    _serialize_map_normal_form(sp.normal_form),
                 ))
             end
         catch err
             err isa InterruptException && rethrow()
             !isnothing(log) && log("WARNING: map special-point detection failed for branch $(entry.id): $(sprint(showerror, err))")
         end
-        sets[i] = located
+        sets[entry.id] = located
     end
+    return sets
+end
+
+function _ensure_map_special_points!(session::WorkbenchSession,
+                                     entries::Vector{WorkbenchBranchEntry},
+                                     cont_config::ContinuationConfig;
+                                     log::Union{Nothing, Function}=nothing)
+    raw_sets = get(session.data, "map_special_points", nothing)
+    sets = raw_sets isa AbstractDict ?
+           Dict{String, Any}(String(k) => v for (k, v) in pairs(raw_sets)) :
+           Dict{String, Any}()
+    pending = [entry for entry in entries if !haskey(sets, entry.id)]
+    isempty(pending) && return sets
+
+    merge!(sets, _continuation_map_special_points(
+        session.system,
+        pending,
+        session.base_params,
+        cont_config,
+        session.run_config;
+        solver=session.system isa ContinuousODE ? _session_solver(session) : nothing,
+        reltol=_session_reltol(session),
+        abstol=_session_abstol(session),
+        log=log,
+    ))
+    session.data["map_special_points"] = sets
     return sets
 end
 
@@ -897,6 +989,17 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config)
     )
     snapshot = WorkbenchSnapshot(snapshot_id, "Initial atlas", entries, now(), Dict{String, Any}[])
+    map_special_points = _continuation_map_special_points(
+        sys,
+        entries,
+        base_params,
+        cont_config,
+        run_config;
+        solver=solver_obj,
+        reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+        abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+        log=log,
+    )
     return Dict(
         "brute_force" => atlas_result.brute_force,
         "atlas_result" => atlas_result,
@@ -904,6 +1007,7 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         "search_min" => search_min,
         "search_max" => search_max,
         "periods" => periods,
+        "map_special_points" => map_special_points,
         "coverage_summary" => atlas_result.coverage_summary,
         "diagnostics" => atlas_result.diagnostics
     ), snapshot
@@ -2440,13 +2544,15 @@ function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{Strin
     end
     !isnothing(log) && log("Preview refinement completed: intersected $(matched) branch(es), updated $(refined_existing) branch(es), failed $(refinement_failed) branch(es), and added $(discovered_count) branch(es) over $(param_label) ∈ [$(round(selection.xMin, digits=6)), $(round(selection.xMax, digits=6))].")
 
-    WorkbenchSnapshot(
+    preview = WorkbenchSnapshot(
         string(uuid4()),
         "Preview $(length(session.history) + 1)",
         next_entries,
         now(),
         refinement_summary
     )
+    _ensure_map_special_points!(session, preview.branches, cont_config; log=log)
+    return preview
 end
 
 function _register_imported_source(source::Dict{String, Any})

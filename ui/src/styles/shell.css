@@ -1030,6 +1030,15 @@ table.data tr:last-child td {
   color: var(--ink-3);
   margin: 0;
 }
+.continuation-warning {
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
 .meter {
   height: 6px;
   border-radius: 3px;

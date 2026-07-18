@@ -213,6 +213,9 @@ with_temp_workbench_dirs() do _paths
         @test atlas_session.data["atlas_result"] isa AtlasResult
         @test atlas_session.data["brute_force"] isa BruteForceResult
         @test !isempty(atlas_session.current_snapshot.branches)
+        @test atlas_session.data["map_special_points"] isa AbstractDict
+        @test Set(keys(atlas_session.data["map_special_points"])) ==
+              Set(entry.id for entry in atlas_session.current_snapshot.branches)
 
         atlas_payload_out = DynamicsKitWorkbench._session_payload(atlas_session)
         @test atlas_payload_out["supportsRefinement"] == true
@@ -285,6 +288,8 @@ with_temp_workbench_dirs() do _paths
         @test restored.current_snapshot.branches[1].metadata["windowId"] == branch_entry.metadata["windowId"]
         @test restored.current_snapshot.branches[1].metadata["coverageScore"] == branch_entry.metadata["coverageScore"]
         @test restored.data["diagnostics"]["branchSwitchingRequested"] == atlas_session.data["diagnostics"]["branchSwitchingRequested"]
+        @test Set(keys(restored.data["map_special_points"])) ==
+              Set(entry.id for entry in restored.current_snapshot.branches)
 
         branch_points = atlas_session.current_snapshot.branches[1].branch.branch.branch
         pmin = minimum(pt.param for pt in branch_points)
@@ -300,6 +305,7 @@ with_temp_workbench_dirs() do _paths
         @test preview isa DynamicsKitWorkbench.WorkbenchSnapshot
         @test length(preview.branches) == length(atlas_session.current_snapshot.branches)
         @test all(get(item, "paramName", "") == "a" for item in preview.refinement_summary)
+        @test all(haskey(atlas_session.data["map_special_points"], entry.id) for entry in preview.branches)
     end
 
     @testset "Preview discovery can add branches in a selected region without existing intersections" begin

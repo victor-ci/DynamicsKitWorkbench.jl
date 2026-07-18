@@ -1156,6 +1156,29 @@ function _nearest_sorted_param_index(sorted_params::AbstractVector{<:Real}, sort
     return min(Int(sorted_order[lower]), Int(sorted_order[upper]))
 end
 
+function _matching_special_point_index(points::Vector{Dict{String, Any}},
+                                       item::AbstractDict{<:AbstractString, <:Any};
+                                       param_tol::Float64=1e-6)
+    item_type = lowercase(_as_string(get(item, "type", ""), ""))
+    item_branch_id = _as_string(get(item, "branchId", ""), "")
+    item_param = _as_float(get(item, "param", Inf), Inf)
+    return findfirst(points) do existing
+        lowercase(_as_string(get(existing, "type", ""), "")) == item_type || return false
+        _as_string(get(existing, "branchId", ""), "") == item_branch_id || return false
+        abs(_as_float(get(existing, "param", Inf), Inf) - item_param) <= param_tol || return false
+        item_type == "ns" || return true
+        existing_multiplier = get(existing, "criticalMultiplier", nothing)
+        candidate_multiplier = get(item, "criticalMultiplier", nothing)
+        existing_multiplier isa AbstractVector || return false
+        candidate_multiplier isa AbstractVector || return false
+        length(existing_multiplier) == 2 && length(candidate_multiplier) == 2 || return false
+        return hypot(
+            _as_float(existing_multiplier[1], Inf) - _as_float(candidate_multiplier[1], Inf),
+            _as_float(existing_multiplier[2], Inf) - _as_float(candidate_multiplier[2], Inf),
+        ) <= 1e-6
+    end
+end
+
 function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     points = Dict{String, Any}[]
     for entry in snapshot.branches
@@ -1189,23 +1212,32 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
             for (label, values) in zip(raw.labels, raw.states)
                 item[label] = Float64(values[best])
             end
-            push!(points, item)
+            duplicate_index = _matching_special_point_index(points, item)
+            if isnothing(duplicate_index)
+                push!(points, item)
+            else
+                merge!(points[duplicate_index], item)
+            end
         end
     end
     _append_map_special_points!(points, session, snapshot)
     return points
 end
 
-# Overlay map-native PD/fold points (computed at run time from the return-map multipliers) as
-# additional special-point markers. Stored aligned to the snapshot's branch order; each located
-# point is placed against its branch trace so its state coordinates match the plotted curve, exactly
-# as the BifurcationKit special points above. Only the current continuation snapshot carries these.
+# Overlay map-native fold/flip/NS points as additional special-point markers. New results key them
+# by branch identity so atlas refinement cannot misassign annotations; saved results from the
+# original continuation-only implementation retain positional-vector compatibility.
 function _append_map_special_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     map_sets = get(session.data, "map_special_points", nothing)
     isnothing(map_sets) && return points
     for (i, entry) in enumerate(snapshot.branches)
-        i <= length(map_sets) || break
-        located = map_sets[i]
+        located = if map_sets isa AbstractDict
+            get(map_sets, entry.id, nothing)
+        elseif map_sets isa AbstractVector
+            i <= length(map_sets) ? map_sets[i] : nothing
+        else
+            nothing
+        end
         (located === nothing || isempty(located)) && continue
         traces = _session_branch_phase_payloads_cached(session, entry)
         isempty(traces) && continue
@@ -1215,7 +1247,7 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
         sorted_params, sorted_order = _sorted_param_lookup(raw.params)
         for sp in located
             sp_type = lowercase(_as_string(get(sp, "type", ""), ""))
-            sp_type in ("pd", "fold") || continue
+            sp_type in ("pd", "fold", "ns") || continue
             sp_param = _as_float(get(sp, "param", NaN), NaN)
             isfinite(sp_param) || continue
             best = _nearest_sorted_param_index(sorted_params, sorted_order, sp_param)
@@ -1228,10 +1260,21 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
                 "source" => "map",
                 "converged" => _as_bool(get(sp, "converged", true), true),
             )
+            normal_form = get(sp, "normalForm", nothing)
+            normal_form isa AbstractDict &&
+                (item["normalForm"] = _plain(normal_form))
+            critical_multiplier = get(sp, "criticalMultiplier", nothing)
+            critical_multiplier isa AbstractVector &&
+                (item["criticalMultiplier"] = _plain(critical_multiplier))
             for (label, values) in zip(raw.labels, raw.states)
                 item[label] = Float64(values[best])
             end
-            push!(points, item)
+            duplicate_index = _matching_special_point_index(points, item)
+            if isnothing(duplicate_index)
+                push!(points, item)
+            else
+                merge!(points[duplicate_index], item)
+            end
         end
     end
     return points

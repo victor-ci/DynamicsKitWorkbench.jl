@@ -577,7 +577,7 @@ with_temp_workbench_dirs() do _paths
             "runConfig" => Dict{String, Any}("analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3), "cacheSalt" => string(time_ns())),
         ))
 
-        # Map-native PD/fold special points overlaid on continuation (Hénon flip at a = 0.3675,
+        # Map-native fold/flip/NS special points overlaid on continuation (Hénon flip at a = 0.3675,
         # which BifurcationKit's equilibrium-convention detector misses on the map).
         cont_payload = Dict(
             "analysisType" => "continuation",
@@ -596,9 +596,128 @@ with_temp_workbench_dirs() do _paths
         map_pd = [p for p in cont_specials if lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map"]
         @test !isempty(map_pd)
         @test any(p -> abs(Float64(p["param"]) - 0.3675) < 5e-3, map_pd)
+        pd_normal_form = only(p["normalForm"] for p in map_pd if haskey(p, "normalForm"))
+        @test pd_normal_form["coefficientName"] == "c"
+        @test pd_normal_form["criticality"] == "supercritical"
+        @test pd_normal_form["status"] == "ok"
+        @test Float64(pd_normal_form["coefficient"]) > 0
         restored_cont = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(cont))
         restored_specials = DynamicsKitWorkbench._session_payload(restored_cont)["plot"]["currentSnapshot"]["specialPoints"]
-        @test any(p -> lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map", restored_specials)
+        restored_pd = only(p for p in restored_specials if lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map")
+        @test restored_pd["normalForm"]["criticality"] == "supercritical"
+
+        positional_cont = DynamicsKitWorkbench._serialize_workbench_session(cont)
+        positional_data = Dict{String, Any}(pairs(positional_cont["data"]))
+        positional_sets = positional_data["map_special_points"]
+        positional_data["map_special_points"] = [
+            positional_sets[entry.id] for entry in cont.current_snapshot.branches
+        ]
+        positional_cont["data"] = positional_data
+        restored_positional_cont =
+            DynamicsKitWorkbench._deserialize_workbench_session(positional_cont)
+        @test restored_positional_cont.data["map_special_points"] isa AbstractVector
+        positional_specials = DynamicsKitWorkbench._session_payload(
+            restored_positional_cont)["plot"]["currentSnapshot"]["specialPoints"]
+        positional_pd = only(
+            p for p in positional_specials
+            if lowercase(String(get(p, "type", ""))) == "pd" &&
+               String(get(p, "source", "")) == "map")
+        @test positional_pd["normalForm"]["criticality"] == "supercritical"
+
+        ns_without_multiplier = Dict{String, Any}(
+            "type" => "ns", "branchId" => "branch-1", "param" => 1.0)
+        ns_with_multiplier = merge(
+            copy(ns_without_multiplier),
+            Dict{String, Any}("criticalMultiplier" => [0.5, sqrt(3) / 2]))
+        @test isnothing(DynamicsKitWorkbench._matching_special_point_index(
+            [ns_without_multiplier], ns_without_multiplier))
+        @test isnothing(DynamicsKitWorkbench._matching_special_point_index(
+            [ns_without_multiplier], ns_with_multiplier))
+        @test DynamicsKitWorkbench._matching_special_point_index(
+            [ns_with_multiplier], copy(ns_with_multiplier)) == 1
+        distinct_ns = merge(
+            copy(ns_without_multiplier),
+            Dict{String, Any}("criticalMultiplier" => [-0.5, sqrt(3) / 2]))
+        @test isnothing(DynamicsKitWorkbench._matching_special_point_index(
+            [ns_with_multiplier], distinct_ns))
+
+        # Atlas uses the same existing-branch enrichment pass: it does not rerun recovery,
+        # but it must expose the map-native flip marker that BifurcationKit omits.
+        atlas_normal_form_payload = Dict(
+            "analysisType" => "atlas",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 0.3, "b" => 0.3),
+                "bifurcationParam" => "a", "paramMin" => 0.0, "paramMax" => 0.55,
+                "periods" => [1, 2], "bfSteps" => 64, "bfIterations" => 120, "bfTransient" => 80,
+                "detectMapSpecialPoints" => true, "threaded" => false, "fileCache" => false,
+            ),
+        )
+        atlas_normal_form = DynamicsKitWorkbench._run_workbench_analysis(atlas_normal_form_payload)
+        atlas_specials = DynamicsKitWorkbench._session_payload(atlas_normal_form)["plot"]["currentSnapshot"]["specialPoints"]
+        atlas_pd = only(p for p in atlas_specials if lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map")
+        @test abs(Float64(atlas_pd["param"]) - 0.3675) < 5e-3
+        @test atlas_pd["normalForm"]["criticality"] == "supercritical"
+        @test Set(keys(atlas_normal_form.data["map_special_points"])) ==
+              Set(entry.id for entry in atlas_normal_form.current_snapshot.branches)
+        restored_atlas = DynamicsKitWorkbench._deserialize_workbench_session(
+            DynamicsKitWorkbench._serialize_workbench_session(atlas_normal_form)
+        )
+        restored_atlas_specials = DynamicsKitWorkbench._session_payload(restored_atlas)["plot"]["currentSnapshot"]["specialPoints"]
+        @test count(p -> lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map", restored_atlas_specials) == 1
+
+        positional_atlas = DynamicsKitWorkbench._serialize_workbench_session(
+            atlas_normal_form)
+        positional_atlas_data = Dict{String, Any}(pairs(positional_atlas["data"]))
+        positional_atlas_sets = positional_atlas_data["map_special_points"]
+        positional_atlas_data["map_special_points"] = [
+            positional_atlas_sets[entry.id]
+            for entry in atlas_normal_form.current_snapshot.branches
+        ]
+        positional_atlas["data"] = positional_atlas_data
+        restored_positional_atlas =
+            DynamicsKitWorkbench._deserialize_workbench_session(positional_atlas)
+        @test restored_positional_atlas.data["map_special_points"] isa AbstractVector
+        positional_atlas_specials = DynamicsKitWorkbench._session_payload(
+            restored_positional_atlas)["plot"]["currentSnapshot"]["specialPoints"]
+        @test count(
+            p -> lowercase(String(get(p, "type", ""))) == "pd" &&
+                 String(get(p, "source", "")) == "map",
+            positional_atlas_specials) == 1
+
+        # A failed seed is a candidate-level diagnostic, not a reason to discard every
+        # successful period in a multi-period request.
+        failed_outcome = DynamicsKitWorkbench._discrete_candidate_outcome(
+            () -> error("synthetic PALC failure"),
+            Dict{String, Any}("period" => 10, "skeletonParam" => 1.0, "seedIndex" => 1),
+        )
+        @test isnothing(failed_outcome.branch)
+        @test failed_outcome.failure["message"] == "synthetic PALC failure"
+
+        multi_period_payload = Dict(
+            "analysisType" => "continuation",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "bifurcationParam" => "a", "paramMin" => 0.0, "paramMax" => 1.4,
+                "periods" => [1, 3, 10], "skeletonParams" => [0.6, 1.0, 1.2],
+                "detectMapSpecialPoints" => false, "threaded" => false, "fileCache" => false,
+            ),
+        )
+        multi_period = DynamicsKitWorkbench._run_workbench_analysis(multi_period_payload)
+        multi_diag = multi_period.data["diagnostics"]
+        @test !isempty(multi_period.current_snapshot.branches)
+        @test 1 in multi_diag["resolvedPeriods"]
+        @test 10 in multi_diag["resolvedPeriods"]
+        @test 3 in multi_diag["unresolvedPeriods"]
+        @test any(failure -> failure["period"] == 10, multi_diag["continuationFailures"])
+        @test multi_diag["incomplete"] == true
+        restored_multi = DynamicsKitWorkbench._deserialize_workbench_session(
+            DynamicsKitWorkbench._serialize_workbench_session(multi_period)
+        )
+        @test restored_multi.data["diagnostics"]["unresolvedPeriods"] == multi_diag["unresolvedPeriods"]
     end
 
     @testset "Active progress tail is bounded and run reservation is exclusive" begin

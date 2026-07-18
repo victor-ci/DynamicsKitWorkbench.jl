@@ -25,12 +25,35 @@ export interface BranchTraceSpec {
   [extra: string]: unknown
 }
 
+export interface MapNormalFormSpec {
+  kind?: string
+  coefficientName?: string
+  coefficient?: number | null
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
+export interface SpecialPointSpec {
+  type?: string
+  param?: number
+  period?: number
+  branchId?: string
+  pointIndex?: number
+  source?: string
+  converged?: boolean
+  criticalMultiplier?: number[]
+  normalForm?: MapNormalFormSpec | null
+  [extra: string]: unknown
+}
+
 export interface SnapshotPlotSpec {
   id?: string
   label?: string
   traces?: BranchTraceSpec[]
   traceColumns?: Record<string, Record<string, unknown>> | null
-  specialPoints?: Record<string, unknown>[]
+  specialPoints?: SpecialPointSpec[]
   branches?: Record<string, unknown>[]
   [extra: string]: unknown
 }

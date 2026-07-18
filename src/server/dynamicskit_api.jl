@@ -22,9 +22,9 @@ const _detect_continuous_poincare_period = detect_continuous_poincare_period
 const _bifurcation_map = bifurcation_map_kernel
 const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
 
-# Map-aware PD/fold special-point emission on continued map / Poincaré return-map branches
-# (locates flips the equilibrium-convention detector misses on maps).
+# Map-aware fold/flip/NS special-point emission and normal-form payloads.
 const _map_special_points = map_special_points
+const _serialize_map_normal_form = serialize_map_normal_form
 
 # Result & diagnostics accessors
 const _branch_points = branch_points

@@ -3,7 +3,9 @@ import { useRunStore } from '../../store/run'
 import { branchIsVisible, useBranchViewStore } from '../../store/branch-view'
 import { usePlotControlsStore } from '../../store/plot-controls'
 import { periodColor } from '../../plot/color-utils'
-import type { OverlayPlotSpec, PlotSpec, SnapshotPlotSpec } from '../../plot/types'
+import { normalFormPresentation, specialPointStyle } from '../../plot/special-points'
+import { continuationFailureSummary } from '../../schema/continuation-view'
+import type { OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
 
 interface BranchRow {
@@ -15,6 +17,19 @@ interface BranchRow {
   stableCount: number
   unstableCount: number
   generation: number
+}
+
+interface SpecialPointRow {
+  id: string
+  layer: BranchRow['layer']
+  type: string
+  label: string
+  param: number
+  period: number
+  branchId: string
+  coefficient: string
+  classification: string
+  status: string
 }
 
 function snapshotRows(snapshot: SnapshotPlotSpec | null | undefined, layer: BranchRow['layer']): BranchRow[] {
@@ -34,6 +49,38 @@ function stabilityLabel(row: BranchRow): { label: string; tone: 'ok' | 'bad' | '
   if (row.unstableCount === 0) return { label: 'stable', tone: 'ok' }
   if (row.stableCount === 0) return { label: 'unstable', tone: 'bad' }
   return { label: 'mixed', tone: 'mixed' }
+}
+
+function specialPointRows(
+  snapshot: SnapshotPlotSpec | null | undefined,
+  layer: SpecialPointRow['layer'],
+): SpecialPointRow[] {
+  return (snapshot?.specialPoints ?? [])
+    .map((point: SpecialPointSpec) => {
+      const param = Number(point.param)
+      if (!Number.isFinite(param)) return null
+      const type = String(point.type ?? '')
+      const normal = normalFormPresentation(point.normalForm)
+      const multiplier = Array.isArray(point.criticalMultiplier)
+        ? point.criticalMultiplier.join(':')
+        : ''
+      return {
+        id: `${layer}:${point.branchId ?? ''}:${type}:${param}:${multiplier}`,
+        layer,
+        type,
+        label: specialPointStyle(type).label,
+        param,
+        period: Number(point.period) || 0,
+        branchId: String(point.branchId ?? ''),
+        coefficient: normal?.coefficient ?? '—',
+        classification:
+          normal?.criticality === 'unclassified'
+            ? normal.status
+            : (normal?.criticality ?? '—'),
+        status: normal?.status ?? 'unavailable',
+      }
+    })
+    .filter((row): row is SpecialPointRow => row !== null)
 }
 
 const eyePath = (
@@ -78,6 +125,18 @@ export function BranchesTab() {
       ...((overlay?.previewSnapshot?.branches ?? []) as BranchLike[]),
     ],
     [overlay],
+  )
+  const specialRows = useMemo(
+    () =>
+      [
+        ...specialPointRows(overlay?.currentSnapshot, 'current'),
+        ...specialPointRows(overlay?.previewSnapshot, 'preview'),
+      ].sort((left, right) => left.param - right.param),
+    [overlay],
+  )
+  const failureSummary = useMemo(
+    () => continuationFailureSummary(session?.diagnostics),
+    [session?.diagnostics],
   )
 
   const allPeriods = useMemo(
@@ -128,6 +187,11 @@ export function BranchesTab() {
 
   return (
     <>
+      {failureSummary && (
+        <div className="continuation-warning" role="status">
+          {failureSummary.message}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="btn sm" onClick={() => view.showAll()}>
           Show all
@@ -299,6 +363,47 @@ export function BranchesTab() {
           ? ` · ${view.selectedGenerations.length}/${allGenerations.length} generations shown`
           : ''}
       </span>
+      {specialRows.length > 0 && (
+        <>
+          <span className="micro">Special points</span>
+          <div className="table-scroll" style={{ maxHeight: 240 }}>
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Kind</th>
+                  <th>Parameter</th>
+                  <th>Normal form</th>
+                </tr>
+              </thead>
+              <tbody>
+                {specialRows.slice(0, 80).map((point) => (
+                  <tr
+                    key={point.id}
+                    onMouseEnter={() => point.branchId && view.setHovered(point.branchId)}
+                    onMouseLeave={() => view.setHovered(null)}
+                  >
+                    <td title={`${point.type} · P${point.period}`}>
+                      {point.label}
+                      {hasPreview && point.layer === 'preview' && (
+                        <span className="gen-chip">preview</span>
+                      )}
+                    </td>
+                    <td className="num">{point.param.toPrecision(7)}</td>
+                    <td title={`Normal-form status: ${point.status}`}>
+                      <div>{point.classification}</div>
+                      <div className="num" style={{ whiteSpace: 'nowrap' }}>{point.coefficient}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <span className="set-note num">
+            {specialRows.length} point{specialRows.length === 1 ? '' : 's'}
+            {specialRows.length > 80 ? ' · showing first 80 by parameter' : ''}
+          </span>
+        </>
+      )}
     </>
   )
 }
