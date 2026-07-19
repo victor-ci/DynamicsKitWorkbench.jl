@@ -43,6 +43,7 @@ import {
 } from './period-label-utils'
 import { plotPropertyLabel } from './plot-property-utils'
 import {
+  borderCollisionPresentation,
   normalFormPresentation,
   normalizeSpecialPointTypeKey,
   specialPointDisplayLabel,
@@ -162,7 +163,21 @@ function periodHeatmapTicks(maxPeriod: number, zeroLabel = '0 / chaotic') {
   }
 }
 
-function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey: string, yKey: string) {
+function escapePlotlyText(value: unknown): string {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+export function specialPointTraces(
+  snapshot: SnapshotPlotSpec | null | undefined,
+  xKey: string,
+  yKey: string,
+  mutedColor: string,
+) {
   const points = snapshot?.specialPoints ?? []
   if (!points.length) return []
   const groups = new Map<
@@ -173,7 +188,9 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
       periods: number[]
       hover: string[]
       label: string
-      style: ReturnType<typeof specialPointStyle>
+      symbol: string
+      color: string
+      lineColor: string
     }
   >()
   for (const sp of points) {
@@ -182,21 +199,58 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue
     const type = String(sp.type ?? '')
     const typeKey = normalizeSpecialPointTypeKey(type)
-    const label = specialPointDisplayLabel(type, sp.normalForm)
-    const normalForm = normalFormPresentation(sp.normalForm)
+    const period = Number(sp.period) || 0
+    let label: string
+    let symbol: string
+    let color: string
+    let lineColor: string
+    let hover: string
+    if (typeKey === 'bcb') {
+      // BCB markers are distinct: filled hexagram + scenario color when ok,
+      // open + muted when a non-ok status is reported (never a fabricated
+      // scenario). Hover reports the honest classifier fields only.
+      const bcb = borderCollisionPresentation(sp)
+      label = escapePlotlyText(bcb.label)
+      symbol = bcb.ok ? bcb.symbol : `${bcb.symbol}-open`
+      color = bcb.ok ? bcb.color : mutedColor
+      lineColor = bcb.ok ? '#0b1220' : mutedColor
+      const event = escapePlotlyText(
+        typeof sp.event === 'string' && sp.event ? sp.event : 'border',
+      )
+      const companion = bcb.companion ? '<br>companion cycle present' : ''
+      const inference = bcb.inference ? `<br>${escapePlotlyText(bcb.inference)}` : ''
+      const parameter = Number(sp.param)
+      const parameterText = sp.parameterLocated === false
+        ? 'parameter unavailable'
+        : Number.isFinite(parameter)
+        ? `parameter=${parameter.toFixed(6)}`
+        : `${x.toFixed(5)}, ${y.toFixed(5)}`
+      hover =
+        `${escapePlotlyText(bcb.label)}<br>event ${event} · P${period}<br>${parameterText}` +
+        `<br>${escapePlotlyText(bcb.scenarioLabel)} · status ${escapePlotlyText(bcb.statusLabel)}` +
+        companion +
+        inference
+    } else {
+      const style = specialPointStyle(type)
+      label = specialPointDisplayLabel(type, sp.normalForm)
+      symbol = style.symbol
+      color = style.color
+      lineColor = '#0b1220'
+      const normalForm = normalFormPresentation(sp.normalForm)
+      hover =
+        `${escapePlotlyText(label)}<br>P${period} · ${x.toFixed(5)}, ${y.toFixed(5)}` +
+        (normalForm ? `<br>${escapePlotlyText(normalForm.summary)}` : '')
+    }
     const groupKey = `${typeKey}:${label}`
     let group = groups.get(groupKey)
     if (!group) {
-      group = { x: [], y: [], periods: [], hover: [], label, style: specialPointStyle(type) }
+      group = { x: [], y: [], periods: [], hover: [], label, symbol, color, lineColor }
       groups.set(groupKey, group)
     }
     group.x.push(x)
     group.y.push(y)
-    group.periods.push(Number(sp.period) || 0)
-    group.hover.push(
-      `${label}<br>P${Number(sp.period) || 0} · ${x.toFixed(5)}, ${y.toFixed(5)}` +
-        (normalForm ? `<br>${normalForm.summary}` : ''),
-    )
+    group.periods.push(period)
+    group.hover.push(hover)
   }
   return Array.from(groups.values()).map((group) => ({
     type: 'scattergl',
@@ -207,10 +261,10 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
     customdata: group.periods,
     text: group.hover,
     marker: {
-      symbol: group.style.symbol,
-      color: group.style.color,
+      symbol: group.symbol,
+      color: group.color,
       size: 9,
-      line: { color: '#0b1220', width: 1 },
+      line: { color: group.lineColor, width: 1 },
     },
     hovertemplate: '%{text}<extra></extra>',
     showlegend: true,
@@ -505,7 +559,7 @@ function buildOverlay(
     )
   }
   if (controls.showCurrent && controls.showSpecialPoints) {
-    traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp))
+    traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp, theme.muted))
   }
 
   const layout = baseLayout(spec, session, theme, controls)

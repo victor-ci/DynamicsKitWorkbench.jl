@@ -92,6 +92,117 @@ export function specialPointDisplayLabel(type: unknown, normalForm: unknown): st
   return base
 }
 
+// Border-collision (BCB) presentation. BCB is an automatic branch-attached
+// interpretation for DiscreteMap systems with switching events, not an analysis
+// mode. The local classifier reports one of the Feigin persistence/nonsmooth-fold
+// scenarios (optionally with a companion cycle) — never chaos, robust chaos,
+// period adding, or torus creation — and must surface non-ok statuses honestly.
+const BCB_SYMBOL = 'hexagram'
+
+const BCB_SCENARIO_LABELS: Record<string, string> = {
+  persistence: 'Persistence',
+  nonsmooth_fold: 'Nonsmooth fold',
+  persistence_with_companion_cycle: 'Persistence + companion cycle',
+  nonsmooth_fold_with_companion_cycle: 'Nonsmooth fold + companion cycle',
+  undetermined: 'Undetermined',
+}
+
+// Plot-domain semantic palette (the established hardcoded-color exception in
+// this module, mirroring SPECIAL_POINT_STYLES). Non-ok markers are recolored to
+// the theme muted token by the figure builder.
+const BCB_SCENARIO_COLORS: Record<string, string> = {
+  persistence: '#38bdf8',
+  persistence_with_companion_cycle: '#818cf8',
+  nonsmooth_fold: '#fb7185',
+  nonsmooth_fold_with_companion_cycle: '#f472b6',
+  undetermined: '#94a3b8',
+}
+
+const BCB_STATUS_LABELS: Record<string, string> = {
+  ok: 'ok',
+  unavailable: 'unavailable',
+  degenerate: 'degenerate',
+  noncontinuous: 'noncontinuous',
+  nontransversal: 'nontransversal',
+  multiple_border_phases: 'multiple border phases',
+  invalid: 'invalid',
+}
+
+export interface BorderCollisionPresentation {
+  /** Base Plotly symbol; the figure builder opens it (`-open`) for non-ok. */
+  symbol: string
+  /** Semantic scenario color; the figure builder mutes it for non-ok. */
+  color: string
+  /** Legend/group label — explicit status when the point is not ok. */
+  label: string
+  scenarioKey: string
+  scenarioLabel: string
+  statusKey: string
+  statusLabel: string
+  ok: boolean
+  companion: boolean
+  inference: string
+  summary: string
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/**
+ * Resolve BCB marker/label presentation from a special-point payload item (or a
+ * bare classification). Scenario and status drive a distinct hexagram marker and
+ * concise, honest copy: filled + semantic color when `ok`, open + muted when a
+ * non-ok status is reported. Never infers chaos/robust-chaos/period-adding/torus.
+ */
+export function borderCollisionPresentation(point: unknown): BorderCollisionPresentation {
+  const raw = asRecord(point)
+  const classification = asRecord(raw.classification)
+  const scenarioKey = normalizeSpecialPointTypeKey(raw.scenario ?? classification.scenario)
+  const statusKey =
+    normalizeSpecialPointTypeKey(raw.status ?? classification.status) || 'unavailable'
+  const ok = statusKey === 'ok'
+  const scenarioLabel =
+    BCB_SCENARIO_LABELS[scenarioKey] ?? (scenarioKey ? humanize(scenarioKey) : 'Border collision')
+  const statusLabel = BCB_STATUS_LABELS[statusKey] ?? humanize(statusKey)
+  const companion = classification.companionExists === true || scenarioKey.includes('companion')
+  const inference =
+    typeof classification.inference === 'string' && classification.inference
+      ? classification.inference
+      : ''
+  const color = BCB_SCENARIO_COLORS[scenarioKey] ?? FALLBACK_STYLE.color
+  const companionNote = companion ? ' · companion cycle' : ''
+  const label = ok ? `BCB · ${scenarioLabel}` : `BCB · ${statusLabel}`
+  const summary = ok
+    ? `${scenarioLabel}${companionNote}`
+    : `${scenarioLabel} · ${statusLabel}${companionNote}`
+  return {
+    symbol: BCB_SYMBOL,
+    color,
+    label,
+    scenarioKey,
+    scenarioLabel,
+    statusKey,
+    statusLabel,
+    ok,
+    companion,
+    inference,
+    summary,
+  }
+}
+
+/** Stable list of the recognized BCB scenarios (used by tests and any catalog UI). */
+export function knownBorderCollisionScenarios(): string[] {
+  return Object.keys(BCB_SCENARIO_LABELS)
+}
+
+/** Stable list of the recognized BCB statuses (used by tests and any catalog UI). */
+export function knownBorderCollisionStatuses(): string[] {
+  return Object.keys(BCB_STATUS_LABELS)
+}
+
 /** Stable list of the recognized tags (used by tests and any catalog UI). */
 export function knownSpecialPointTypes(): string[] {
   return Object.keys(SPECIAL_POINT_STYLES);

@@ -502,7 +502,7 @@ export function ViewTab({
             label="Bifurcation points"
             checked={controls.showSpecialPoints}
             onChange={(v) => controls.set({ showSpecialPoints: v })}
-            doc="Fold, period-doubling, and Hopf markers on the current branches, with their legend entries."
+            doc="Fold, period-doubling, Neimark–Sacker/Hopf, and border-collision markers on the current branches, with their legend entries."
           />
           {overlay?.atlas && (
             <>

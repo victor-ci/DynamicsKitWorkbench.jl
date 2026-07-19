@@ -57,3 +57,4 @@ Pure logic gets its own module with a Vitest file under `__tests__/`.
 | Configure orientation note | Shown above schema sections when a derived cert is staged |
 | Map normal forms | Fold/flip/NS coefficients enrich continuation and atlas marker hover plus the Branches table |
 | Partial continuation | Successful periods remain visible; skipped candidates and unresolved periods are reported in Branches |
+| Border-collision bifurcations | Automatic for discrete-map systems with switching events; a distinct hexagram marker + hover (event, period, parameter, Feigin scenario/status, companion cycle, conservative inference) and a bounded "Border collisions" table in Branches; non-ok statuses stay visible as open/muted markers, never implying chaos or robust chaos |

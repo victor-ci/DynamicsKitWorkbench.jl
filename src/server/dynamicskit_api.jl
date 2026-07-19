@@ -26,6 +26,14 @@ const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
 const _map_special_points = map_special_points
 const _serialize_map_normal_form = serialize_map_normal_form
 
+# Border-collision (BCB) interpretation for continuous piecewise-smooth `DiscreteMap` systems with
+# switching events. The server only scans a branch for collisions; the library owns the rigorous
+# classification and its wire format, so the point serializers below are the single source of truth
+# for persistence (never a competing workbench-local format).
+const _border_collision_points = border_collision_points
+const _serialize_border_collision_point = serialize_border_collision_point
+const _deserialize_border_collision_point = deserialize_border_collision_point
+
 # Result & diagnostics accessors
 const _branch_points = branch_points
 const _trim_branch_to_period = trim_branch_to_period

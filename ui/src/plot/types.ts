@@ -35,6 +35,34 @@ export interface MapNormalFormSpec {
   [extra: string]: unknown
 }
 
+/** Curated scalar view of a `BorderCollisionClassification`, shaped by
+ * `_border_collision_classification_view` (src/server/payload.jl). Heavy
+ * matrices/spectra are intentionally dropped server-side. */
+export interface BorderCollisionClassificationSpec {
+  scenario?: string
+  status?: string
+  period?: number
+  generic?: boolean
+  transversal?: boolean
+  continuous?: boolean
+  companionExists?: boolean
+  companionAdmissible?: boolean
+  companionStable?: boolean
+  stableL?: boolean
+  stableR?: boolean
+  persistenceSign?: number
+  companionSign?: number
+  spectralRadiusL?: number
+  spectralRadiusR?: number
+  companionSpectralRadius?: number
+  transversalityMeasure?: number
+  continuityResidual?: number
+  inference?: string
+  convention?: string
+  warnings?: string[]
+  [extra: string]: unknown
+}
+
 export interface SpecialPointSpec {
   type?: string
   param?: number
@@ -45,6 +73,15 @@ export interface SpecialPointSpec {
   converged?: boolean
   criticalMultiplier?: number[]
   normalForm?: MapNormalFormSpec | null
+  /** Border-collision (BCB) fields, present only when `type === 'bcb'`. */
+  event?: string
+  guardComponent?: number
+  collidingPhase?: number
+  itinerary?: number[]
+  scenario?: string
+  status?: string
+  parameterLocated?: boolean
+  classification?: BorderCollisionClassificationSpec | null
   [extra: string]: unknown
 }
 

@@ -1,0 +1,43 @@
+{
+  "id": "border-collision-normal-form",
+  "label": "Border-collision normal form",
+  "description": "1D continuous piecewise-linear map whose fixed point crosses the switching border at mu = 0, giving a generic persistence border-collision bifurcation. Use it to see the workbench's automatic BCB marker and Branches-tab surface.",
+  "sourceFile": "model.jl",
+  "constructorName": "border_collision_normal_form",
+  "parameterDocs": {
+    "mu": "Offset parameter. The single fixed point crosses the border x = 0 as mu passes through zero, producing a persistence border collision there."
+  },
+  "supportedAnalyses": ["continuation", "atlas", "brute_force", "bifurcation_map"],
+  "analysisDefaults": {
+    "analysisParams": { "mu": -0.3 },
+    "bifurcationParam": "mu",
+    "paramMin": -0.5,
+    "paramMax": 0.5,
+    "periods": [1],
+    "skeletonParam": -0.3,
+    "skeletonParams": [-0.3],
+    "searchMin": [-2.0],
+    "searchMax": [2.0],
+    "maxBranchesPerPeriod": 1
+  },
+  "analysisPresets": [
+    {
+      "id": "bcnf-persistence-continuation",
+      "label": "Continuation: persistence collision at mu = 0",
+      "description": "Continue the period-1 fixed point across mu in [-0.5, 0.5]; the automatic BCB marker appears where the fixed point meets the border at mu = 0.",
+      "analysisType": "continuation",
+      "runConfig": {
+        "analysisParams": { "mu": -0.3 },
+        "bifurcationParam": "mu",
+        "paramMin": -0.5,
+        "paramMax": 0.5,
+        "periods": [1],
+        "skeletonParam": -0.3,
+        "skeletonParams": [-0.3],
+        "searchMin": [-2.0],
+        "searchMax": [2.0],
+        "maxBranchesPerPeriod": 1
+      }
+    }
+  ]
+}

@@ -3,7 +3,12 @@ import { useRunStore } from '../../store/run'
 import { branchIsVisible, useBranchViewStore } from '../../store/branch-view'
 import { usePlotControlsStore } from '../../store/plot-controls'
 import { periodColor } from '../../plot/color-utils'
-import { normalFormPresentation, specialPointStyle } from '../../plot/special-points'
+import {
+  borderCollisionPresentation,
+  normalFormPresentation,
+  normalizeSpecialPointTypeKey,
+  specialPointStyle,
+} from '../../plot/special-points'
 import { continuationFailureSummary } from '../../schema/continuation-view'
 import type { OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
@@ -32,6 +37,21 @@ interface SpecialPointRow {
   status: string
 }
 
+interface BorderCollisionRow {
+  id: string
+  layer: BranchRow['layer']
+  event: string
+  period: number
+  param: number
+  parameterLocated: boolean
+  branchId: string
+  scenarioLabel: string
+  statusLabel: string
+  ok: boolean
+  companion: boolean
+  summary: string
+}
+
 function snapshotRows(snapshot: SnapshotPlotSpec | null | undefined, layer: BranchRow['layer']): BranchRow[] {
   return (snapshot?.branches ?? []).map((branch) => ({
     id: String(branch.id ?? ''),
@@ -56,6 +76,9 @@ function specialPointRows(
   layer: SpecialPointRow['layer'],
 ): SpecialPointRow[] {
   return (snapshot?.specialPoints ?? [])
+    // BCB interpretation has its own bounded subsection; keep the normal-form
+    // table to genuine BifurcationKit special points.
+    .filter((point) => normalizeSpecialPointTypeKey(point.type) !== 'bcb')
     .map((point: SpecialPointSpec) => {
       const param = Number(point.param)
       if (!Number.isFinite(param)) return null
@@ -81,6 +104,35 @@ function specialPointRows(
       }
     })
     .filter((row): row is SpecialPointRow => row !== null)
+}
+
+function borderCollisionRows(
+  snapshot: SnapshotPlotSpec | null | undefined,
+  layer: BorderCollisionRow['layer'],
+): BorderCollisionRow[] {
+  return (snapshot?.specialPoints ?? [])
+    .filter((point) => normalizeSpecialPointTypeKey(point.type) === 'bcb')
+    .map((point: SpecialPointSpec, pointIndex) => {
+      const param = Number(point.param)
+      if (!Number.isFinite(param)) return null
+      const bcb = borderCollisionPresentation(point)
+      const event = typeof point.event === 'string' && point.event ? point.event : 'border'
+      return {
+        id: `${layer}:${point.branchId ?? ''}:bcb:${point.pointIndex ?? ''}:${point.guardComponent ?? ''}:${point.collidingPhase ?? ''}:${pointIndex}`,
+        layer,
+        event,
+        period: Number(point.period) || 0,
+        param,
+        parameterLocated: point.parameterLocated !== false,
+        branchId: String(point.branchId ?? ''),
+        scenarioLabel: bcb.scenarioLabel,
+        statusLabel: bcb.statusLabel,
+        ok: bcb.ok,
+        companion: bcb.companion,
+        summary: bcb.summary,
+      }
+    })
+    .filter((row): row is BorderCollisionRow => row !== null)
 }
 
 const eyePath = (
@@ -138,6 +190,14 @@ export function BranchesTab({
       [
         ...specialPointRows(overlay?.currentSnapshot, 'current'),
         ...specialPointRows(overlay?.previewSnapshot, 'preview'),
+      ].sort((left, right) => left.param - right.param),
+    [overlay],
+  )
+  const borderCollisions = useMemo(
+    () =>
+      [
+        ...borderCollisionRows(overlay?.currentSnapshot, 'current'),
+        ...borderCollisionRows(overlay?.previewSnapshot, 'preview'),
       ].sort((left, right) => left.param - right.param),
     [overlay],
   )
@@ -408,6 +468,56 @@ export function BranchesTab({
           <span className="set-note num">
             {specialRows.length} point{specialRows.length === 1 ? '' : 's'}
             {specialRows.length > 80 ? ' · showing first 80 by parameter' : ''}
+          </span>
+        </>
+      )}
+      {borderCollisions.length > 0 && (
+        <>
+          <span className="micro">Border collisions</span>
+          <div className="table-scroll" style={{ maxHeight: 240 }}>
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Event</th>
+                  <th>P</th>
+                  <th>Parameter</th>
+                  <th>Scenario / status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {borderCollisions.slice(0, 80).map((point) => (
+                  <tr
+                    key={point.id}
+                    title={point.summary}
+                    onMouseEnter={() => point.branchId && view.setHovered(point.branchId)}
+                    onMouseLeave={() => view.setHovered(null)}
+                  >
+                    <td>
+                      {point.event}
+                      {point.companion && <span className="gen-chip">companion</span>}
+                      {hasPreview && point.layer === 'preview' && (
+                        <span className="gen-chip">preview</span>
+                      )}
+                    </td>
+                    <td className="num">{point.period}</td>
+                    <td className="num">
+                      {point.parameterLocated ? point.param.toPrecision(7) : '—'}
+                    </td>
+                    <td>
+                      <div>{point.scenarioLabel}</div>
+                      <span className={`stab ${point.ok ? 'ok' : 'mixed'}`}>
+                        <span className="dot" />
+                        {point.statusLabel}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <span className="set-note num">
+            {borderCollisions.length} border collision{borderCollisions.length === 1 ? '' : 's'}
+            {borderCollisions.length > 80 ? ' · showing first 80 by parameter' : ''}
           </span>
         </>
       )}

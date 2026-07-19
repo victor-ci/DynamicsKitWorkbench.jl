@@ -374,6 +374,7 @@ function _serialize_session_data(session::WorkbenchSession)
     if session.analysis_type == "continuation"
         return Dict(
             "map_special_points" => _plain(get(session.data, "map_special_points", Dict{String, Any}())),
+            "border_collision_points" => _plain(get(session.data, "border_collision_points", Dict{String, Any}())),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
     elseif session.analysis_type == "atlas"
@@ -385,6 +386,7 @@ function _serialize_session_data(session::WorkbenchSession)
             "search_max" => copy(session.data["search_max"]),
             "periods" => copy(session.data["periods"]),
             "map_special_points" => _plain(get(session.data, "map_special_points", Dict{String, Any}())),
+            "border_collision_points" => _plain(get(session.data, "border_collision_points", Dict{String, Any}())),
             "coverage_summary" => _plain(session.data["coverage_summary"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", session.data["atlas_result"].diagnostics))
         )
@@ -486,10 +488,51 @@ function _deserialize_map_special_points(raw_sets)
     return mapped
 end
 
+# Border-collision point sets restore by branch identity (a `Dict` keyed by `WorkbenchBranchEntry.id`),
+# mirroring `_deserialize_map_special_points`. Each stored point is round-tripped through the library
+# serializers so restored data is validated/renormalised to the library-owned wire format; a point
+# that fails validation (e.g. persisted before a library field change) keeps its raw wire dict so the
+# payload layer's defensive reads still surface it.
+function _normalize_border_collision_set(branch_set)
+    entries = Dict{String, Any}[]
+    branch_set isa AbstractVector || return entries
+    for sp in branch_set
+        sp isa AbstractDict || continue
+        wire = Dict{String, Any}(String(k) => v for (k, v) in pairs(sp))
+        try
+            push!(entries, _serialize_border_collision_point(_deserialize_border_collision_point(wire)))
+        catch
+            push!(entries, wire)
+        end
+    end
+    return entries
+end
+
+function _deserialize_border_collision_points(raw_sets)
+    raw_sets === nothing && return Dict{String, Any}()
+    if raw_sets isa AbstractDict
+        mapped = Dict{String, Any}()
+        for (branch_id, branch_set) in pairs(raw_sets)
+            mapped[String(branch_id)] = _normalize_border_collision_set(branch_set)
+        end
+        return mapped
+    end
+
+    # Positional fallback, matching the legacy map-special-point shape.
+    mapped = Vector{Dict{String, Any}}[]
+    if raw_sets isa AbstractVector
+        for branch_set in raw_sets
+            push!(mapped, _normalize_border_collision_set(branch_set))
+        end
+    end
+    return mapped
+end
+
 function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:AbstractString, <:Any})
     if analysis_type == "continuation"
         return Dict{String, Any}(
             "map_special_points" => _deserialize_map_special_points(get(data, "map_special_points", nothing)),
+            "border_collision_points" => _deserialize_border_collision_points(get(data, "border_collision_points", nothing)),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
         )
     elseif analysis_type == "atlas"
@@ -503,6 +546,7 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "search_max" => _as_float_vector(get(data, "search_max", Float64[]), Float64[]),
             "periods" => _as_int_vector(get(data, "periods", Int[]), Int[]),
             "map_special_points" => _deserialize_map_special_points(get(data, "map_special_points", nothing)),
+            "border_collision_points" => _deserialize_border_collision_points(get(data, "border_collision_points", nothing)),
             "coverage_summary" => _jsonish_dict(get(data, "coverage_summary", Dict{String, Any}())),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", atlas_result.diagnostics))
         )

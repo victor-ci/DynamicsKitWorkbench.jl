@@ -16,6 +16,7 @@ const ALL_TEST_FILES = [
     "test_workbench_preview.jl",
     "test_workbench_sessions.jl",
     "test_workbench_runner.jl",
+    "test_workbench_bcb.jl",
 ]
 
 const TEST_TARGETS = Dict(
@@ -26,6 +27,7 @@ const TEST_TARGETS = Dict(
         "test_workbench_preview.jl",
         "test_workbench_sessions.jl",
         "test_workbench_runner.jl",
+        "test_workbench_bcb.jl",
     ],
     "workbench-catalog" => ["test_workbench_catalog.jl"],
     "workbench_catalog" => ["test_workbench_catalog.jl"],
@@ -39,6 +41,8 @@ const TEST_TARGETS = Dict(
     "workbench_sessions" => ["test_workbench_sessions.jl"],
     "workbench-runner" => ["test_workbench_runner.jl"],
     "workbench_runner" => ["test_workbench_runner.jl"],
+    "workbench-bcb" => ["test_workbench_bcb.jl"],
+    "workbench_bcb" => ["test_workbench_bcb.jl"],
     "workbench-slow" => ["test_workbench_slow.jl"],
     "workbench_slow" => ["test_workbench_slow.jl"],
 )

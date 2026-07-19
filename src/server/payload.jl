@@ -1221,6 +1221,7 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
         end
     end
     _append_map_special_points!(points, session, snapshot)
+    _append_border_collision_points!(points, session, snapshot)
     return points
 end
 
@@ -1275,6 +1276,117 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
             else
                 merge!(points[duplicate_index], item)
             end
+        end
+    end
+    return points
+end
+
+# Curated scalar view of a serialized `BorderCollisionClassification`. The library's wire dict also
+# carries Jacobians, spectra and raw invariants; the browser only needs the interpreted scalars for
+# hover/table, so heavy matrices and eigenvalue lists are intentionally dropped to keep the payload
+# lean. Non-`:ok` statuses (`:unavailable`, `:degenerate`, `:noncontinuous`, …) are preserved
+# verbatim so the frontend can report them honestly rather than fabricate a scenario.
+function _border_collision_classification_view(classification)
+    classification isa AbstractDict || return nothing
+    view = Dict{String, Any}(
+        "scenario" => _as_string(get(classification, "scenario", "undetermined"), "undetermined"),
+        "status" => _as_string(get(classification, "status", "unavailable"), "unavailable"),
+        "inference" => _as_string(get(classification, "inference", ""), ""),
+        "convention" => _as_string(get(classification, "convention", ""), ""),
+    )
+    haskey(classification, "period") && (view["period"] = _as_int(get(classification, "period", 0), 0))
+    for key in ("generic", "transversal", "continuous",
+                "companionExists", "companionAdmissible", "companionStable",
+                "stableL", "stableR")
+        val = get(classification, key, nothing)
+        val isa Bool && (view[key] = val)
+    end
+    for key in ("persistenceSign", "companionSign")
+        haskey(classification, key) && (view[key] = _as_int(get(classification, key, 0), 0))
+    end
+    for key in ("spectralRadiusL", "spectralRadiusR", "companionSpectralRadius",
+                "transversalityMeasure", "continuityResidual")
+        haskey(classification, key) || continue
+        val = _as_float(get(classification, key, NaN), NaN)
+        isfinite(val) && (view[key] = val)
+    end
+    warnings = get(classification, "warnings", nothing)
+    warnings isa AbstractVector &&
+        (view["warnings"] = String[_as_string(w, "") for w in warnings])
+    return view
+end
+
+# Overlay border-collision points as additional special-point markers of type `bcb`. Like
+# `_append_map_special_points!` these are keyed by branch identity for new results (atlas refinement
+# safe) with a positional-vector fallback for legacy saved sessions. Every returned point — including
+# non-`:ok` classifications the library chose to surface — is emitted so the UI never hides an
+# `:unavailable`/`:degenerate` verdict.
+function _append_border_collision_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    bcb_sets = get(session.data, "border_collision_points", nothing)
+    isnothing(bcb_sets) && return points
+    for (i, entry) in enumerate(snapshot.branches)
+        located = if bcb_sets isa AbstractDict
+            get(bcb_sets, entry.id, nothing)
+        elseif bcb_sets isa AbstractVector
+            i <= length(bcb_sets) ? bcb_sets[i] : nothing
+        else
+            nothing
+        end
+        (located === nothing || isempty(located)) && continue
+        traces = _session_branch_phase_payloads_cached(session, entry)
+        isempty(traces) && continue
+        raw = traces[1]
+        np = length(raw.params)
+        np == 0 && continue
+        sorted_params, sorted_order = _sorted_param_lookup(raw.params)
+        for pt in located
+            pt isa AbstractDict || continue
+            classification = _border_collision_classification_view(get(pt, "classification", nothing))
+            scenario = isnothing(classification) ? "undetermined" : get(classification, "scenario", "undetermined")
+            status = isnothing(classification) ? "unavailable" : get(classification, "status", "unavailable")
+            sp_param = _as_float(get(pt, "param", NaN), NaN)
+            # An `:unavailable`/`:degenerate` point can carry a non-finite locating parameter; anchor
+            # it to the branch start rather than dropping it so the honest verdict still reaches the UI.
+            # `parameterLocated` keeps that display anchor from being misreported as a collision location.
+            best = isfinite(sp_param) ?
+                   _nearest_sorted_param_index(sorted_params, sorted_order, sp_param) : 1
+            parameter_located = isfinite(sp_param)
+            display_param = parameter_located ? sp_param : Float64(raw.params[best])
+            item = Dict{String, Any}(
+                "type" => "bcb",
+                "param" => display_param,
+                "parameterLocated" => parameter_located,
+                "period" => _as_int(get(pt, "period", entry.branch.period), entry.branch.period),
+                "branchId" => entry.id,
+                "pointIndex" => best,
+                "source" => "bcb",
+                "converged" => _as_bool(get(pt, "converged", false), false),
+                "event" => _as_string(get(pt, "eventName", ""), ""),
+                "guardComponent" => _as_int(get(pt, "guardComponent", 1), 1),
+                "collidingPhase" => _as_int(get(pt, "collidingPhase", 0), 0),
+                "scenario" => scenario,
+                "status" => status,
+            )
+            itinerary = get(pt, "itinerary", nothing)
+            itinerary isa AbstractVector &&
+                (item["itinerary"] = Int[_as_int(v, 0) for v in itinerary])
+            isnothing(classification) || (item["classification"] = classification)
+            orbit = get(pt, "orbit", nothing)
+            colliding_phase = item["collidingPhase"]
+            colliding_state = if orbit isa AbstractVector &&
+                                 1 <= colliding_phase <= length(orbit) &&
+                                 orbit[colliding_phase] isa AbstractVector
+                orbit[colliding_phase]
+            else
+                nothing
+            end
+            for (state_index, (label, values)) in enumerate(zip(raw.labels, raw.states))
+                sampled = Float64(values[best])
+                refined = colliding_state isa AbstractVector && state_index <= length(colliding_state) ?
+                          _as_float(colliding_state[state_index], sampled) : sampled
+                item[label] = isfinite(refined) ? refined : sampled
+            end
+            push!(points, item)
         end
     end
     return points

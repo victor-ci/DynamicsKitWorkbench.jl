@@ -753,6 +753,7 @@ function _run_continuation_analysis(sys::DynamicalSystem,
     snapshot = WorkbenchSnapshot(snapshot_id, "Initial continuation", entries, now(), Dict{String, Any}[])
     map_special_points = _continuation_map_special_points(sys, entries, base_params, cont_config, run_config;
         solver=solver, reltol=reltol, abstol=abstol, log=log)
+    border_collision_points = _continuation_border_collision_points(sys, entries, base_params, cont_config; log=log)
     return Dict(
         "cont_config" => cont_config,
         "search_min" => search_min,
@@ -760,6 +761,7 @@ function _run_continuation_analysis(sys::DynamicalSystem,
         "periods" => periods,
         "skeleton_params" => skeleton_params,
         "map_special_points" => map_special_points,
+        "border_collision_points" => border_collision_points,
         "diagnostics" => diagnostics,
     ), snapshot
 end
@@ -838,6 +840,60 @@ function _ensure_map_special_points!(session::WorkbenchSession,
         log=log,
     ))
     session.data["map_special_points"] = sets
+    return sets
+end
+
+# Border-collision (BCB) points keyed by branch identity. Automatic and unconditional for
+# continuous piecewise-smooth `DiscreteMap` systems that declare switching events; every other
+# system (ODEs, smooth maps, maps without guards) yields an empty set so the payload layer emits no
+# BCB markers. There is deliberately no schema/config toggle — BCB is special-point interpretation,
+# not a selectable analysis. The library owns the rigorous classification and its wire format; we
+# persist the serialized points verbatim (single source of truth via `_serialize_border_collision_point`).
+function _continuation_border_collision_points(sys::DynamicalSystem,
+                                               entries::Vector{WorkbenchBranchEntry},
+                                               base_params::Vector{Float64},
+                                               cont_config::ContinuationConfig;
+                                               log::Union{Nothing, Function}=nothing)
+    sets = Dict{String, Any}()
+    (sys isa DiscreteMap && !isempty(switching_events(sys))) || return sets
+    for entry in entries
+        located = Dict{String, Any}[]
+        try
+            points = _border_collision_points(sys, entry.branch, base_params;
+                linked_param_indices=cont_config.linked_param_indices)
+            for pt in points
+                push!(located, _serialize_border_collision_point(pt))
+            end
+        catch err
+            err isa InterruptException && rethrow()
+            !isnothing(log) && log("WARNING: border-collision detection failed for branch $(entry.id): $(sprint(showerror, err))")
+        end
+        sets[entry.id] = located
+    end
+    return sets
+end
+
+function _ensure_border_collision_points!(session::WorkbenchSession,
+                                          entries::Vector{WorkbenchBranchEntry},
+                                          cont_config::ContinuationConfig;
+                                          log::Union{Nothing, Function}=nothing)
+    (session.system isa DiscreteMap && !isempty(switching_events(session.system))) ||
+        return Dict{String, Any}()
+    raw_sets = get(session.data, "border_collision_points", nothing)
+    sets = raw_sets isa AbstractDict ?
+           Dict{String, Any}(String(k) => v for (k, v) in pairs(raw_sets)) :
+           Dict{String, Any}()
+    pending = [entry for entry in entries if !haskey(sets, entry.id)]
+    isempty(pending) && return sets
+
+    merge!(sets, _continuation_border_collision_points(
+        session.system,
+        pending,
+        session.base_params,
+        cont_config;
+        log=log,
+    ))
+    session.data["border_collision_points"] = sets
     return sets
 end
 
@@ -1000,6 +1056,7 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
         log=log,
     )
+    border_collision_points = _continuation_border_collision_points(sys, entries, base_params, cont_config; log=log)
     return Dict(
         "brute_force" => atlas_result.brute_force,
         "atlas_result" => atlas_result,
@@ -1008,6 +1065,7 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         "search_max" => search_max,
         "periods" => periods,
         "map_special_points" => map_special_points,
+        "border_collision_points" => border_collision_points,
         "coverage_summary" => atlas_result.coverage_summary,
         "diagnostics" => atlas_result.diagnostics
     ), snapshot
@@ -2581,6 +2639,7 @@ function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{Strin
         refinement_summary
     )
     _ensure_map_special_points!(session, preview.branches, cont_config; log=log)
+    _ensure_border_collision_points!(session, preview.branches, cont_config; log=log)
     return preview
 end
 
