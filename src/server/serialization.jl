@@ -434,7 +434,20 @@ function _serialize_session_data(session::WorkbenchSession)
     elseif session.analysis_type == "robust_chaos"
         cert = get(session.data, "robust_chaos_certificate", nothing)
         isnothing(cert) && return Dict{String, Any}()
-        return Dict("robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert))
+        evidence = get(session.data, "robust_chaos_evidence", nothing)
+        atlas_snapshot = get(session.data, "robust_chaos_atlas_snapshot", nothing)
+        cont_config = get(session.data, "robust_chaos_cont_config", nothing)
+        payload = Dict{String, Any}(
+            "robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
+        evidence isa RobustChaosEvidence &&
+            (payload["robust_chaos_evidence"] = _serialize_robust_chaos_evidence(evidence))
+        atlas_snapshot isa WorkbenchSnapshot &&
+            (payload["robust_chaos_atlas_snapshot"] = _serialize_snapshot(atlas_snapshot))
+        cont_config isa ContinuationConfig &&
+            (payload["robust_chaos_cont_config"] = _serialize_continuation_config(cont_config))
+        return payload
     end
     return Dict{String, Any}()
 end
@@ -541,7 +554,24 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
         cert_dict = raw_cert isa AbstractDict ? _jsonish_dict(raw_cert) : Dict{String, Any}()
         isempty(cert_dict) && return Dict{String, Any}()
         cert = _deserialize_robust_chaos_certificate(cert_dict)
-        return Dict("robust_chaos_certificate" => cert)
+        result = Dict{String, Any}(
+            "robust_chaos_certificate" => cert,
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+        )
+        raw_evidence = get(data, "robust_chaos_evidence", nothing)
+        if raw_evidence isa AbstractDict
+            evidence = _deserialize_robust_chaos_evidence(_jsonish_dict(raw_evidence))
+            result["robust_chaos_evidence"] = evidence
+            result["robust_chaos_certificate"] = evidence.certificate
+        end
+        raw_snapshot = get(data, "robust_chaos_atlas_snapshot", nothing)
+        raw_snapshot isa AbstractDict &&
+            (result["robust_chaos_atlas_snapshot"] = _deserialize_snapshot(_jsonish_dict(raw_snapshot)))
+        raw_cont_config = get(data, "robust_chaos_cont_config", nothing)
+        raw_cont_config isa AbstractDict &&
+            (result["robust_chaos_cont_config"] =
+                _deserialize_continuation_config(_jsonish_dict(raw_cont_config)))
+        return result
     end
     return Dict{String, Any}()
 end

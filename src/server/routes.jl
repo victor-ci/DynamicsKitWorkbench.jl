@@ -120,6 +120,12 @@ function _api_handler(req::HTTP.Request)
                 _WORKBENCH_SESSIONS[session.id] = session
             end
             return _api_response(Dict("session" => _session_payload(session)))
+        elseif req.method == "GET" && length(parts) == 5 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "evidence"
+            session = _session_from_path(parts)
+            return _api_response(Dict(
+                "session" => _certificate_evidence_session_payload(session, parts[5]),
+            ))
         elseif req.method == "GET" && length(parts) == 3 && parts[1] == "api" && parts[2] == "runs"
             session = _session_from_path(parts)
             return _api_response(Dict("session" => _session_payload(session)))

@@ -111,6 +111,13 @@ export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string
 
 export const getRun = (sessionId: string) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}`)
+export const getCertificateEvidence = (
+  sessionId: string,
+  view: import('./types').CertificateEvidenceView,
+) =>
+  api<{ session: import('./types').SessionPayload }>(
+    `/api/runs/${sessionId}/evidence/${view}`,
+  )
 
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (

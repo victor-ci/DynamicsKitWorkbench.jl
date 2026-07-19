@@ -14,6 +14,10 @@ import {
   stageOrbitsFromPhase,
 } from '../store/derived-actions'
 import { certProvenance, goBackToCertSource } from '../store/cert-nav'
+import {
+  useCertificateEvidenceStore,
+  type CertificateSurfaceView,
+} from '../store/certificate-evidence'
 import { usePlotControlsStore } from '../store/plot-controls'
 import { usePlotViewStore } from '../store/plot-view'
 import { useSliceStore } from '../store/slice'
@@ -28,7 +32,11 @@ import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
 import { HistoryTab } from '../components/inspect/HistoryTab'
 import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
-import type { CertificatePlotPayload, StableWindowEvidence } from '../api/types'
+import type {
+  CertificateEvidenceView,
+  CertificatePlotPayload,
+  StableWindowEvidence,
+} from '../api/types'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
@@ -64,6 +72,12 @@ export function WorkbenchPage() {
   const lastRun = useRunStore((s) => s.lastRun)
 
   const [tab, setTab] = useState<InspectTab>('View')
+  const certificateView = useCertificateEvidenceStore((s) => s.activeView)
+  const certificateEvidenceSessions = useCertificateEvidenceStore((s) => s.sessions)
+  const certificateEvidenceLoading = useCertificateEvidenceStore((s) => s.loadingView)
+  const certificateEvidenceError = useCertificateEvidenceStore((s) => s.error)
+  const syncCertificateEvidence = useCertificateEvidenceStore((s) => s.syncSession)
+  const selectCertificateView = useCertificateEvidenceStore((s) => s.selectView)
   const sliceForwardId = useSliceStore((s) => s.forwardId)
   const sliceForwardLabel = useSliceStore((s) => s.forwardLabel)
   const sliceBusyNav = useSliceStore((s) => s.busyNav)
@@ -125,18 +139,52 @@ export function WorkbenchPage() {
   const certPlot = session?.plot != null && (session.plot as CertificatePlotPayload).kind === 'certificate'
     ? (session.plot as CertificatePlotPayload)
     : null
+  const certificateEvidenceViews = useMemo(
+    () => certPlot?.evidenceViews ?? [],
+    [certPlot],
+  )
+  const activeEvidenceSession =
+    certificateView === 'certificate' ? null : certificateEvidenceSessions[certificateView] ?? null
+  const evidenceViewLabel: Record<CertificateSurfaceView, string> = {
+    certificate: 'Certificate',
+    lyapunov: 'Lyapunov',
+    atlas: 'Atlas',
+    basins: 'Basins',
+  }
+  const evidenceInspectEmptyMessage = certificateView === 'certificate'
+    ? undefined
+    : certificateEvidenceLoading === certificateView
+      ? `Loading stored ${evidenceViewLabel[certificateView].toLowerCase()} evidence…`
+      : `Stored ${evidenceViewLabel[certificateView].toLowerCase()} evidence could not be loaded.`
 
-  const certTelemetry = certPlot != null
+  const certTelemetry = certPlot != null && certificateView === 'certificate'
     ? `verdict: ${certPlot.certificate.overallVerdict} · score: ${formatFiniteNumber(certPlot.certificate.robustnessScore, 3)} · λ+ ${formatFinitePercent(certPlot.certificate.lyapunovPositiveFraction)} · basin ${formatFinitePercent(certPlot.certificate.basinChaoticFraction)}`
     : null
-  const inspectTabs: readonly InspectTab[] = certPlot != null ? ['History'] : INSPECT_TABS
-  const toolbarSubtitle = certPlot != null
+  const inspectTabs: readonly InspectTab[] = certPlot == null
+    ? INSPECT_TABS
+    : certificateView === 'certificate'
+      ? ['History']
+      : certificateView === 'atlas'
+        ? ['View', 'Branches', 'History']
+        : ['View', 'History']
+  const toolbarSubtitle = certPlot != null && certificateView === 'certificate'
     ? `Bounded evidence · [${certPlot.certificate.paramMin.toFixed(4)}, ${certPlot.certificate.paramMax.toFixed(4)}]`
     : plotMeta.subtitle
 
   useEffect(() => {
-    if (certPlot != null && tab !== 'History') setTab('History')
-  }, [certPlot, tab])
+    syncCertificateEvidence(certPlot ? (session?.id ?? null) : null, certificateEvidenceViews)
+  }, [certPlot, session?.id, certificateEvidenceViews, syncCertificateEvidence])
+
+  useEffect(() => {
+    if (certPlot == null) return
+    if (certificateView === 'certificate') {
+      if (tab !== 'History') setTab('History')
+    } else if (!inspectTabs.includes(tab)) {
+      setTab('View')
+    } else if (tab === 'History') {
+      setTab('View')
+    }
+  }, [certPlot, certificateView, inspectTabs, tab])
 
   // Primary picker analyses: hide derived-only. Append current derived analysis
   // when a derived session is active so the picker still shows its value.
@@ -293,7 +341,8 @@ export function WorkbenchPage() {
           </button>
           <span className="plot-title">
             {session
-              ? (titleOverride ?? `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`)
+              ? (titleOverride ??
+                `${analysisLabel(session.analysisType)}${certPlot && certificateView !== 'certificate' ? ` · ${evidenceViewLabel[certificateView]}` : ''} — ${session.systemLabel ?? session.systemKey}`)
               : analysis && system
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}
@@ -308,6 +357,31 @@ export function WorkbenchPage() {
             )
           )}
           <div className="grow" />
+          {certPlot && certificateEvidenceViews.length > 0 && (
+            <div className="certificate-view-switch" role="group" aria-label="Certificate evidence view">
+              {(
+                [
+                  ['certificate', 'Certificate'],
+                  ...certificateEvidenceViews.map((view: CertificateEvidenceView) => [
+                    view,
+                    evidenceViewLabel[view],
+                  ]),
+                ] as [CertificateSurfaceView, string][]
+              ).map(([view, label]) => (
+                <button
+                  type="button"
+                  key={view}
+                  className={'ctx-chip' + (certificateView === view ? ' active' : '')}
+                  aria-pressed={certificateView === view}
+                  disabled={certificateEvidenceLoading != null}
+                  title={view === 'certificate' ? 'View the certificate summary' : `View retained ${label.toLowerCase()} evidence without rerunning`}
+                  onClick={() => void selectCertificateView(view)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {zoomRerunReady && (
             <button
               className="ctx-chip"
@@ -418,14 +492,42 @@ export function WorkbenchPage() {
         <div className="plot-area">
           {session ? (
             certPlot != null ? (
-              <CertificateSurface
-                certificate={certPlot.certificate}
-                onOpenLyapunov={stageLyapunovFromCert}
-                onOpenBasins={stageBasinsFromCert}
-                onExploreWindow={(w: StableWindowEvidence) =>
-                  stageAtlasFromWindow({ paramMin: w.paramMin, paramMax: w.paramMax, period: w.period })
-                }
-              />
+              certificateView === 'certificate' ? (
+                <CertificateSurface
+                  certificate={certPlot.certificate}
+                  onViewLyapunov={certificateEvidenceViews.includes('lyapunov') ? () => void selectCertificateView('lyapunov') : undefined}
+                  onViewAtlas={certificateEvidenceViews.includes('atlas') ? () => void selectCertificateView('atlas') : undefined}
+                  onViewBasins={certificateEvidenceViews.includes('basins') ? () => void selectCertificateView('basins') : undefined}
+                  onRerunLyapunov={stageLyapunovFromCert}
+                  onRerunBasins={stageBasinsFromCert}
+                  onRerunWindow={(w: StableWindowEvidence) =>
+                    stageAtlasFromWindow({ paramMin: w.paramMin, paramMax: w.paramMax, period: w.period })
+                  }
+                />
+              ) : activeEvidenceSession ? (
+                <PlotSurface session={activeEvidenceSession} onMeta={onPlotMeta} />
+              ) : (
+                <div className="empty-state">
+                  <IconPlot />
+                  <span>
+                    <b>
+                      {certificateEvidenceLoading
+                        ? `Loading stored ${evidenceViewLabel[certificateView].toLowerCase()} evidence…`
+                        : `Stored ${evidenceViewLabel[certificateView].toLowerCase()} evidence could not be loaded.`}
+                    </b>
+                  </span>
+                  {certificateEvidenceError && <span>{certificateEvidenceError}</span>}
+                  {!certificateEvidenceLoading && (
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => void selectCertificateView(certificateView)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )
             ) : (
               <PlotSurface session={session} onMeta={onPlotMeta} />
             )
@@ -490,9 +592,15 @@ export function WorkbenchPage() {
           {tab === 'History' ? (
             <HistoryTab />
           ) : tab === 'View' ? (
-            <ViewTab />
+            <ViewTab
+              session={certPlot && certificateView !== 'certificate' ? activeEvidenceSession : undefined}
+              emptyMessage={evidenceInspectEmptyMessage}
+            />
           ) : tab === 'Branches' ? (
-            <BranchesTab />
+            <BranchesTab
+              session={certPlot && certificateView !== 'certificate' ? activeEvidenceSession : undefined}
+              emptyMessage={evidenceInspectEmptyMessage}
+            />
           ) : (
             <RefineTab />
           )}

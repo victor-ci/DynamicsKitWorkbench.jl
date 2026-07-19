@@ -101,8 +101,15 @@ const VIRTUALIZE_THRESHOLD = 120
 const ROW_HEIGHT = 33
 const OVERSCAN = 12
 
-export function BranchesTab() {
-  const session = useRunStore((s) => s.session)
+export function BranchesTab({
+  session: sessionOverride,
+  emptyMessage = 'Run an analysis to see its branches.',
+}: {
+  session?: import('../../api/types').SessionPayload | null
+  emptyMessage?: string
+} = {}) {
+  const storeSession = useRunStore((s) => s.session)
+  const session = sessionOverride === undefined ? storeSession : sessionOverride
   const view = useBranchViewStore()
   const colorBy = usePlotControlsStore((s) => s.colorBy)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -155,7 +162,7 @@ export function BranchesTab() {
   if (!session) {
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Run an analysis to see its branches.</span>
+        <span>{emptyMessage}</span>
       </div>
     )
   }

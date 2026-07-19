@@ -82,5 +82,8 @@ const _codim2_valid_runs = codim2_valid_runs
 
 # Robust-chaos certificate
 const _robust_chaos_certificate = robust_chaos_certificate
+const _robust_chaos_evidence = robust_chaos_evidence
 const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
 const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
+const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
+const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence

@@ -302,7 +302,7 @@ function _matrix_column_values(mat::AbstractMatrix{<:Real}, idx::Int)
     return Float64[mat[:, idx]...]
 end
 
-_matrix_row_payload(mat::AbstractMatrix{<:Real}) = [collect(row) for row in eachrow(mat)]
+_matrix_row_payload(mat::AbstractMatrix) = [collect(row) for row in eachrow(mat)]
 
 function _transposed_matrix_row_payload(value)
     if value isa AbstractMatrix{<:Real}
@@ -1580,6 +1580,149 @@ function _atlas_seed_point_payload(result::AtlasResult)
     return payload
 end
 
+function _lyapunov_diagram_plot_payload(
+    session::WorkbenchSession,
+    result::LyapunovDiagramResult;
+    title::AbstractString="$(session.system_label) — Lyapunov diagram",
+)
+    stable_indices = findall(
+        idx -> !(result.estimation_statuses[idx] == :ok &&
+                 isfinite(result.exponents[idx]) &&
+                 result.exponents[idx] > result.neutral_tolerance),
+        eachindex(result.params),
+    )
+    unstable_indices = findall(
+        idx -> result.estimation_statuses[idx] == :ok &&
+               isfinite(result.exponents[idx]) &&
+               result.exponents[idx] > result.neutral_tolerance,
+        eachindex(result.params),
+    )
+    return Dict(
+        "kind" => "scatter",
+        "layout" => Dict(
+            "xTitle" => String(result.param_name),
+            "yTitle" => "Largest Lyapunov exponent",
+            "title" => String(title),
+        ),
+        "series" => [
+            Dict(
+                "name" => "Non-positive / neutral exponent",
+                "x" => result.params[stable_indices],
+                "y" => result.exponents[stable_indices],
+                "mode" => "markers",
+                "markerColor" => "#60a5fa",
+            ),
+            Dict(
+                "name" => "Positive exponent",
+                "x" => result.params[unstable_indices],
+                "y" => result.exponents[unstable_indices],
+                "mode" => "markers",
+                "markerColor" => "#f87171",
+            ),
+        ],
+        "pointData" => _lyapunov_point_data_payload(result),
+        "availableProperties" => [
+            "param", "exponent", "sampleCount", "classificationCode",
+            "estimationStatusCode", "stabilityCode", "pointIndex",
+        ],
+    )
+end
+
+function _atlas_plot_payload(
+    session::WorkbenchSession,
+    result::AtlasResult,
+    snapshot::Union{Nothing, WorkbenchSnapshot};
+    title::AbstractString="$(session.system_label) — Branch atlas",
+)
+    bf = result.brute_force
+    brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+    return Dict(
+        "kind" => "overlay",
+        "layout" => Dict(
+            "xTitle" => String(bf.param_name),
+            "yTitle" => "x (Poincaré section)",
+            "title" => String(title),
+        ),
+        "bruteForce" => Dict(
+            "x" => copy(bf.params),
+            "y" => copy(bf.points[:, 1]),
+            "pointData" => _point_data_payload(bf.params, bf.points),
+            "availableProperties" => brute_force_properties,
+            "stateLabels" => _state_axis_labels(size(bf.points, 2)),
+        ),
+        "currentSnapshot" => isnothing(snapshot) ? nothing : _snapshot_payload(session, snapshot),
+        "previewSnapshot" => nothing,
+        "atlas" => Dict(
+            "windows" => [_atlas_window_payload(window) for window in result.windows],
+            "gaps" => [_atlas_gap_payload(gap) for gap in result.gaps],
+            "seedPoints" => _atlas_seed_point_payload(result),
+            "coverageSummary" => _plain(result.coverage_summary),
+        ),
+    )
+end
+
+function _robust_chaos_basin_evidence_plot_payload(
+    session::WorkbenchSession,
+    evidence::RobustChaosEvidence,
+)
+    classes = evidence.basin_classifications
+    code_by_class = Dict(
+        :unresolved => 0,
+        :chaotic => 1,
+        :non_chaotic => 2,
+        :periodic => 3,
+    )
+    codes = map(value -> get(code_by_class, value, 0), classes)
+    labels = map(value -> replace(String(value), '_' => ' '), classes)
+    state_labels = _state_axis_labels(session.system.dim)
+    x_label = get(state_labels, evidence.basins.x_index, "x$(evidence.basins.x_index)")
+    y_label = get(state_labels, evidence.basins.y_index, "x$(evidence.basins.y_index)")
+    return Dict(
+        "kind" => "heatmap",
+        "layout" => Dict(
+            "xTitle" => "Initial $x_label",
+            "yTitle" => "Initial $y_label",
+            "title" => "$(session.system_label) — Certificate basin classifications",
+        ),
+        "x" => copy(evidence.basins.x_grid),
+        "y" => copy(evidence.basins.y_grid),
+        "z" => _matrix_row_payload(permutedims(codes)),
+        "cellLabels" => _matrix_row_payload(permutedims(labels)),
+        "categoricalLabels" => ["Unresolved", "Chaotic", "Non-chaotic", "Periodic"],
+        "categoricalColors" => ["#64748b", "#f87171", "#60a5fa", "#a78bfa"],
+        "colorbarTitle" => "Certificate class",
+    )
+end
+
+function _robust_chaos_evidence_plot_payload(
+    session::WorkbenchSession,
+    view::AbstractString,
+)
+    evidence = get(session.data, "robust_chaos_evidence", nothing)
+    evidence isa RobustChaosEvidence || error(
+        "This certificate was saved without retained evidence views; rerun it to inspect the layers.")
+    if view == "lyapunov"
+        return _lyapunov_diagram_plot_payload(
+            session,
+            evidence.lyapunov;
+            title="$(session.system_label) — Certificate Lyapunov evidence",
+        )
+    elseif view == "atlas"
+        snapshot = get(session.data, "robust_chaos_atlas_snapshot", nothing)
+        snapshot isa WorkbenchSnapshot || error(
+            "The retained certificate atlas snapshot is unavailable; rerun the certificate.")
+        return _atlas_plot_payload(
+            session,
+            evidence.atlas,
+            snapshot;
+            title="$(session.system_label) — Certificate atlas evidence",
+        )
+    elseif view == "basins"
+        return _robust_chaos_basin_evidence_plot_payload(session, evidence)
+    end
+    error("Unknown certificate evidence view '$view'. Choose lyapunov, atlas, or basins.")
+end
+
 function _plot_payload(session::WorkbenchSession;
                        omit_current_snapshot::Bool=false,
                        current_family_metadata::Union{Nothing, AbstractDict}=nothing,
@@ -1591,33 +1734,11 @@ function _plot_payload(session::WorkbenchSession;
         _snapshot_payload(session, session.preview_snapshot, preview_family_metadata)
     analysis_type = session.analysis_type
     if analysis_type == "atlas"
-        bf = session.data["brute_force"]
         result = session.data["atlas_result"]
-        brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
-        return Dict(
-            "kind" => "overlay",
-            "layout" => _plot_layout_payload(session),
-            "bruteForce" => Dict(
-                "x" => copy(bf.params),
-                "y" => copy(bf.points[:, 1]),
-                "pointData" => _point_data_payload(bf.params, bf.points),
-                "availableProperties" => brute_force_properties,
-                "stateLabels" => _state_axis_labels(size(bf.points, 2))
-            ),
-            "currentSnapshot" => current_payload,
-            "previewSnapshot" => preview_payload,
-            "atlas" => Dict(
-                "windows" => [_atlas_window_payload(window) for window in result.windows],
-                "gaps" => [_atlas_gap_payload(gap) for gap in result.gaps],
-                "seedPoints" => _atlas_seed_point_payload(result),
-                "coverageSummary" => _plain(result.coverage_summary)
-                # `diagnostics` (per-window/per-gap debug info) is deliberately
-                # omitted from the default API payload — it can run 100–500 kB
-                # on large atlas sessions and the frontend never consumes it.
-                # If a future client needs it, expose via a dedicated endpoint
-                # rather than re-inflating every /api/runs/:id response.
-            )
-        )
+        payload = _atlas_plot_payload(session, result, session.current_snapshot)
+        payload["currentSnapshot"] = current_payload
+        payload["previewSnapshot"] = preview_payload
+        return payload
     elseif analysis_type == "continuation"
         return Dict(
             "kind" => "overlay",
@@ -1637,30 +1758,7 @@ function _plot_payload(session::WorkbenchSession;
         )
     elseif analysis_type == "lyapunov_diagram"
         result = session.data["lyapunov_diagram"]
-        stable_indices = findall(idx -> !(result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance), eachindex(result.params))
-        unstable_indices = findall(idx -> result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance, eachindex(result.params))
-        return Dict(
-            "kind" => "scatter",
-            "layout" => _plot_layout_payload(session),
-            "series" => [
-                Dict(
-                    "name" => "Non-positive / neutral exponent",
-                    "x" => result.params[stable_indices],
-                    "y" => result.exponents[stable_indices],
-                    "mode" => "markers",
-                    "markerColor" => "#60a5fa"
-                ),
-                Dict(
-                    "name" => "Positive exponent",
-                    "x" => result.params[unstable_indices],
-                    "y" => result.exponents[unstable_indices],
-                    "mode" => "markers",
-                    "markerColor" => "#f87171"
-                )
-            ],
-            "pointData" => _lyapunov_point_data_payload(result),
-            "availableProperties" => ["param", "exponent", "sampleCount", "classificationCode", "estimationStatusCode", "stabilityCode", "pointIndex"]
-        )
+        return _lyapunov_diagram_plot_payload(session, result)
     elseif analysis_type == "lyapunov_spectrum"
         return _lyapunov_spectrum_plot_payload(session)
     elseif analysis_type == "collocation"
@@ -1840,7 +1938,9 @@ function _plot_payload(session::WorkbenchSession;
         return Dict(
             "kind" => "certificate",
             "layout" => _plot_layout_payload(session),
-            "certificate" => _serialize_robust_chaos_certificate(cert)
+            "certificate" => _serialize_robust_chaos_certificate(cert),
+            "evidenceViews" => get(session.data, "robust_chaos_evidence", nothing) isa RobustChaosEvidence ?
+                ["lyapunov", "atlas", "basins"] : String[],
         )
     end
 

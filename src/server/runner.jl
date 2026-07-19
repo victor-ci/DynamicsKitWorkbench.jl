@@ -1805,7 +1805,8 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem, base_params::Vector
 end
 
 # Robust-chaos certificate: constructs the three nested configs required by RobustChaosConfig and
-# calls the library kernel. The analysis is render-only — no atlas manual refinement session.
+# calls the library evidence kernel. The analysis is render-only — its retained atlas snapshot is
+# exposed as a read-only evidence view, never as a manual-refinement session.
 # The atlas inside the certificate runs with cache_enabled=false (its intermediate result is not
 # separately cached outside the certificate artifact) and reseed disabled (the brute-force scan that
 # seeds the atlas must match the Lyapunov scan exactly, so we never extend it).
@@ -2115,15 +2116,17 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
     !isnothing(log) && log("Robust-chaos certificate started: param_index=$(param_index), interval=[$(param_min), $(param_max)], lyapunov_steps=$(lyap_cfg.param_steps), atlas_max_period=$(atlas_cfg.max_period), basins_grid=$(basins_cfg.x_steps + 1)x$(basins_cfg.y_steps + 1), basins_bif_param=$(basins_bif_param)")
     started_ns = time_ns()
 
-    cert = if sys isa ContinuousODE
-        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    solver_obj = sys isa ContinuousODE ?
+        _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) :
+        nothing
+    evidence = if sys isa ContinuousODE
         reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
         abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
-        _robust_chaos_certificate(
+        _robust_chaos_evidence(
             sys,
             rc_cfg;
             initial_point=copy(initial_point),
-            solver=solver,
+            solver=solver_obj,
             reltol=reltol,
             abstol=abstol,
             log=log,
@@ -2131,7 +2134,7 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
             atlas_result=supplied_atlas_result,
         )
     else
-        _robust_chaos_certificate(
+        _robust_chaos_evidence(
             sys,
             rc_cfg;
             initial_point=copy(initial_point),
@@ -2140,10 +2143,36 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
             atlas_result=supplied_atlas_result,
         )
     end
+    cert = evidence.certificate
 
     !isnothing(log) && log("Robust-chaos certificate complete: overall_verdict=$(cert.overall_verdict) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
 
-    result_data = Dict{String, Any}("robust_chaos_certificate" => cert)
+    atlas_snapshot_id = string(uuid4())
+    atlas_entries = _atlas_branch_entries_for_snapshot(
+        evidence.atlas,
+        atlas_snapshot_id,
+        cont_config,
+        sys,
+        base_params;
+        solver=solver_obj,
+        reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+        abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+        diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config),
+    )
+    atlas_snapshot = WorkbenchSnapshot(
+        atlas_snapshot_id,
+        "Certificate atlas evidence",
+        atlas_entries,
+        now(),
+        Dict{String, Any}[],
+    )
+
+    result_data = Dict{String, Any}(
+        "robust_chaos_certificate" => cert,
+        "robust_chaos_evidence" => evidence,
+        "robust_chaos_atlas_snapshot" => atlas_snapshot,
+        "robust_chaos_cont_config" => cont_config,
+    )
     if !isempty(source_reuse_info)
         result_data["diagnostics"] = Dict{String, Any}("sourceReuse" => source_reuse_info)
     end

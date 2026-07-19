@@ -95,6 +95,8 @@ export interface SessionPayload {
   plot?: unknown
   currentSnapshot?: Record<string, unknown> | null
   uiState?: Record<string, unknown>
+  evidenceView?: CertificateEvidenceView
+  evidenceSourceSessionId?: string
   [extra: string]: unknown
 }
 
@@ -220,8 +222,11 @@ export interface RobustChaosCertificatePayload {
 }
 
 /** Plot payload produced by the robust_chaos payload handler. */
+export type CertificateEvidenceView = 'lyapunov' | 'atlas' | 'basins'
+
 export interface CertificatePlotPayload {
   kind: 'certificate'
   layout?: Record<string, unknown>
   certificate: RobustChaosCertificatePayload
+  evidenceViews?: CertificateEvidenceView[]
 }

@@ -24,12 +24,15 @@ const MAX_CERT_ITEMS = 40
 type Verdict = 'certified' | 'fragile' | 'inconclusive' | string
 
 export interface CertDrillCallbacks {
-  /** Stage a Lyapunov sweep over the certificate interval. */
-  onOpenLyapunov?: () => void
-  /** Stage a basin map at the representative basin parameter. */
-  onOpenBasins?: () => void
-  /** Stage an atlas run narrowed to a stable-window evidence interval. */
-  onExploreWindow?: (window: StableWindowEvidence) => void
+  onViewLyapunov?: () => void
+  onViewAtlas?: () => void
+  onViewBasins?: () => void
+  /** Stage a fresh Lyapunov sweep over the certificate interval. */
+  onRerunLyapunov?: () => void
+  /** Stage a fresh basin map at the representative basin parameter. */
+  onRerunBasins?: () => void
+  /** Stage a fresh atlas run narrowed to a stable-window evidence interval. */
+  onRerunWindow?: (window: StableWindowEvidence) => void
 }
 
 interface Props extends CertDrillCallbacks {
@@ -107,16 +110,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '15px',
     letterSpacing: '0.02em',
   },
-  grid2: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr',
-    gap: '8px',
-  },
-  grid3: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-    gap: '8px',
-  },
   metric: {
     display: 'flex',
     flexDirection: 'column' as const,
@@ -157,18 +150,12 @@ const styles: Record<string, React.CSSProperties> = {
     fontStyle: 'italic',
     marginTop: '4px',
   },
-  drillRow: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    marginTop: '10px',
-    gap: '6px',
-  },
 }
 
 function VerdictCard({ cert }: { cert: RobustChaosCertificatePayload }) {
   const v = cert.overallVerdict as Verdict
   return (
-    <section style={{ ...styles.card, background: 'var(--surface-2)', borderColor: verdictColor(v) }}>
+    <section className="certificate-card" style={{ ...styles.card, background: 'var(--surface-2)', borderColor: verdictColor(v) }}>
       <div style={styles.cardTitle}>Overall verdict</div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '16px', flexWrap: 'wrap' }}>
         <span
@@ -198,21 +185,23 @@ function VerdictCard({ cert }: { cert: RobustChaosCertificatePayload }) {
 
 function LyapunovCard({
   cert,
-  onOpenLyapunov,
+  onViewLyapunov,
+  onRerunLyapunov,
 }: {
   cert: RobustChaosCertificatePayload
-  onOpenLyapunov?: () => void
+  onViewLyapunov?: () => void
+  onRerunLyapunov?: () => void
 }) {
   const v = cert.lyapunovVerdict as Verdict
   return (
-    <div style={styles.card}>
+    <div className="certificate-card certificate-evidence-card" style={styles.card}>
       <div style={styles.cardTitle}>
         Lyapunov layer{' '}
         <span style={{ color: verdictColor(v), fontWeight: 700, textTransform: 'none' }}>
           — {verdictLabel(v)}
         </span>
       </div>
-      <div style={styles.grid3}>
+      <div className="certificate-metrics">
         <div style={styles.metric}>
           <span style={styles.metricLabel}>Positive fraction</span>
           <span style={styles.metricValue}>{pct(cert.lyapunovPositiveFraction)}</span>
@@ -238,29 +227,42 @@ function LyapunovCard({
           <span style={styles.metricValue}>{cert.lyapunovNPositive}</span>
         </div>
       </div>
-      {onOpenLyapunov && (
-        <div style={styles.drillRow}>
-          <button className="btn sm" onClick={onOpenLyapunov} title="Stage a Lyapunov sweep over the certificate interval">
-            Open Lyapunov sweep
-          </button>
+      {(onViewLyapunov || onRerunLyapunov) && (
+        <div className="certificate-actions">
+          {onViewLyapunov && (
+            <button className="btn sm" onClick={onViewLyapunov} title="View the exact Lyapunov sweep retained by this certificate">
+              View stored sweep
+            </button>
+          )}
+          {onRerunLyapunov && (
+            <button className="btn sm" onClick={onRerunLyapunov} title="Stage a fresh Lyapunov sweep with editable settings">
+              Rerun with adjustments
+            </button>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-function AtlasCard({ cert }: { cert: RobustChaosCertificatePayload }) {
+function AtlasCard({
+  cert,
+  onViewAtlas,
+}: {
+  cert: RobustChaosCertificatePayload
+  onViewAtlas?: () => void
+}) {
   const v = cert.atlasVerdict as Verdict
   const searchedPeriods = cert.atlasSearchedPeriods.join(', ') || '—'
   return (
-    <div style={styles.card}>
+    <div className="certificate-card certificate-evidence-card" style={styles.card}>
       <div style={styles.cardTitle}>
         Atlas layer{' '}
         <span style={{ color: verdictColor(v), fontWeight: 700, textTransform: 'none' }}>
           — {verdictLabel(v)}
         </span>
       </div>
-      <div style={styles.grid3}>
+      <div className="certificate-metrics">
         <div style={styles.metric}>
           <span style={styles.metricLabel}>Searched periods</span>
           <span style={{ ...styles.metricValue, fontSize: '12px' }}>{searchedPeriods}</span>
@@ -298,27 +300,36 @@ function AtlasCard({ cert }: { cert: RobustChaosCertificatePayload }) {
           <span style={styles.metricValue}>{cert.atlasUnresolvedStabilityCount}</span>
         </div>
       </div>
+      {onViewAtlas && (
+        <div className="certificate-actions">
+          <button className="btn sm" onClick={onViewAtlas} title="View the exact continuation atlas retained by this certificate">
+            View stored atlas
+          </button>
+        </div>
+      )}
     </div>
   )
 }
 
 function BasinsCard({
   cert,
-  onOpenBasins,
+  onViewBasins,
+  onRerunBasins,
 }: {
   cert: RobustChaosCertificatePayload
-  onOpenBasins?: () => void
+  onViewBasins?: () => void
+  onRerunBasins?: () => void
 }) {
   const v = cert.basinVerdict as Verdict
   return (
-    <div style={styles.card}>
+    <div className="certificate-card certificate-evidence-card" style={styles.card}>
       <div style={styles.cardTitle}>
         Basins layer{' '}
         <span style={{ color: verdictColor(v), fontWeight: 700, textTransform: 'none' }}>
           — {verdictLabel(v)}
         </span>
       </div>
-      <div style={styles.grid3}>
+      <div className="certificate-metrics">
         <div style={styles.metric}>
           <span style={styles.metricLabel}>Eval parameter</span>
           <span style={styles.metricValue}>{cert.basinParam.toFixed(4)}</span>
@@ -352,11 +363,18 @@ function BasinsCard({
             .join(' · ')}
         </div>
       )}
-      {onOpenBasins && (
-        <div style={styles.drillRow}>
-          <button className="btn sm" onClick={onOpenBasins} title="Stage a basin map at the certificate's representative parameter">
-            Open basin map
-          </button>
+      {(onViewBasins || onRerunBasins) && (
+        <div className="certificate-actions">
+          {onViewBasins && (
+            <button className="btn sm" onClick={onViewBasins} title="View the final per-seed classifications retained by this certificate">
+              View stored classifications
+            </button>
+          )}
+          {onRerunBasins && (
+            <button className="btn sm" onClick={onRerunBasins} title="Stage a fresh basin map with editable settings">
+              Rerun with adjustments
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -365,15 +383,15 @@ function BasinsCard({
 
 function StableWindowsTable({
   windows,
-  onExploreWindow,
+  onRerunWindow,
 }: {
   windows: StableWindowEvidence[]
-  onExploreWindow?: (window: StableWindowEvidence) => void
+  onRerunWindow?: (window: StableWindowEvidence) => void
 }) {
   const shown = windows.slice(0, MAX_STABLE_WINDOWS)
   const omitted = windows.length - shown.length
   return (
-    <div style={styles.card}>
+    <div className="certificate-card" style={styles.card}>
       <div style={styles.cardTitle}>
         Stable windows detected ({windows.length}
         {omitted > 0 ? `, showing first ${MAX_STABLE_WINDOWS}` : ''})
@@ -382,43 +400,43 @@ function StableWindowsTable({
         <div style={styles.note}>No stable windows detected in the searched intervals.</div>
       ) : (
         <>
-          <div style={{ overflowX: 'auto' }}>
-          <table style={styles.table}>
-            <thead>
-              <tr>
-                <th scope="col" style={styles.th}>Branch</th>
-                <th scope="col" style={styles.th}>Window</th>
-                <th scope="col" style={styles.th}>Period</th>
-                <th scope="col" style={styles.th}>Param min</th>
-                <th scope="col" style={styles.th}>Param max</th>
-                <th scope="col" style={styles.th}>Stable samples</th>
-                {onExploreWindow && <th scope="col" style={styles.th}>Action</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((w) => (
-                <tr key={`${w.branchId}-${w.windowId}`}>
-                  <td style={styles.td}>{w.branchId}</td>
-                  <td style={styles.td}>{w.windowId}</td>
-                  <td style={styles.td}>{w.period}</td>
-                  <td style={styles.td}>{w.paramMin.toFixed(5)}</td>
-                  <td style={styles.td}>{w.paramMax.toFixed(5)}</td>
-                  <td style={styles.td}>{w.stableSampleCount}</td>
-                  {onExploreWindow && (
-                    <td style={{ ...styles.td, textAlign: 'right' }}>
-                      <button
-                        className="btn sm"
-                        onClick={() => onExploreWindow(w)}
-                        title={`Stage an atlas run narrowed to [${w.paramMin.toFixed(5)}, ${w.paramMax.toFixed(5)}] period ${w.period}`}
-                      >
-                        Explore
-                      </button>
-                    </td>
-                  )}
+          <div className="certificate-table-scroll">
+            <table style={styles.table}>
+              <thead>
+                <tr>
+                  <th scope="col" style={styles.th}>Branch</th>
+                  <th scope="col" style={styles.th}>Window</th>
+                  <th scope="col" style={styles.th}>Period</th>
+                  <th scope="col" style={styles.th}>Param min</th>
+                  <th scope="col" style={styles.th}>Param max</th>
+                  <th scope="col" style={styles.th}>Stable samples</th>
+                  {onRerunWindow && <th scope="col" style={styles.th}>Action</th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {shown.map((w) => (
+                  <tr key={`${w.branchId}-${w.windowId}`}>
+                    <td style={styles.td}>{w.branchId}</td>
+                    <td style={styles.td}>{w.windowId}</td>
+                    <td style={styles.td}>{w.period}</td>
+                    <td style={styles.td}>{w.paramMin.toFixed(5)}</td>
+                    <td style={styles.td}>{w.paramMax.toFixed(5)}</td>
+                    <td style={styles.td}>{w.stableSampleCount}</td>
+                    {onRerunWindow && (
+                      <td style={{ ...styles.td, textAlign: 'right' }}>
+                        <button
+                          className="btn sm"
+                          onClick={() => onRerunWindow(w)}
+                          title={`Stage a fresh atlas run over [${w.paramMin.toFixed(5)}, ${w.paramMax.toFixed(5)}] period ${w.period}`}
+                        >
+                          Rerun window
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
           {omitted > 0 && (
             <div style={styles.note}>
@@ -440,7 +458,7 @@ function CertificateItemsList({ items }: { items: CertificateItem[] }) {
   const shown = rows.slice(0, MAX_CERT_ITEMS)
   const omitted = rows.length - shown.length
   return (
-    <div style={styles.card}>
+    <div className="certificate-card" style={styles.card}>
       <div style={styles.cardTitle}>
         Certificate audit trail ({items.length} item{items.length !== 1 ? 's' : ''}
         {omitted > 0 ? `, showing first ${MAX_CERT_ITEMS}` : ''})
@@ -449,28 +467,30 @@ function CertificateItemsList({ items }: { items: CertificateItem[] }) {
         <div style={styles.note}>No certificate items.</div>
       ) : (
         <>
-          <table style={styles.table}>
-            <thead>
-              <tr>
-                <th scope="col" style={styles.th}>Verdict</th>
-                <th scope="col" style={styles.th}>Layer</th>
-                <th scope="col" style={styles.th}>Metrics</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((item) => (
-                <tr key={item.layer}>
-                  <td style={{ ...styles.td, color: verdictColor(item.verdict), fontWeight: 700 }}>
-                    {verdictLabel(item.verdict)}
-                  </td>
-                  <td style={styles.td}>{item.layer}</td>
-                  <td style={{ ...styles.td, color: 'var(--ink-2)' }}>
-                    {item.detail}
-                  </td>
+          <div className="certificate-table-scroll">
+            <table className="certificate-audit-table" style={styles.table}>
+              <thead>
+                <tr>
+                  <th scope="col" style={styles.th}>Verdict</th>
+                  <th scope="col" style={styles.th}>Layer</th>
+                  <th scope="col" style={styles.th}>Metrics</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {shown.map((item) => (
+                  <tr key={item.layer}>
+                    <td style={{ ...styles.td, color: verdictColor(item.verdict), fontWeight: 700 }}>
+                      {verdictLabel(item.verdict)}
+                    </td>
+                    <td style={styles.td}>{item.layer}</td>
+                    <td style={{ ...styles.td, color: 'var(--ink-2)' }}>
+                      {item.detail}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {omitted > 0 && (
             <div style={styles.note}>
               {omitted} additional item{omitted !== 1 ? 's' : ''} omitted from display.
@@ -484,16 +504,32 @@ function CertificateItemsList({ items }: { items: CertificateItem[] }) {
 
 // --- main export -----------------------------------------------------------
 
-export function CertificateSurface({ certificate, onOpenLyapunov, onOpenBasins, onExploreWindow }: Props) {
+export function CertificateSurface({
+  certificate,
+  onViewLyapunov,
+  onViewAtlas,
+  onViewBasins,
+  onRerunLyapunov,
+  onRerunBasins,
+  onRerunWindow,
+}: Props) {
   return (
     <div className="certificate-surface mono num" style={styles.surface}>
       <VerdictCard cert={certificate} />
-      <div style={styles.grid3}>
-        <LyapunovCard cert={certificate} onOpenLyapunov={onOpenLyapunov} />
-        <AtlasCard cert={certificate} />
-        <BasinsCard cert={certificate} onOpenBasins={onOpenBasins} />
+      <div className="certificate-layer-grid">
+        <LyapunovCard
+          cert={certificate}
+          onViewLyapunov={onViewLyapunov}
+          onRerunLyapunov={onRerunLyapunov}
+        />
+        <AtlasCard cert={certificate} onViewAtlas={onViewAtlas} />
+        <BasinsCard
+          cert={certificate}
+          onViewBasins={onViewBasins}
+          onRerunBasins={onRerunBasins}
+        />
       </div>
-      <StableWindowsTable windows={certificate.stableEvidence} onExploreWindow={onExploreWindow} />
+      <StableWindowsTable windows={certificate.stableEvidence} onRerunWindow={onRerunWindow} />
       <CertificateItemsList items={certificate.certificateItems} />
     </div>
   )

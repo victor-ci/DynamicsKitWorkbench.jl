@@ -26,6 +26,7 @@ import {
 import type { SelectionBoundsLike } from './selection-utils'
 import { forEachSampledIndex } from './decimation'
 import {
+  branchColorPalette,
   categoricalColor,
   createPaletteRegistry,
   periodColor,
@@ -746,12 +747,92 @@ export function lyapunovDisplayFromControls(
   return { colorMin, colorMax, maskXBelow: controls.lyapunovMaskXBelow }
 }
 
+function categoricalColorscale(colors: string[]): [number, string][] {
+  if (colors.length <= 1) return [[0, colors[0] ?? '#64748b'], [1, colors[0] ?? '#64748b']]
+  const stops: [number, string][] = []
+  for (let index = 0; index < colors.length; index += 1) {
+    const lower = index / colors.length
+    const upper = (index + 1) / colors.length
+    stops.push([lower, colors[index]], [upper, colors[index]])
+  }
+  return stops
+}
+
+function completeCategoricalColors(labels: string[], colors: string[]): string[] {
+  return labels.map((_, index) => {
+    const configured = colors[index]?.trim()
+    return configured || branchColorPalette[index % branchColorPalette.length]
+  })
+}
+
+function categoricalCellLabels(
+  z: (number | null)[][],
+  labels: string[],
+  configured?: string[][],
+): string[][] {
+  const shapeMatches =
+    configured?.length === z.length &&
+    configured.every((row, index) => row.length === z[index].length)
+  if (configured && shapeMatches) return configured
+  return z.map((row) =>
+    row.map((value) => {
+      if (typeof value === 'number' && Number.isInteger(value) && labels[value] != null) {
+        return labels[value]
+      }
+      return value == null ? 'Unresolved' : String(value)
+    }),
+  )
+}
+
+function buildCategoricalHeatmap(
+  spec: HeatmapPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
+  const labels = spec.categoricalLabels ?? []
+  const colors = completeCategoricalColors(labels, spec.categoricalColors ?? [])
+  const z = spec.z ?? []
+  const cellLabels = categoricalCellLabels(z, labels, spec.cellLabels)
+  const rows = spec.z?.length ?? 0
+  const cols = spec.z?.[0]?.length ?? 0
+  const traces: Record<string, unknown>[] = [
+    {
+      type: 'heatmap',
+      zsmooth: false,
+      x: spec.x,
+      y: spec.y,
+      z,
+      text: cellLabels,
+      zmin: -0.5,
+      zmax: Math.max(0.5, labels.length - 0.5),
+      colorscale: categoricalColorscale(colors),
+      colorbar: {
+        title: { text: spec.colorbarTitle ?? '' },
+        tickvals: labels.map((_, index) => index),
+        ticktext: labels,
+        tickfont: { color: theme.font },
+      },
+      hovertemplate: '%{x:.5g}, %{y:.5g}<br>%{text}<extra></extra>',
+    },
+  ]
+  return {
+    traces,
+    layout: baseLayout(spec, session, theme, controls),
+    subtitle: 'Final per-seed certificate classifications',
+    telemetry: `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} classified seeds`,
+  }
+}
+
 function buildHeatmap(
   spec: HeatmapPlotSpec,
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
 ): PlotFigure {
+  if ((spec.categoricalLabels?.length ?? 0) > 0) {
+    return buildCategoricalHeatmap(spec, session, theme, controls)
+  }
   // The Lyapunov field's z IS the exponent grid, so 'auto' resolves to the
   // diverging Lyapunov view there; other heatmaps default to the period view.
   const requestedView =

@@ -52,7 +52,7 @@ Pure logic gets its own module with a Vitest file under `__tests__/`.
 | Feature | Status |
 |---|---|
 | Robust-chaos certificate | Derived-only; staged from completed 1D sessions via "✓ Certify this region" chip |
-| Certificate drill-downs | Open Lyapunov sweep, Open basin map, Explore per stable window |
+| Certificate evidence views | Instant Certificate/Lyapunov/Atlas/Basins switching over retained evidence; reruns stay explicit |
 | Certificate source navigation | "◂ Back to \<source\>" chip when provenance is present |
 | Configure orientation note | Shown above schema sections when a derived cert is staged |
 | Map normal forms | Fold/flip/NS coefficients enrich continuation and atlas marker hover plus the Branches table |

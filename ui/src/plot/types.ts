@@ -143,6 +143,10 @@ export interface HeatmapPlotSpec {
   colorbarTitle?: string
   maxPeriod?: number
   zeroLabel?: string
+  /** Optional categorical mode used by certificate basin evidence. */
+  categoricalLabels?: string[]
+  categoricalColors?: string[]
+  cellLabels?: string[][]
   lyapunovLayer?: {
     z: (number | null)[][]
     neutralTolerance?: number

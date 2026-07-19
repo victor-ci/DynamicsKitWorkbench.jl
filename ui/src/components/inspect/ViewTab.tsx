@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getSessions } from '../../api/client'
-import type { SessionListItem } from '../../api/types'
+import type { SessionListItem, SessionPayload } from '../../api/types'
 import { canOverlayReference } from '../../plot/overlay-reference'
 import { useCatalogStore } from '../../store/catalog'
 import { useReferenceStore } from '../../store/reference'
@@ -377,15 +377,22 @@ function LyapunovDisplayControls({ heatmap, analysisType }: { heatmap: HeatmapPl
   )
 }
 
-export function ViewTab() {
-  const session = useRunStore((s) => s.session)
+export function ViewTab({
+  session: sessionOverride,
+  emptyMessage = 'Run an analysis to unlock plot controls.',
+}: {
+  session?: SessionPayload | null
+  emptyMessage?: string
+} = {}) {
+  const storeSession = useRunStore((s) => s.session)
+  const session = sessionOverride === undefined ? storeSession : sessionOverride
   const controls = usePlotControlsStore()
   const setExportOpen = useUiStore((s) => s.setExportOpen)
 
   if (!session) {
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Run an analysis to unlock plot controls.</span>
+        <span>{emptyMessage}</span>
       </div>
     )
   }

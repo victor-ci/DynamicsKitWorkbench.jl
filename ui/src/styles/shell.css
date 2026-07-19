@@ -843,12 +843,107 @@ textarea.invalid {
   color: var(--crit);
   border-color: var(--crit);
 }
+.certificate-view-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.certificate-view-switch .ctx-chip {
+  border-style: solid;
+}
+.certificate-view-switch .ctx-chip.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
 .plot-area {
   flex: 1;
   min-height: 0;
   position: relative;
   display: grid;
   place-items: center;
+}
+.certificate-surface {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.certificate-layer-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  align-items: stretch;
+}
+.certificate-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.certificate-evidence-card {
+  display: flex;
+  flex-direction: column;
+}
+.certificate-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 8px;
+}
+.certificate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+.certificate-evidence-card .certificate-actions {
+  margin-top: auto;
+  padding-top: 10px;
+}
+.certificate-actions .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-h);
+  padding-block: 4px;
+  white-space: normal;
+  text-align: center;
+}
+.certificate-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-gutter: stable;
+}
+.certificate-audit-table {
+  table-layout: fixed;
+}
+.certificate-audit-table th:nth-child(1) {
+  width: 72px;
+}
+.certificate-audit-table th:nth-child(2) {
+  width: 84px;
+}
+.certificate-audit-table td {
+  overflow-wrap: anywhere;
+}
+@container (min-width: 568px) {
+  .certificate-layer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .certificate-layer-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 920px) {
+  .certificate-layer-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .certificate-layer-grid > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
 }
 .plot-host {
   position: absolute;

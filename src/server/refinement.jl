@@ -36,6 +36,51 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
     )
 end
 
+function _certificate_evidence_session_payload(
+    session::WorkbenchSession,
+    view::AbstractString,
+)
+    session.analysis_type == "robust_chaos" || error(
+        "Evidence views are available only for robust-chaos certificate sessions.")
+    analysis_type = get(
+        Dict("lyapunov" => "lyapunov_diagram", "atlas" => "atlas", "basins" => "basins"),
+        String(view),
+        nothing,
+    )
+    isnothing(analysis_type) && error(
+        "Unknown certificate evidence view '$view'. Choose lyapunov, atlas, or basins.")
+
+    payload = _session_payload(session)
+    payload["id"] = "$(session.id):evidence:$(view)"
+    payload["analysisType"] = analysis_type
+    payload["plot"] = _robust_chaos_evidence_plot_payload(session, view)
+    payload["supportsRefinement"] = false
+    payload["evidenceView"] = String(view)
+    payload["evidenceSourceSessionId"] = session.id
+
+    snapshot = view == "atlas" ?
+        get(session.data, "robust_chaos_atlas_snapshot", nothing) :
+        nothing
+    payload["currentSnapshot"] = snapshot isa WorkbenchSnapshot ?
+        _snapshot_metadata_payload(session, snapshot) :
+        nothing
+    payload["previewSnapshot"] = nothing
+    payload["history"] = Any[]
+    payload["historyLength"] = 0
+
+    evidence = get(session.data, "robust_chaos_evidence", nothing)
+    if view == "atlas" && evidence isa RobustChaosEvidence
+        payload["atlasCoverageSummary"] = _plain(evidence.atlas.coverage_summary)
+        payload["atlasGapCount"] = length(evidence.atlas.gaps)
+        payload["atlasWindowCount"] = length(evidence.atlas.windows)
+    else
+        payload["atlasCoverageSummary"] = nothing
+        payload["atlasGapCount"] = nothing
+        payload["atlasWindowCount"] = nothing
+    end
+    return payload
+end
+
 _session_total_runtime_ms(session::WorkbenchSession) = session.analysis_runtime_ms + session.preview_runtime_ms
 
 function _record_preview_runtime!(session::WorkbenchSession, runtime_ms::Real)

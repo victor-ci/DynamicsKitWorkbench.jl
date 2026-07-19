@@ -352,11 +352,18 @@ with_temp_workbench_dirs() do _paths
         rc_session = DynamicsKitWorkbench._run_workbench_analysis(rc_payload)
         @test rc_session.analysis_type == "robust_chaos"
         @test haskey(rc_session.data, "robust_chaos_certificate")
+        @test haskey(rc_session.data, "robust_chaos_evidence")
+        @test haskey(rc_session.data, "robust_chaos_atlas_snapshot")
         cert = rc_session.data["robust_chaos_certificate"]
         @test cert isa DynamicsKit.RobustChaosCertificate
+        evidence = rc_session.data["robust_chaos_evidence"]
+        @test evidence isa DynamicsKit.RobustChaosEvidence
+        @test evidence.certificate === cert
+        @test size(evidence.basin_classifications) == size(evidence.basins.periodicity)
 
         payload = DynamicsKitWorkbench._session_payload(rc_session)
         @test payload["plot"]["kind"] == "certificate"
+        @test payload["plot"]["evidenceViews"] == ["lyapunov", "atlas", "basins"]
         @test haskey(payload["plot"], "certificate")
         wire = payload["plot"]["certificate"]
         @test haskey(wire, "overallVerdict")
@@ -373,6 +380,56 @@ with_temp_workbench_dirs() do _paths
             wire["stableEvidence"]
         )
 
+        lyapunov_view = DynamicsKitWorkbench._certificate_evidence_session_payload(
+            rc_session,
+            "lyapunov",
+        )
+        @test lyapunov_view["analysisType"] == "lyapunov_diagram"
+        @test lyapunov_view["plot"]["kind"] == "scatter"
+        @test lyapunov_view["evidenceSourceSessionId"] == rc_session.id
+
+        atlas_view = DynamicsKitWorkbench._certificate_evidence_session_payload(
+            rc_session,
+            "atlas",
+        )
+        @test atlas_view["analysisType"] == "atlas"
+        @test atlas_view["plot"]["kind"] == "overlay"
+        @test !isnothing(atlas_view["plot"]["currentSnapshot"])
+        @test atlas_view["supportsRefinement"] == false
+
+        basins_view = DynamicsKitWorkbench._certificate_evidence_session_payload(
+            rc_session,
+            "basins",
+        )
+        @test basins_view["analysisType"] == "basins"
+        @test basins_view["plot"]["kind"] == "heatmap"
+        @test basins_view["plot"]["categoricalLabels"] ==
+              ["Unresolved", "Chaotic", "Non-chaotic", "Periodic"]
+        @test length(basins_view["plot"]["z"]) == size(evidence.basin_classifications, 2)
+        @test length(first(basins_view["plot"]["z"])) ==
+              size(evidence.basin_classifications, 1)
+        @test length(basins_view["plot"]["cellLabels"]) ==
+              size(evidence.basin_classifications, 2)
+        @test first(first(basins_view["plot"]["cellLabels"])) isa AbstractString
+        @test_throws ErrorException DynamicsKitWorkbench._certificate_evidence_session_payload(
+            rc_session,
+            "unknown",
+        )
+
+        lock(DynamicsKitWorkbench._WORKBENCH_LOCK) do
+            DynamicsKitWorkbench._WORKBENCH_SESSIONS[rc_session.id] = rc_session
+        end
+        evidence_req = DynamicsKitWorkbench.HTTP.Request(
+            "GET",
+            "/api/runs/$(rc_session.id)/evidence/basins",
+        )
+        evidence_resp = DynamicsKitWorkbench._api_handler(evidence_req)
+        @test evidence_resp.status == 200
+        evidence_body = DynamicsKitWorkbench._plain(
+            JSON3.read(String(evidence_resp.body)),
+        )
+        @test evidence_body["session"]["plot"]["kind"] == "heatmap"
+
         # Session file roundtrip.
         session_path = joinpath(_paths.root, "rc-session.jld2")
         DynamicsKitWorkbench._save_workbench_session(rc_session, session_path)
@@ -381,14 +438,34 @@ with_temp_workbench_dirs() do _paths
         loaded = DynamicsKitWorkbench._load_workbench_session(session_path)
         @test loaded.analysis_type == "robust_chaos"
         @test haskey(loaded.data, "robust_chaos_certificate")
+        @test haskey(loaded.data, "robust_chaos_evidence")
+        @test haskey(loaded.data, "robust_chaos_atlas_snapshot")
         loaded_cert = loaded.data["robust_chaos_certificate"]
+        loaded_evidence = loaded.data["robust_chaos_evidence"]
         @test loaded_cert isa DynamicsKit.RobustChaosCertificate
+        @test loaded_evidence isa DynamicsKit.RobustChaosEvidence
         @test loaded_cert.overall_verdict == cert.overall_verdict
         @test loaded_cert.robustness_score ≈ cert.robustness_score atol=1e-10
         @test loaded_cert.lyapunov_n_total == cert.lyapunov_n_total
+        @test loaded_evidence.lyapunov.params == evidence.lyapunov.params
+        @test loaded_evidence.atlas.coverage_summary == evidence.atlas.coverage_summary
+        @test loaded_evidence.basins.periodicity == evidence.basins.periodicity
+        @test loaded_evidence.basin_classifications == evidence.basin_classifications
 
         loaded_payload = DynamicsKitWorkbench._session_payload(loaded)
         @test loaded_payload["plot"]["kind"] == "certificate"
+        @test loaded_payload["plot"]["evidenceViews"] == ["lyapunov", "atlas", "basins"]
+
+        legacy_data = Dict(
+            "robust_chaos_certificate" =>
+                DynamicsKit.serialize_robust_chaos_certificate(cert),
+        )
+        legacy_restored = DynamicsKitWorkbench._deserialize_session_data(
+            "robust_chaos",
+            legacy_data,
+        )
+        @test haskey(legacy_restored, "robust_chaos_certificate")
+        @test !haskey(legacy_restored, "robust_chaos_evidence")
     end
 
     @testset "Robust-chaos source-result reuse — atlas layer" begin
