@@ -148,11 +148,6 @@ function ReferenceControl() {
           )}
         </select>
       </div>
-      {reference.session && (
-        <span className="set-note">
-          “{reference.label}” renders behind the plot at low opacity{reference.busy ? ' (loading…)' : ''}.
-        </span>
-      )}
     </>
   )
 }
@@ -425,12 +420,10 @@ function RegimeMarginControls({ session }: { session: SessionPayload }) {
 
   return (
     <>
-      <span className="micro">Regime-boundary margins</span>
-      <p className="set-note">
-        Cell-centre distance to the nearest classified-regime boundary. Computed on demand
-        from this map (no new run, no cache). Unknown cells are blank; ∞ means no boundary
-        along that line; edge-censored cells are lower bounds (≥).
-      </p>
+      <span className="micro">
+        Regime-boundary margins
+        <DocDot doc="Cell-centre distance to the nearest classified-regime boundary. Computed on demand from this map with no new run or cache entry. Unknown cells are blank; ∞ means no boundary along that line; edge-censored cells are lower bounds (≥)." />
+      </span>
       <div className="field">
         <label>Mode</label>
         <div className="chip-row">
@@ -535,7 +528,10 @@ export function ViewTab({
     <>
       {isToleranceMap && (
         <>
-          <span className="micro">Tolerance layer</span>
+          <span className="micro">
+            Tolerance layer
+            <DocDot doc="Finite classified-map surrogate estimate using Monte-Carlo nearest-cell lookup, not model reruns. Unknown and out-of-domain remain distinct layers." />
+          </span>
           <div className="field">
             <label htmlFor="toleranceLayer">Layer</label>
             <select
@@ -553,10 +549,6 @@ export function ViewTab({
               ))}
             </select>
           </div>
-          <p className="set-note">
-            Finite classified-map surrogate estimate (Monte-Carlo nearest-cell lookup) — not
-            model reruns. Unknown and out-of-domain are distinct layers.
-          </p>
         </>
       )}
       {isBifurcationMap && <RegimeMarginControls session={session} />}

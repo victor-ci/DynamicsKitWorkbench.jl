@@ -13,6 +13,7 @@ import {
 } from '../../plot/slice-utils'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
+import { DocDot } from '../configure/OptionField'
 
 /** Drill a 2D map down to a 1D analysis: hold one axis fixed, sweep the
  * other, and hand off to brute force / continuation / atlas with the map's
@@ -69,9 +70,10 @@ export function SliceTab() {
       </div>
 
       <div className="field">
-        <label htmlFor="sliceFixed">
-          Fix {fixedParam || 'parameter'} at
-        </label>
+        <div className="field-label">
+          <label htmlFor="sliceFixed">Fix {fixedParam || 'parameter'} at</label>
+          <DocDot doc="Click anywhere on the map to place the slice, or type a value. The dashed guide shows where it cuts." />
+        </div>
         <DraftInput
           id="sliceFixed"
           placeholder="click the map"
@@ -88,12 +90,7 @@ export function SliceTab() {
           }}
         />
       </div>
-      {slice.fixedValue === null ? (
-        <span className="set-note">
-          Click anywhere on the map to place the slice, or type a value. The dashed guide shows
-          where it cuts.
-        </span>
-      ) : extrapolated ? (
+      {slice.fixedValue !== null && extrapolated ? (
         <span className="set-note" style={{ color: 'var(--accent)' }}>
           {fixedParam} = {slice.fixedValue.toPrecision(4)} lies outside the mapped range [
           {fixedLo.toPrecision(4)}, {fixedHi.toPrecision(4)}] — the slice extrapolates.
@@ -156,6 +153,10 @@ export function SliceTab() {
         </select>
       </div>
 
+      <span className="micro">
+        Run or stage
+        <DocDot doc={`The map's parameter values carry over, ${fixedParam || 'the fixed parameter'} is pinned, and the finished run gets a back-to-map chip. Stage only fills Configure so options can be adjusted before running.`} />
+      </span>
       <button
         className="btn primary"
         disabled={slice.fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
@@ -173,11 +174,6 @@ export function SliceTab() {
       >
         Stage only
       </button>
-      <span className="set-note">
-        The map&rsquo;s parameter values carry over, {fixedParam || 'the fixed parameter'} is
-        pinned, and the finished run gets a &ldquo;back to map&rdquo; chip in the toolbar. Stage
-        only fills the Configure panel so you can tweak options before running.
-      </span>
     </>
   )
 }

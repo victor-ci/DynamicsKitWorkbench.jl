@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { analysisCapabilities, analysisLabel, primaryAnalysesForSystem, useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
 import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
@@ -32,11 +32,19 @@ import { useUiStore } from '../store/ui'
 import { SidePanel } from '../components/SidePanel'
 import { ConfigureSections } from '../components/configure/ConfigureSections'
 import { formatFiniteNumber, formatFinitePercent } from '../schema/certificate-view'
+import {
+  fallbackInspectTab,
+  resolveInspectTabs,
+  resolveInspectTabTransition,
+  type CertificateInspectView,
+  type InspectTab,
+} from '../schema/inspect-tabs'
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
 import { CertificateSurface } from '../components/CertificateSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
+import { SliceTab } from '../components/inspect/SliceTab'
 import { HistoryTab } from '../components/inspect/HistoryTab'
 import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../components/Icons'
 import type {
@@ -47,9 +55,6 @@ import type {
   ToleranceMapPlotPayload,
 } from '../api/types'
 import { aggregateCounts } from '../plot/reachability-census'
-
-const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
-type InspectTab = (typeof INSPECT_TABS)[number]
 
 export function WorkbenchPage() {
   const { leftCollapsed, rightCollapsed, toggleLeft, toggleRight } = useUiStore()
@@ -82,6 +87,7 @@ export function WorkbenchPage() {
   const lastRun = useRunStore((s) => s.lastRun)
 
   const [tab, setTab] = useState<InspectTab>('View')
+  const previousCertificateView = useRef<CertificateInspectView | null>(null)
   const certificateView = useCertificateEvidenceStore((s) => s.activeView)
   const certificateEvidenceSessions = useCertificateEvidenceStore((s) => s.sessions)
   const certificateEvidenceLoading = useCertificateEvidenceStore((s) => s.loadingView)
@@ -93,7 +99,8 @@ export function WorkbenchPage() {
   const sliceBusyNav = useSliceStore((s) => s.busyNav)
   const goBackToMap = useSliceStore((s) => s.goBackToMap)
   const goForwardToSlice = useSliceStore((s) => s.goForwardToSlice)
-  const sessionSupportsSlice = !!analysisCapabilities(session?.analysisType)?.supportsSlice
+  const sessionCapabilities = analysisCapabilities(session?.analysisType)
+  const sessionSupportsSlice = !!sessionCapabilities?.supportsSlice
   const viewX = usePlotViewStore((s) => s.x)
   const viewY = usePlotViewStore((s) => s.y)
   const zoomRerunReady = heatmapZoomRerunAvailable(session, { x: viewX, y: viewY })
@@ -235,30 +242,47 @@ export function WorkbenchPage() {
   const certTelemetry = certPlot != null && certificateView === 'certificate'
     ? `verdict: ${certPlot.certificate.overallVerdict} · score: ${formatFiniteNumber(certPlot.certificate.robustnessScore, 3)} · λ+ ${formatFinitePercent(certPlot.certificate.lyapunovPositiveFraction)} · basin ${formatFinitePercent(certPlot.certificate.basinChaoticFraction)}`
     : null
-  const inspectTabs: readonly InspectTab[] = certPlot == null
-    ? INSPECT_TABS
-    : certificateView === 'certificate'
-      ? ['History']
-      : certificateView === 'atlas'
-        ? ['View', 'Branches', 'History']
-        : ['View', 'History']
+  const inspectTabs = useMemo(
+    () =>
+      resolveInspectTabs({
+        analysisType: session?.analysisType,
+        capabilities: sessionCapabilities,
+        supportsRefinement: session?.supportsRefinement === true,
+        certificateView: certPlot == null ? null : certificateView,
+      }),
+    [
+      session?.analysisType,
+      session?.supportsRefinement,
+      sessionCapabilities?.producesBranches,
+      sessionCapabilities?.supportsRefinement,
+      sessionCapabilities?.supportsSlice,
+      certPlot,
+      certificateView,
+    ],
+  )
+  const displayTab = fallbackInspectTab(tab, inspectTabs)
   const toolbarSubtitle = certPlot != null && certificateView === 'certificate'
     ? `Bounded evidence · [${certPlot.certificate.paramMin.toFixed(4)}, ${certPlot.certificate.paramMax.toFixed(4)}]`
     : plotMeta.subtitle
+
+  useEffect(() => {
+    previousCertificateView.current = null
+  }, [session?.id])
 
   useEffect(() => {
     syncCertificateEvidence(certPlot ? (session?.id ?? null) : null, certificateEvidenceViews)
   }, [certPlot, session?.id, certificateEvidenceViews, syncCertificateEvidence])
 
   useEffect(() => {
-    if (certPlot == null) return
-    if (certificateView === 'certificate') {
-      if (tab !== 'History') setTab('History')
-    } else if (!inspectTabs.includes(tab)) {
-      setTab('View')
-    } else if (tab === 'History') {
-      setTab('View')
-    }
+    const activeCertificateView = certPlot == null ? null : certificateView
+    const next = resolveInspectTabTransition(
+      tab,
+      inspectTabs,
+      previousCertificateView.current,
+      activeCertificateView,
+    )
+    previousCertificateView.current = activeCertificateView
+    if (next !== tab) setTab(next)
   }, [certPlot, certificateView, inspectTabs, tab])
 
   // Primary picker analyses: hide derived-only. Append current derived analysis
@@ -712,27 +736,29 @@ export function WorkbenchPage() {
             <button
               key={t}
               role="tab"
-              aria-selected={tab === t}
-              className={'tab' + (tab === t ? ' active' : '')}
+              aria-selected={displayTab === t}
+              className={'tab' + (displayTab === t ? ' active' : '')}
               onClick={() => setTab(t)}
             >
-              {t === 'Refine' && sessionSupportsSlice ? 'Slice' : t}
+              {t}
             </button>
           ))}
         </div>
         <div className="tabpane">
-          {tab === 'History' ? (
+          {displayTab === 'History' ? (
             <HistoryTab />
-          ) : tab === 'View' ? (
+          ) : displayTab === 'View' ? (
             <ViewTab
               session={certPlot && certificateView !== 'certificate' ? activeEvidenceSession : undefined}
               emptyMessage={evidenceInspectEmptyMessage}
             />
-          ) : tab === 'Branches' ? (
+          ) : displayTab === 'Branches' ? (
             <BranchesTab
               session={certPlot && certificateView !== 'certificate' ? activeEvidenceSession : undefined}
               emptyMessage={evidenceInspectEmptyMessage}
             />
+          ) : displayTab === 'Slice' ? (
+            <SliceTab />
           ) : (
             <RefineTab />
           )}

@@ -21,6 +21,7 @@ import {
 import { continuationFailureSummary } from '../../schema/continuation-view'
 import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
+import { DocDot } from '../configure/OptionField'
 
 interface BranchRow {
   id: string
@@ -203,11 +204,10 @@ function ReachabilityCensus({ payload }: { payload: ReachabilityPlotPayload }) {
           </button>
         ))}
       </div>
-      <p className="set-note">
-        Each seed's minimal-period cycle is period-gated, phase-matched by geometry, and assigned
-        only to a stable covered source branch. The seven categories sum to the full seed denominator.
-      </p>
-      <span className="micro">Seed census · {total} seeds</span>
+      <span className="micro">
+        Seed census · {total} seeds
+        <DocDot doc="Each seed's minimal-period cycle is period-gated, phase-matched by geometry, and assigned only to a stable covered source branch. The seven categories sum to the full seed denominator." />
+      </span>
       <table className="data">
         <thead>
           <tr>

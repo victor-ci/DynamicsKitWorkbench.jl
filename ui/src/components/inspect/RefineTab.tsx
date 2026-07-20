@@ -1,10 +1,9 @@
-import { analysisCapabilities } from '../../store/catalog'
 import { useRunStore } from '../../store/run'
 import { useRefineStore, type SelectionMode } from '../../store/refine'
 import { AtlasInsights } from './AtlasInsights'
-import { SliceTab } from './SliceTab'
 import { parseOptionalNumber, parseOptionalPositiveInteger, parseOptionalPositiveNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
+import { DocDot } from '../configure/OptionField'
 import type { OverlayPlotSpec, PlotSpec } from '../../plot/types'
 
 const MODES: { value: SelectionMode; label: string }[] = [
@@ -31,12 +30,9 @@ export function RefineTab() {
     )
   }
   if (!session.supportsRefinement) {
-    if (analysisCapabilities(session.analysisType)?.supportsSlice) {
-      return <SliceTab />
-    }
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Selection-based refinement is available for atlas sessions; bifurcation maps slice to 1D here.</span>
+        <span>Selection-based refinement is available for branch-atlas sessions.</span>
       </div>
     )
   }
@@ -50,7 +46,10 @@ export function RefineTab() {
 
   return (
     <>
-      <span className="micro">Selection mode</span>
+      <span className="micro">
+        Selection mode
+        <DocDot doc="Choose Box, Range, or Click, then select a region on the plot. Zoom leaves selection capture off. A parameter interval can also be entered manually below." />
+      </span>
       <div className="seg" role="group" aria-label="Selection mode">
         {MODES.map((mode) => (
           <button
@@ -80,7 +79,7 @@ export function RefineTab() {
         </div>
       )}
 
-      {refine.selection ? (
+      {refine.selection && (
         <div className="sel-card">
           <span className="micro" style={{ color: 'var(--accent)' }}>
             Staged selection
@@ -94,16 +93,6 @@ export function RefineTab() {
           <button className="btn sm ghost" onClick={() => refine.setSelection(null)}>
             Clear selection
           </button>
-        </div>
-      ) : (
-        <div className="sel-card">
-          <span style={{ color: 'var(--ink-3)', fontSize: 12 }}>
-            {refine.mode === 'off'
-              ? 'Pick Box, Range, or Click, then select a region on the plot — or enter an interval below.'
-              : refine.mode === 'click'
-                ? 'Click a branch point on the plot to stage an interval around it.'
-                : 'Drag on the plot to stage a selection.'}
-          </span>
         </div>
       )}
 
@@ -286,13 +275,6 @@ export function RefineTab() {
           {busy === 'discard' ? 'Discarding…' : 'Discard'}
         </button>
       </div>
-      {hasPreview && (
-        <span className="set-note">
-          Preview branches render at full opacity over the muted current snapshot; toggle layers in
-          the View tab to compare.
-        </span>
-      )}
-
       {overlay?.atlas && <AtlasInsights atlas={overlay.atlas} />}
     </>
   )
