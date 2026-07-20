@@ -96,7 +96,7 @@ const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certifica
 const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
 const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
 
-# Branch reachability (T2.3): multistability-aware census that reports, per continuation/atlas
+# Branch reachability: multistability-aware census that reports, per continuation/atlas
 # branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this
 # only from a completed continuation/atlas source; the library owns the census and its wire format.
 const _branch_reachability = branch_reachability
@@ -107,7 +107,7 @@ const _branch_reachability_status_label = branch_reachability_status_label
 const _serialize_branch_reachability_result = serialize_branch_reachability_result
 const _deserialize_branch_reachability_result = deserialize_branch_reachability_result
 
-# Tolerance / regime-margin fields (T2.4): both derive from a completed 2D bifurcation-map result.
+# Tolerance and regime-margin fields both derive from a completed 2D bifurcation-map result.
 # `regime_boundary_distances` is the cheap deterministic margin transform (lazy, same-session view);
 # `tolerance_regime_map` is the Monte-Carlo component-tolerance propagation (derived heatmap session).
 # The workbench supplies neither `cells` nor `status_codes` because the map runner does not retain a
@@ -120,3 +120,11 @@ const _serialize_regime_boundary_result = serialize_regime_boundary_result
 const _deserialize_regime_boundary_result = deserialize_regime_boundary_result
 const _serialize_tolerance_map_result = serialize_tolerance_map_result
 const _deserialize_tolerance_map_result = deserialize_tolerance_map_result
+
+# Codim-2 organising points: test-function pass over Codim2ContinuationResult loci from
+# engine=:defining_system to locate cusp, generalized-flip, fold-flip, 1:1/1:2 resonance, and
+# Bautin points.  The workbench owns the session-storage layer; the library owns the detector and
+# the wire format for individual Codim2SpecialPoint structs.
+const _codim2_special_points = codim2_special_points
+const _serialize_codim2_special_point = serialize_codim2_special_point
+const _deserialize_codim2_special_point = deserialize_codim2_special_point

@@ -14,8 +14,12 @@ import {
   normalizeSpecialPointTypeKey,
   specialPointStyle,
 } from '../../plot/special-points'
+import {
+  codim2TableRows,
+  type Codim2TableRow,
+} from '../../plot/codim2-special-points'
 import { continuationFailureSummary } from '../../schema/continuation-view'
-import type { OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
+import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
 
 interface BranchRow {
@@ -254,6 +258,80 @@ function ReachabilityCensus({ payload }: { payload: ReachabilityPlotPayload }) {
   )
 }
 
+// Cap for the organising-points table to keep rendering bounded; an honest overflow
+// note is shown when the result set exceeds this limit.
+const CODIM2_TABLE_CAP = 100
+
+/** Bounded "Organising points" table for codim-2 heatmap sessions.
+ * Renders the primary/secondary parameter coordinates, period, kind, locus, and
+ * honest status (Sampled / Interpolated / Unavailable — never "classified"). */
+function Codim2OrganisingPointsTable({ spec }: { spec: HeatmapPlotSpec }) {
+  const allRows = useMemo(
+    () => codim2TableRows(spec.codim2SpecialPoints),
+    [spec.codim2SpecialPoints],
+  )
+  const rows = allRows.slice(0, CODIM2_TABLE_CAP)
+  const overflow = allRows.length - rows.length
+
+  const xLabel = typeof spec.layout?.xTitle === 'string' ? spec.layout.xTitle : 'Primary'
+  const yLabel = typeof spec.layout?.yTitle === 'string' ? spec.layout.yTitle : 'Secondary'
+
+  if (allRows.length === 0) {
+    return (
+      <div className="empty-state" style={{ margin: '18px auto' }}>
+        <span>
+          No organising points were detected on the traced loci. Run with{' '}
+          <code>engine=defining_system</code> and sufficient locus length for the
+          test-function pass to locate codim-2 points.
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <span className="micro">Organising points · {allRows.length} detected</span>
+      <div className="table-scroll">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Locus</th>
+              <th className="num">{xLabel}</th>
+              <th className="num">{yLabel}</th>
+              <th className="num">Period</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row: Codim2TableRow) => (
+              <tr key={row.id} title={row.normalFormSummary ?? undefined}>
+                <td>{row.kindLabel}</td>
+                <td>{row.locusLabel}</td>
+                <td className="num">{row.primaryParam.toFixed(6)}</td>
+                <td className="num">{row.secondaryParam.toFixed(6)}</td>
+                <td className="num">P{row.period}</td>
+                <td>
+                  <span
+                    className={`stab ${row.status === 'unavailable' ? 'bad' : 'ok'}`}
+                    title={row.testValue !== null ? `test value: ${row.testValue.toPrecision(5)}` : undefined}
+                  >
+                    <span className="dot" />
+                    {row.statusLabel}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {overflow > 0 && (
+        <p className="set-note">+{overflow} more organising points not shown (table capped at {CODIM2_TABLE_CAP}).</p>
+      )}
+    </>
+  )
+}
+
 export function BranchesTab({
   session: sessionOverride,
   emptyMessage = 'Run an analysis to see its branches.',
@@ -329,6 +407,12 @@ export function BranchesTab({
   }
   if (spec && typeof spec === 'object' && spec.kind === 'reachability') {
     return <ReachabilityCensus payload={spec as ReachabilityPlotPayload} />
+  }
+  // Codim-2 heatmap sessions: Branches tab becomes an "Organising points" table
+  // (special-point interpretation belongs in Branches).
+  if (spec && typeof spec === 'object' && spec.kind === 'heatmap' &&
+      session?.analysisType === 'codim2_curves') {
+    return <Codim2OrganisingPointsTable spec={spec as HeatmapPlotSpec} />
   }
   if (!overlay || rows.length === 0) {
     return (

@@ -52,12 +52,22 @@ import {
   specialPointDisplayLabel,
   specialPointStyle,
 } from './special-points'
+import {
+  codim2IsUnavailable,
+  codim2LocusLabel,
+  codim2MarkerStyle,
+  codim2SpecialPointLabel,
+  codim2StatusLabel,
+  codim2TestValueLine,
+} from './codim2-special-points'
+import type { Codim2SpecialPointSpec } from './types'
 import { traceNumericArray } from './trace-data'
 
 export interface PlotThemeColors {
   font: string
   grid: string
   muted: string
+  accent?: string
   /** Hover-label surface/border; omitted (exports) falls back to grid tones. */
   surface?: string
   border?: string
@@ -841,6 +851,94 @@ function categoricalCellLabels(
   )
 }
 
+/** Build Plotly marker traces for codim-2 organising points overlaid on a
+ * heatmap.  Points are grouped by (kind, available/unavailable) so each group
+ * gets a single legend entry.  Unavailable points render open/muted.
+ * @param points      The codim2SpecialPoints array from the plot payload.
+ * @param xAxisLabel  Human label for the primary-param axis (hover copy).
+ * @param yAxisLabel  Human label for the secondary-param axis (hover copy).
+ * @param accentColor Theme accent token for available markers.
+ * @param mutedColor  Theme muted token for unavailable markers.
+ * @param outlineColor Theme surface/grid token for marker outlines.
+ */
+export function codim2SpecialPointMarkerTraces(
+  points: Codim2SpecialPointSpec[] | undefined,
+  xAxisLabel: string,
+  yAxisLabel: string,
+  accentColor: string,
+  mutedColor: string,
+  outlineColor: string,
+): Record<string, unknown>[] {
+  if (!points || points.length === 0) return []
+
+  const groups = new Map<
+    string,
+    {
+      x: number[]
+      y: number[]
+      hover: string[]
+      label: string
+      symbol: string
+      color: string
+      lineColor: string
+    }
+  >()
+
+  for (const pt of points) {
+    const x = Number(pt.primaryParam)
+    const y = Number(pt.secondaryParam)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+
+    const unavailable = codim2IsUnavailable(pt)
+    const kindLabel = codim2SpecialPointLabel(pt.kind)
+    const locusLabel = codim2LocusLabel(pt.locusKind)
+    const statusLabel = codim2StatusLabel(pt.status)
+    const period = Number(pt.period) || 1
+    const style = codim2MarkerStyle(pt.kind)
+
+    // Unavailable points are open/muted; available points use the theme accent.
+    const symbol = unavailable ? `${style.symbol}-open` : style.symbol
+    const color = unavailable ? mutedColor : accentColor
+    const lineColor = unavailable ? mutedColor : outlineColor
+    const groupLabel = unavailable ? `${kindLabel} (unavailable)` : kindLabel
+
+    const hover =
+      `${escapePlotlyText(kindLabel)} · ${escapePlotlyText(locusLabel)}<br>` +
+      `P${period}<br>` +
+      `${escapePlotlyText(xAxisLabel)}=${x.toFixed(6)}<br>` +
+      `${escapePlotlyText(yAxisLabel)}=${y.toFixed(6)}<br>` +
+      `Status: ${escapePlotlyText(statusLabel)}` +
+      codim2TestValueLine(pt.testValue)
+
+    const groupKey = `${String(pt.kind ?? '')}:${unavailable ? 'unavail' : 'avail'}`
+    let group = groups.get(groupKey)
+    if (!group) {
+      group = { x: [], y: [], hover: [], label: groupLabel, symbol, color, lineColor }
+      groups.set(groupKey, group)
+    }
+    group.x.push(x)
+    group.y.push(y)
+    group.hover.push(hover)
+  }
+
+  return Array.from(groups.values()).map((group) => ({
+    type: 'scattergl',
+    mode: 'markers',
+    x: group.x,
+    y: group.y,
+    name: group.label,
+    text: group.hover,
+    marker: {
+      symbol: group.symbol,
+      color: group.color,
+      size: 10,
+      line: { color: group.lineColor, width: 1.2 },
+    },
+    hovertemplate: '%{text}<extra></extra>',
+    showlegend: true,
+  }))
+}
+
 function buildCategoricalHeatmap(
   spec: HeatmapPlotSpec,
   session: SessionPayload,
@@ -965,10 +1063,30 @@ function buildHeatmap(
       showlegend: true,
     })
   }
+  // Codim-2 organising-point markers are overlaid after curve lines so they
+  // sit on top in the stacking order.  Axis titles feed the hover copy.
+  const xLabel = String((spec.layout?.xTitle ?? spec.layout?.['xTitle'] ?? 'a') as string)
+  const yLabel = String((spec.layout?.yTitle ?? spec.layout?.['yTitle'] ?? 'b') as string)
+  const c2spPoints = spec.codim2SpecialPoints ?? []
+  if (c2spPoints.length > 0) {
+    traces.push(
+      ...codim2SpecialPointMarkerTraces(
+        c2spPoints,
+        xLabel,
+        yLabel,
+        theme.accent ?? theme.font,
+        theme.muted,
+        theme.surface ?? theme.grid,
+      ),
+    )
+  }
   const rows = spec.z?.length ?? 0
   const cols = spec.z?.[0]?.length ?? 0
   const subtitle = `${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
   let telemetry = `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} cells`
+  if (c2spPoints.length > 0) {
+    telemetry += ` · ${c2spPoints.length} organising point${c2spPoints.length === 1 ? '' : 's'}`
+  }
   if (view.isLyapunovView) {
     if (controls.lyapunovRangeMode !== 'full' && view.lyapunovColorMin !== null && view.lyapunovColorMax !== null) {
       const modeLabel = controls.lyapunovRangeMode === 'robust' ? 'robust' : 'custom'

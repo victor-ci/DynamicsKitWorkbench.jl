@@ -199,7 +199,7 @@ export function certifyThisRegion() {
     )
 }
 
-// ─── Derived render-only analyses (T2.3 / T2.4) ─────────────────────────────
+// ─── Derived render-only analyses ────────────────────────────────────────────
 
 /** True when the given session's system supports the target analysis. */
 function systemSupports(session: SessionPayload, targetAnalysis: string): boolean {

@@ -1651,6 +1651,48 @@ function _codim2_curve_overlay_payload(curve::Codim2ContinuationResult, index::I
     )
 end
 
+# Compact payload for a single codim-2 organising point.  Heavy fields (state, multipliers) are
+# intentionally dropped; the browser only needs coordinates, classification, and scalar diagnostics.
+# NaN test values arrive as JSON null (isfinite guard); the frontend must treat null as unavailable.
+function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
+    nf_payload = if !isnothing(pt.normal_form)
+        nf = pt.normal_form
+        Dict{String, Any}(
+            "kind" => String(nf.kind),
+            "coefficientName" => String(nf.coefficient_name),
+            "coefficient" => (!isnothing(nf.coefficient) && isfinite(nf.coefficient)) ? nf.coefficient : nothing,
+            "criticality" => String(nf.criticality),
+            "status" => String(nf.status),
+            "convention" => String(nf.convention)
+        )
+    else
+        nothing
+    end
+    return Dict{String, Any}(
+        "kind" => String(pt.kind),
+        "locusKind" => String(pt.locus_kind),
+        "primaryParam" => pt.primary_param,
+        "secondaryParam" => pt.secondary_param,
+        "period" => pt.period,
+        "converged" => pt.converged,
+        "status" => String(pt.status),
+        "testValue" => isfinite(pt.test_value) ? pt.test_value : nothing,
+        "curveIndex" => curve_index,
+        "normalForm" => nf_payload
+    )
+end
+
+function _codim2_special_points_payload(special_points_per_curve)
+    result = Dict{String, Any}[]
+    for (i, pts) in enumerate(special_points_per_curve)
+        for pt in pts
+            push!(result, _codim2_special_point_payload(pt, i))
+        end
+    end
+    return result
+end
+
+
 function _atlas_window_payload(window::AtlasWindow)
     Dict(
         "id" => window.id,
@@ -2137,7 +2179,9 @@ function _plot_payload(session::WorkbenchSession;
             "colorbarTitle" => "Period",
             "maxPeriod" => result.max_period,
             "zeroLabel" => "0 / chaotic",
-            "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))]
+            "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))],
+            "codim2SpecialPoints" => _codim2_special_points_payload(
+                get(session.data, "codim2_special_points", Vector{Codim2SpecialPoint}[]))
         )
         if !isnothing(result.lyapunov)
             payload["lyapunovLayer"] = Dict(

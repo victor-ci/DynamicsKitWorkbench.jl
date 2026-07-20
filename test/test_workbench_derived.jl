@@ -1,4 +1,4 @@
-# Derived-analysis integration (T2.3 basin reachability + T2.4 tolerance/regime-margin fields).
+# Derived-analysis integration for basin reachability and tolerance/regime-margin fields.
 # Covers strict source validation, content-addressed cache identity, library-serializer persistence,
 # the lazy regime-boundary route, periodicity-only (status_evidence=false) semantics, and the derived
 # source backlink. Uses the fast built-in Hénon map preset as the source for every real run.

@@ -411,6 +411,10 @@ function _serialize_session_data(session::WorkbenchSession)
         return Dict(
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
             "codim2_curves" => [_serialize_codim2_item(item) for item in get(session.data, "codim2_curves", Codim2CurveResult[])],
+            "codim2_special_points" => [[_serialize_codim2_special_point(pt)
+                                          for pt in pts]
+                                         for pts in get(session.data, "codim2_special_points",
+                                                        Vector{Codim2SpecialPoint}[])],
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
     elseif session.analysis_type == "phase_portrait"
@@ -579,9 +583,13 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
         )
     elseif analysis_type == "codim2_curves"
+        raw_sps = get(data, "codim2_special_points", Any[])
+        special_points_per_curve = [Vector{Codim2SpecialPoint}([_deserialize_codim2_special_point(pt) for pt in curve_pts])
+                                     for curve_pts in raw_sps]
         return Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
             "codim2_curves" => [_deserialize_codim2_item(item) for item in get(data, "codim2_curves", Any[])],
+            "codim2_special_points" => special_points_per_curve,
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
         )
     elseif analysis_type == "phase_portrait"

@@ -204,6 +204,40 @@ export interface HeatmapPlotSpec {
     lineDash?: string
     bifurcationKind?: string
   }[]
+  /** Codim-2 organising points detected along defining-system loci.
+   * Present (possibly empty) on newly built codim2_curves payloads. */
+  codim2SpecialPoints?: Codim2SpecialPointSpec[]
+  [extra: string]: unknown
+}
+
+/** Normal-form wire data attached to a Codim2SpecialPoint when available. */
+export interface Codim2SpecialPointNormalForm {
+  kind?: string
+  coefficientName?: string
+  coefficient?: number | null
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
+/** Single codim-2 organising point as shaped by _codim2_special_point_payload.
+ * Statuses are :sampled / :interpolated / :unavailable — never "classified". */
+export interface Codim2SpecialPointSpec {
+  kind?: string
+  locusKind?: string
+  primaryParam?: number
+  secondaryParam?: number
+  period?: number
+  converged?: boolean
+  /** 'sampled' | 'interpolated' | 'unavailable' */
+  status?: string
+  /** Scalar test-function value at the located point; null when NaN (unavailable). */
+  testValue?: number | null
+  /** 1-based index into the session's curveOverlays array. */
+  curveIndex?: number
+  /** Normal-form wire data when available (generalized_flip / bautin only). */
+  normalForm?: Codim2SpecialPointNormalForm | null
   [extra: string]: unknown
 }
 

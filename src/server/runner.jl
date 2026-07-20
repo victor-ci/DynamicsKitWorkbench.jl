@@ -1504,9 +1504,40 @@ function _run_codim2_analysis(sys::DynamicalSystem,
     !isnothing(log) && log("Codim-2 tracing complete: $(length(curves)) curve(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     diagnostics = Dict{String, Any}("curveCount" => length(curves))
     merge!(diagnostics, _jsonish_dict(get(map_data, "diagnostics", Dict{String, Any}())))
+
+    # Detect organising points along each defining-system locus.
+    # Slice-tracking curves are not supported by codim2_special_points and receive an empty list.
+    special_points_per_curve = [Codim2SpecialPoint[] for _ in 1:length(curves)]
+    sp_detected = 0
+    for (i, curve) in enumerate(curves)
+        (curve isa Codim2ContinuationResult && curve.engine === :defining_system) || continue
+        cont_kw = if sys isa ContinuousODE
+            s = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+            (solver=s,
+             reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+             abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8))
+        else
+            NamedTuple()
+        end
+        pts = _codim2_special_points(sys, curve;
+            base_params=copy(base_params),
+            param_index=a_index,
+            second_param_index=b_index,
+            linked_param_indices=copy(a_linked),
+            second_linked_param_indices=copy(b_linked),
+            cont_kw...
+        )
+        special_points_per_curve[i] = pts
+        sp_detected += length(pts)
+    end
+    diagnostics["specialPointCount"] = sp_detected
+    !isnothing(log) && sp_detected > 0 &&
+        log("Codim-2 organising points: $(sp_detected) detected across $(length(curves)) locus curve(s)")
+
     return Dict(
         "bifurcation_map" => map_result,
         "codim2_curves" => curves,
+        "codim2_special_points" => special_points_per_curve,
         "diagnostics" => diagnostics
     ), nothing
 end
@@ -2262,7 +2293,7 @@ function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Fl
     return Dict("phase_portrait" => result), nothing
 end
 
-# --- Derived-analysis source resolution (T2.3 / T2.4) --------------------------------------------
+# --- Derived-analysis source resolution -----------------------------------------------------------
 # branch_reachability and tolerance_map are derived-only: they consume a completed source session's
 # evidence (continuation/atlas branches, or a bifurcation-map periodicity grid) instead of a fresh
 # cold run. Unlike robust_chaos source reuse — which silently falls back to fresh computation on any
@@ -2637,7 +2668,7 @@ function _run_workbench_analysis(payload::Dict{String, Any})
 
         import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
 
-        # Derived analyses (T2.3/T2.4) resolve and validate their completed source session up front so
+        # Derived analyses resolve and validate their completed source session up front so
         # its content-addressed evidence key flows into the result cache key (not the ephemeral source
         # session id). Any incompatibility raises here — there is no fresh fallback path.
         derived_source = nothing
