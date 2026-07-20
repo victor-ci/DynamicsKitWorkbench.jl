@@ -119,6 +119,26 @@ export const getCertificateEvidence = (
     `/api/runs/${sessionId}/evidence/${view}`,
   )
 
+/** Lazy regime-boundary margins for a bifurcation_map session. Unset query
+ * values are omitted so the server applies its own defaults (no new session,
+ * no cache write). */
+export const getRegimeBoundary = (
+  sessionId: string,
+  query: import('./types').RegimeBoundaryQuery,
+) => {
+  const params = new URLSearchParams()
+  if (query.mode !== undefined) params.set('mode', query.mode)
+  if (query.edgePolicy !== undefined) params.set('edgePolicy', query.edgePolicy)
+  if (query.aperiodicIsRegime !== undefined)
+    params.set('aperiodicIsRegime', String(query.aperiodicIsRegime))
+  if (query.divergedIsRegime !== undefined)
+    params.set('divergedIsRegime', String(query.divergedIsRegime))
+  const qs = params.toString()
+  return api<import('./types').RegimeBoundaryResponse>(
+    `/api/runs/${sessionId}/regime-boundary${qs ? `?${qs}` : ''}`,
+  )
+}
+
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (
   sessionId: string,

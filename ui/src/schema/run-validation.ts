@@ -17,7 +17,11 @@ export const RUN_VALIDATION_OPTIONAL_TYPES = new Set([
   'string',
 ])
 
-export const RUN_VALIDATION_OPTIONAL_CSV_KEYS = new Set(['highPeriodSkeletons', 'spectrumParamValues'])
+export const RUN_VALIDATION_OPTIONAL_CSV_KEYS = new Set([
+  'highPeriodSkeletons',
+  'spectrumParamValues',
+  'brParamSamples',
+])
 export const RUN_VALIDATION_POSITIVE_CSV_INT_KEYS = new Set(['periods', 'codim2Periods'])
 
 export function parseFiniteList(rawValue: string, separators = /[,;\s]+/): number[] | null {

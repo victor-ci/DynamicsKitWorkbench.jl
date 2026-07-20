@@ -17,6 +17,9 @@ import type {
 import type { PlotControlsState, PlotLabelOverrides } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
 import { atlasOverlayShapes, atlasSeedPointTrace } from './atlas-overlays'
+import { buildReachabilityFigure } from './reachability-figure'
+import { buildToleranceFigure, resolveToleranceLayer } from './tolerance-figure'
+import { buildRegimeBoundaryFigure } from './regime-boundary-figure'
 import {
   CLOUD_GREY,
   CLOUD_LOD_DEFAULT_TARGET,
@@ -1296,6 +1299,12 @@ function buildFigureForKind(
       return buildPhasePortrait(spec, session, theme, controls)
     case 'spectrum':
       return buildSpectrum(spec, session, theme, controls)
+    case 'reachability':
+      return buildReachabilityFigure(spec, theme)
+    case 'toleranceHeatmap':
+      return buildToleranceFigure(spec, resolveToleranceLayer(spec, controls.toleranceLayer), theme)
+    case 'regimeBoundary':
+      return buildRegimeBoundaryFigure(spec, theme)
     default:
       return null
   }

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ToleranceLayerKey } from '../api/types'
 import type { PeriodLabelAnchor, PeriodLabelOffset } from '../plot/period-label-utils'
 
 /** View-tab plot controls. Defaults mirror the legacy resetPlotControlState;
@@ -51,6 +52,9 @@ export interface PlotControlsState {
   logX: boolean
   logY: boolean
   showLegend: boolean
+  /** Selected layer for the tolerance regime-map heatmap (View-tab layer
+   * selector). One of the six switchable views; defaults to nominal probability. */
+  toleranceLayer: ToleranceLayerKey
   /** Fold / period-doubling / Hopf markers on the current branches (and
    * their legend entries) in continuation and atlas overlays. */
   showSpecialPoints: boolean
@@ -113,6 +117,7 @@ const DEFAULTS: PlotControlsState = {
   logX: false,
   logY: false,
   showLegend: true,
+  toleranceLayer: 'nominalProbability',
   showSpecialPoints: true,
   showAtlasWindows: true,
   showAtlasGaps: true,

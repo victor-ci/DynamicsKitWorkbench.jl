@@ -5,8 +5,14 @@ import { formatDurationMs, useRunStore } from '../store/run'
 import {
   certifyEligible,
   certifyThisRegion,
+  derivedProvenance,
+  goBackToDerivedSource,
   heatmapZoomRerunAvailable,
+  measureBasinReach,
+  measureBasinReachAvailable,
   promoteToAtlas,
+  propagateTolerances,
+  propagateTolerancesAvailable,
   rerunHeatmapAtZoom,
   stageAtlasFromWindow,
   stageBasinsFromCert,
@@ -14,6 +20,7 @@ import {
   stageOrbitsFromPhase,
 } from '../store/derived-actions'
 import { certProvenance, goBackToCertSource } from '../store/cert-nav'
+import { useRegimeBoundaryStore } from '../store/regime-boundary'
 import {
   useCertificateEvidenceStore,
   type CertificateSurfaceView,
@@ -35,8 +42,11 @@ import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../comp
 import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
+  ReachabilityPlotPayload,
   StableWindowEvidence,
+  ToleranceMapPlotPayload,
 } from '../api/types'
+import { aggregateCounts } from '../plot/reachability-census'
 
 const INSPECT_TABS = ['View', 'Branches', 'Refine', 'History'] as const
 type InspectTab = (typeof INSPECT_TABS)[number]
@@ -92,6 +102,71 @@ export function WorkbenchPage() {
   // Certificate provenance — for the "Back to <source>" chip on a cert session.
   const certProv = certProvenance(session?.uiState)
   const [certNavBusy, setCertNavBusy] = useState(false)
+
+  // Derived render-only provenance (basin reachability / tolerance map) back-nav.
+  const derivedProv = derivedProvenance(session?.uiState)
+  const [derivedNavBusy, setDerivedNavBusy] = useState(false)
+
+  // Contextual staging availability for the two derived analyses.
+  const canMeasureBasinReach = measureBasinReachAvailable(session) && runPhase === 'idle'
+  const canPropagateTolerances = propagateTolerancesAvailable(session) && runPhase === 'idle'
+
+  // Lazy regime-boundary margins (bifurcation_map only).
+  const isBifurcationMapSession = session?.analysisType === 'bifurcation_map'
+  const syncRegimeBoundary = useRegimeBoundaryStore((s) => s.syncSession)
+  const regimeActiveKey = useRegimeBoundaryStore((s) => s.activeConfigKey)
+  const regimeViews = useRegimeBoundaryStore((s) => s.views)
+  const regimeLoading = useRegimeBoundaryStore((s) => s.loading)
+  const regimeError = useRegimeBoundaryStore((s) => s.error)
+  const regimeReload = useRegimeBoundaryStore((s) => s.loadMargins)
+  const activeRegimeView = regimeActiveKey ? regimeViews[regimeActiveKey] ?? null : null
+
+  useEffect(() => {
+    syncRegimeBoundary(isBifurcationMapSession ? (session?.id ?? null) : null)
+  }, [isBifurcationMapSession, session?.id, syncRegimeBoundary])
+
+  // Synthetic read-only session that renders the loaded regime-boundary view
+  // through the normal PlotSurface (kind "regimeBoundary" in build-figure).
+  const regimeSyntheticSession = useMemo<typeof session>(() => {
+    if (!session || !isBifurcationMapSession || !activeRegimeView) return null
+    return {
+      ...session,
+      id: `${session.id}:regime:${regimeActiveKey}`,
+      plot: activeRegimeView,
+      uiState: {},
+    }
+  }, [session, isBifurcationMapSession, activeRegimeView, regimeActiveKey])
+  const showRegimeMargins = isBifurcationMapSession && regimeActiveKey != null
+
+  // Derived-analysis telemetry for the status strip (counts/probability/entropy live
+  // here, not the toolbar). Regime margins take precedence when active.
+  const derivedTelemetry = useMemo<string | null>(() => {
+    if (showRegimeMargins && activeRegimeView) {
+      const s = activeRegimeView.summary
+      const fmt = (v: number | null) => (v == null ? '—' : v.toPrecision(3))
+      return `regime margins · ${s.nValid} valid · ${s.nBoundary} boundary · ${s.nEdgeCensored} edge-censored · min ${fmt(s.minMargin)} · median ${fmt(s.medianMargin)}`
+    }
+    const spec = session?.plot as
+      | ReachabilityPlotPayload
+      | ToleranceMapPlotPayload
+      | { kind?: string }
+      | undefined
+    if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
+    if (spec.kind === 'reachability') {
+      const plot = spec as ReachabilityPlotPayload
+      const g = plot.seedGrid
+      const agg = aggregateCounts(plot)
+      const pct = agg.total > 0 ? ((agg.matched / agg.total) * 100).toFixed(1) : '0.0'
+      return `seed grid ${g?.xSteps ?? '?'}×${g?.ySteps ?? '?'} · ${plot.knots?.length ?? 0} knots · matched ${agg.matched}/${agg.total} (${pct}%)`
+    }
+    if (spec.kind === 'toleranceHeatmap') {
+      const plot = spec as ToleranceMapPlotPayload
+      const meanP = plot.summary?.meanNominalProbability
+      const meanPStr = typeof meanP === 'number' ? `${(meanP * 100).toFixed(1)}%` : '—'
+      return `n=${plot.nSamples} (${plot.nEffective} eff) · mean P(nominal) ${meanPStr} · mean entropy ${plot.summary?.meanEntropy?.toFixed(3) ?? '—'}`
+    }
+    return null
+  }, [showRegimeMargins, activeRegimeView, session?.plot])
 
   // Cert-eligible: only when the current session is a completed 1D analysis.
   const parameterAxisVisible = xProperty === '' || xProperty === 'param'
@@ -422,6 +497,39 @@ export function WorkbenchPage() {
               ◎ Find periodic orbits here
             </button>
           )}
+          {canMeasureBasinReach && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a basin-reachability run from this session's branches"
+              onClick={measureBasinReach}
+            >
+              ⟿ Measure basin reach
+            </button>
+          )}
+          {canPropagateTolerances && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a tolerance regime-map run from this bifurcation map"
+              onClick={propagateTolerances}
+            >
+              ⤳ Propagate tolerances
+            </button>
+          )}
+          {derivedProv && (
+            <button
+              className="ctx-chip"
+              disabled={derivedNavBusy}
+              title={`Return to ${derivedProv.sourceLabel}`}
+              onClick={() => {
+                setDerivedNavBusy(true)
+                void goBackToDerivedSource(derivedProv).finally(() => setDerivedNavBusy(false))
+              }}
+            >
+              ◂ {derivedProv.sourceLabel}
+            </button>
+          )}
           {derivedFrom?.sourceMapSessionId && (
             <button
               className="ctx-chip"
@@ -528,6 +636,30 @@ export function WorkbenchPage() {
                   )}
                 </div>
               )
+            ) : showRegimeMargins ? (
+              regimeSyntheticSession ? (
+                <PlotSurface session={regimeSyntheticSession} onMeta={onPlotMeta} />
+              ) : regimeLoading ? (
+                <div className="empty-state">
+                  <IconPlot />
+                  <span>
+                    <b>Computing regime-boundary margins…</b>
+                  </span>
+                </div>
+              ) : regimeError ? (
+                <div className="empty-state">
+                  <IconPlot />
+                  <span>
+                    <b>Could not compute regime-boundary margins.</b>
+                  </span>
+                  <span>{regimeError}</span>
+                  <button className="btn sm" onClick={() => void regimeReload()}>
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <PlotSurface session={session} onMeta={onPlotMeta} />
+              )
             ) : (
               <PlotSurface session={session} onMeta={onPlotMeta} />
             )
@@ -551,7 +683,7 @@ export function WorkbenchPage() {
             </>
           ) : (
             <>
-              <span>{session ? (certTelemetry ?? plotMeta.telemetry ?? '—') : 'No results'}</span>
+              <span>{session ? (derivedTelemetry ?? certTelemetry ?? plotMeta.telemetry ?? '—') : 'No results'}</span>
               <div className="grow" />
               {lastRun && (
                 <span>

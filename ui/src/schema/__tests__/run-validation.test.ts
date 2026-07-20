@@ -23,6 +23,7 @@ describe('validateSchemaValue (ported from src/frontend)', () => {
     expect(validateSchemaValue({ key: 'periods', type: 'csv_int', label: 'Periods' }, '')).toBe('Periods must contain at least one value.')
     expect(validateSchemaValue({ key: 'periods', type: 'csv_int', label: 'Periods' }, '1, 0')).toBe('Periods values must be positive integers.')
     expect(validateSchemaValue({ key: 'highPeriodSkeletons', type: 'csv_number', label: 'HPS' }, '')).toBeNull()
+    expect(validateSchemaValue({ key: 'brParamSamples', type: 'csv_number', label: 'Knots' }, '')).toBeNull()
     expect(validateSchemaValue({ key: 'sel', type: 'select', label: 'Sel' }, '')).toBe('Sel must be selected.')
     expect(validateSchemaValue({ key: 'v', type: 'vector', label: 'V' }, '1, a')).toBe('V must contain only finite numeric entries.')
   })

@@ -433,6 +433,18 @@ function _serialize_session_data(session::WorkbenchSession)
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
+    elseif session.analysis_type == "branch_reachability"
+        return Dict(
+            "branch_reachability" => _serialize_branch_reachability_result(session.data["branch_reachability"]),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(get(session.data, "source_session_id", ""), "")
+        )
+    elseif session.analysis_type == "tolerance_map"
+        return Dict(
+            "tolerance_map" => _serialize_tolerance_map_result(session.data["tolerance_map"]),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(get(session.data, "source_session_id", ""), "")
+        )
     elseif session.analysis_type == "robust_chaos"
         cert = get(session.data, "robust_chaos_certificate", nothing)
         isnothing(cert) && return Dict{String, Any}()
@@ -591,6 +603,18 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
         return Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+        )
+    elseif analysis_type == "branch_reachability"
+        return Dict(
+            "branch_reachability" => _deserialize_branch_reachability_result(_jsonish_dict(data["branch_reachability"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(get(data, "source_session_id", ""), "")
+        )
+    elseif analysis_type == "tolerance_map"
+        return Dict(
+            "tolerance_map" => _deserialize_tolerance_map_result(_jsonish_dict(data["tolerance_map"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(get(data, "source_session_id", ""), "")
         )
     elseif analysis_type == "robust_chaos"
         raw_cert = get(data, "robust_chaos_certificate", nothing)

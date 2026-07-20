@@ -19,6 +19,8 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'spectrum', title: 'Signal & FFT' },
   { group: 'basins', title: 'State-space grid' },
   { group: 'map', title: 'Parameter plane' },
+  { group: 'branch_reachability', title: 'Seed grid & knots' },
+  { group: 'tolerance_map', title: 'Tolerance & sampling' },
   { group: 'phase', title: 'Trajectory & section' },
   { group: 'robust_chaos', title: 'Certificate thresholds' },
   { group: 'solver', title: 'Solver & tolerances' },
@@ -46,8 +48,17 @@ export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: strin
  * `threaded` is owned by Settings → Compute defaults (a per-run field would
  * duplicate it), `cacheSalt` is a scripting concern with no UI value, and
  * `rcSourceSessionId` is set programmatically when staging a certificate from
- * a compatible source session and has no user-editable representation. */
-export const HIDDEN_OPTION_KEYS = new Set(['threaded', 'cacheSalt', 'rcSourceSessionId'])
+ * a compatible source session and has no user-editable representation. The
+ * `br`/`tmSourceSessionId` keys are the same programmatic-provenance concern for
+ * the two derived analyses (set when staging basin reachability / a tolerance
+ * map from a source session). */
+export const HIDDEN_OPTION_KEYS = new Set([
+  'threaded',
+  'cacheSalt',
+  'rcSourceSessionId',
+  'brSourceSessionId',
+  'tmSourceSessionId',
+])
 
 /** Selects whose options are the selected system's parameter names. */
 export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])

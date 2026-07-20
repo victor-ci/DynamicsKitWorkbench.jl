@@ -23,6 +23,12 @@ const LINE_STYLES: { value: LineStyleChoice; label: string }[] = [
 ]
 import { lyapunovDisplayFromControls, plotAvailableProperties } from '../../plot/build-figure'
 import { resolveHeatmapView } from '../../plot/heatmap-utils'
+import { TOLERANCE_LAYERS } from '../../plot/tolerance-figure'
+import {
+  useRegimeBoundaryStore,
+  type RegimeBoundaryControls,
+} from '../../store/regime-boundary'
+import type { RegimeBoundaryEdgePolicy, RegimeBoundaryMode } from '../../api/types'
 import { availableColorPropertiesForPlot, plotPropertyLabel } from '../../plot/plot-property-utils'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
@@ -377,6 +383,121 @@ function LyapunovDisplayControls({ heatmap, analysisType }: { heatmap: HeatmapPl
   )
 }
 
+const REGIME_EDGE_POLICIES: { value: RegimeBoundaryEdgePolicy; label: string }[] = [
+  { value: 'censored', label: 'Censored (edge = lower bound)' },
+  { value: 'boundary', label: 'Treat edge as boundary' },
+  { value: 'ignore', label: 'Ignore edge cells' },
+]
+
+/** Lazy regime-boundary margin loader for a bifurcation_map session (View tab).
+ * Drives the regime-boundary store; the plot area renders the loaded view. */
+function RegimeMarginControls({ session }: { session: SessionPayload }) {
+  const mode = useRegimeBoundaryStore((s) => s.mode)
+  const edgePolicy = useRegimeBoundaryStore((s) => s.edgePolicy)
+  const aperiodicIsRegime = useRegimeBoundaryStore((s) => s.aperiodicIsRegime)
+  const divergedIsRegime = useRegimeBoundaryStore((s) => s.divergedIsRegime)
+  const activeConfigKey = useRegimeBoundaryStore((s) => s.activeConfigKey)
+  const loading = useRegimeBoundaryStore((s) => s.loading)
+  const error = useRegimeBoundaryStore((s) => s.error)
+  const loadMargins = useRegimeBoundaryStore((s) => s.loadMargins)
+  const clearActive = useRegimeBoundaryStore((s) => s.clearActive)
+  const [aName, bName] = session.paramNames && session.paramNames.length >= 2
+    ? [session.paramNames[0], session.paramNames[1]]
+    : ['A', 'B']
+
+  const current: RegimeBoundaryControls = {
+    mode,
+    edgePolicy,
+    aperiodicIsRegime,
+    divergedIsRegime,
+  }
+  const showingMargins = activeConfigKey != null
+
+  const modes: { value: RegimeBoundaryMode; label: string }[] = [
+    { value: 'euclidean', label: 'Euclidean' },
+    { value: 'a', label: `${aName} axis` },
+    { value: 'b', label: `${bName} axis` },
+  ]
+
+  const load = (patch: Partial<RegimeBoundaryControls>) => {
+    void loadMargins({ ...current, ...patch })
+  }
+
+  return (
+    <>
+      <span className="micro">Regime-boundary margins</span>
+      <p className="set-note">
+        Cell-centre distance to the nearest classified-regime boundary. Computed on demand
+        from this map (no new run, no cache). Unknown cells are blank; ∞ means no boundary
+        along that line; edge-censored cells are lower bounds (≥).
+      </p>
+      <div className="field">
+        <label>Mode</label>
+        <div className="chip-row">
+          {modes.map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              className={'ctx-chip' + (showingMargins && current.mode === m.value ? ' active' : '')}
+              aria-pressed={showingMargins && current.mode === m.value}
+              disabled={loading}
+              onClick={() => load({ mode: m.value })}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="regimeEdgePolicy">Edge policy</label>
+        <select
+          id="regimeEdgePolicy"
+          value={current.edgePolicy}
+          disabled={loading}
+          onChange={(e) => {
+            const policy = REGIME_EDGE_POLICIES.find((candidate) => candidate.value === e.target.value)
+            if (policy) load({ edgePolicy: policy.value })
+          }}
+        >
+          {REGIME_EDGE_POLICIES.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Toggle
+        label="Aperiodic is a regime"
+        checked={current.aperiodicIsRegime}
+        onChange={(v) => load({ aperiodicIsRegime: v })}
+      />
+      <Toggle
+        label="Diverged is a regime"
+        checked={current.divergedIsRegime}
+        onChange={(v) => load({ divergedIsRegime: v })}
+      />
+      {loading && <p className="set-note">Computing margins…</p>}
+      {error && !loading && (
+        <p className="set-note" role="alert">
+          Could not compute margins: {error}
+        </p>
+      )}
+      {showingMargins && !loading && !error && (
+        <p className="set-note">
+          Showing {modes.find((m) => m.value === current.mode)?.label} margins.
+        </p>
+      )}
+      <button
+        className="btn ghost"
+        disabled={!showingMargins}
+        onClick={clearActive}
+      >
+        Show base map
+      </button>
+    </>
+  )
+}
+
 export function ViewTab({
   session: sessionOverride,
   emptyMessage = 'Run an analysis to unlock plot controls.',
@@ -404,12 +525,41 @@ export function ViewTab({
   const isOverlay = kind === 'overlay'
   const overlay = isOverlay ? (spec as OverlayPlotSpec) : null
   const heatmap = kind === 'heatmap' ? (spec as HeatmapPlotSpec) : null
+  const isToleranceMap = kind === 'toleranceHeatmap'
+  const isBifurcationMap = session.analysisType === 'bifurcation_map'
   const colorChoices = isOverlay
     ? availableColorPropertiesForPlot(session).filter((c) => ['period', 'stability', 'branchId'].includes(c))
     : []
 
   return (
     <>
+      {isToleranceMap && (
+        <>
+          <span className="micro">Tolerance layer</span>
+          <div className="field">
+            <label htmlFor="toleranceLayer">Layer</label>
+            <select
+              id="toleranceLayer"
+              value={controls.toleranceLayer}
+              onChange={(e) => {
+                const layer = TOLERANCE_LAYERS.find((candidate) => candidate.key === e.target.value)
+                if (layer) controls.set({ toleranceLayer: layer.key })
+              }}
+            >
+              {TOLERANCE_LAYERS.map((layer) => (
+                <option key={layer.key} value={layer.key}>
+                  {layer.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="set-note">
+            Finite classified-map surrogate estimate (Monte-Carlo nearest-cell lookup) — not
+            model reruns. Unknown and out-of-domain are distinct layers.
+          </p>
+        </>
+      )}
+      {isBifurcationMap && <RegimeMarginControls session={session} />}
       {hasProperties && (
         <>
           <span className="micro">Axes &amp; data</span>

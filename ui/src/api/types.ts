@@ -221,6 +221,216 @@ export interface RobustChaosCertificatePayload {
   timestamp?: string
 }
 
+// ─── Derived analyses: reachability, tolerance map, regime-boundary margins ──
+// Wire contracts served by src/server/payload.jl. All matrices are row-arrays
+// (rows == y), already transposed server-side. NaN/Inf in ordinary float
+// matrices arrive as JSON null; the regime-boundary `z` field alone is
+// special-float encoded (see RegimeBoundaryView).
+
+/** Seven-category seed census at a single parameter knot (integers). The seven
+ * categories sum to `total`, the full seed denominator. */
+export interface ReachabilityCategoryCounts {
+  matched: number
+  unmatched: number
+  aperiodic: number
+  diverged: number
+  unresolved: number
+  stabilityMismatch: number
+  outsideCoverage: number
+  total: number
+}
+
+/** Per-category fractions at a knot (each count / total). */
+export interface ReachabilityCategoryFractions {
+  matched: number
+  unmatched: number
+  aperiodic: number
+  diverged: number
+  unresolved: number
+  stabilityMismatch: number
+  outsideCoverage: number
+}
+
+/** Per-source-branch reachability row at a knot. `period` is descriptive
+ * only — never a branch identity. */
+export interface ReachabilityKnotBranch {
+  branchId: string
+  period: number
+  stable: boolean
+  covered: boolean
+  confidence: number
+  matchedCount: number
+  matchedFraction: number
+}
+
+export interface ReachabilityKnot {
+  param: number
+  counts: ReachabilityCategoryCounts
+  fractions: ReachabilityCategoryFractions
+  branches: ReachabilityKnotBranch[]
+}
+
+/** One matched-fraction curve per source branch across the parameter knots;
+ * `fractions` aligns to `params`, with null where the branch is absent. */
+export interface ReachabilitySeries {
+  branchId: string
+  period: number
+  fractions: (number | null)[]
+}
+
+export interface ReachabilitySeedGrid {
+  xIndex: number
+  yIndex: number
+  xMin: number
+  xMax: number
+  xSteps: number
+  yMin: number
+  yMax: number
+  ySteps: number
+  xBoundsDerived: boolean
+  yBoundsDerived: boolean
+  [extra: string]: unknown
+}
+
+export interface DerivedSourceReuse {
+  sourceSessionId?: string
+  sourceAnalysisType?: string
+  sourceSystemKey?: string
+  sourceSystemLabel?: string
+  branchCount?: number
+  branchIds?: string[]
+  [extra: string]: unknown
+}
+
+/** `session.plot` when analysisType === 'branch_reachability'. */
+export interface ReachabilityPlotPayload {
+  kind: 'reachability'
+  layout?: Record<string, unknown>
+  paramName: string
+  params: number[]
+  branchIds: string[]
+  branchPeriods: number[]
+  series: ReachabilitySeries[]
+  knots: ReachabilityKnot[]
+  seedGrid: ReachabilitySeedGrid
+  sourceReuse: DerivedSourceReuse
+  [extra: string]: unknown
+}
+
+export interface ToleranceDescriptor {
+  kind: 'uniform' | 'gaussian' | 'unknown'
+  scale: number
+}
+
+/** The six switchable heatmap layers the UI offers (unknown and OOD stay
+ * distinct — never combined). */
+export type ToleranceLayerKey =
+  | 'nominalProbability'
+  | 'dominantRegime'
+  | 'dominantProbability'
+  | 'entropy'
+  | 'unknownProbability'
+  | 'oodProbability'
+
+export interface ToleranceLayers {
+  nominalProbability: (number | null)[][]
+  nominalRegime: (number | null)[][]
+  dominantRegime: (number | null)[][]
+  dominantProbability: (number | null)[][]
+  entropy: (number | null)[][]
+  unknownProbability: (number | null)[][]
+  oodProbability: (number | null)[][]
+}
+
+export interface ToleranceSummary {
+  nCells: number
+  nRegimes: number
+  nEffective: number
+  meanNominalProbability: number
+  meanEntropy: number
+  meanOutOfDomainProbability: number
+  meanUnknownProbability: number
+}
+
+/** `session.plot` when analysisType === 'tolerance_map'. */
+export interface ToleranceMapPlotPayload {
+  kind: 'toleranceHeatmap'
+  layout?: Record<string, unknown>
+  x: number[]
+  y: number[]
+  paramNames: [string, string]
+  regimeLabels: number[]
+  maxPeriod: number
+  layers: ToleranceLayers
+  nominalResolved: (boolean | null)[][]
+  wilson: {
+    lower: (number | null)[][]
+    upper: (number | null)[][]
+    standardError: (number | null)[][]
+  }
+  nSamples: number
+  nEffective: number
+  seed: string
+  toleranceA: ToleranceDescriptor
+  toleranceB: ToleranceDescriptor
+  statusEvidence: boolean
+  convention: string
+  summary: ToleranceSummary
+  sourceReuse: DerivedSourceReuse
+  [extra: string]: unknown
+}
+
+/** A single special-float-encoded cell: a finite margin, or a token —
+ * "inf"/"-inf" (no boundary along that grid line) or "nan" (invalid/unknown). */
+export type SpecialFloatCell = number | 'nan' | 'inf' | '-inf'
+
+export type RegimeBoundaryMode = 'euclidean' | 'a' | 'b'
+export type RegimeBoundaryEdgePolicy = 'censored' | 'boundary' | 'ignore'
+
+/** Lazy `GET /api/runs/:id/regime-boundary` view (kind "regimeBoundary"). */
+export interface RegimeBoundaryView {
+  kind: 'regimeBoundary'
+  layout?: Record<string, unknown>
+  mode: RegimeBoundaryMode
+  x: number[]
+  y: number[]
+  paramNames: [string, string]
+  /** Special-float encoded margins (see SpecialFloatCell). Decode before plotting. */
+  z: SpecialFloatCell[][]
+  labels: (number | null)[][]
+  valid: (boolean | null)[][]
+  resolved: (boolean | null)[][]
+  boundaryMask: (boolean | null)[][]
+  boundaryKind: (number | null)[][]
+  edgeCensored: (boolean | null)[][]
+  edgePolicy: RegimeBoundaryEdgePolicy
+  statusEvidence: boolean
+  convention: string
+  summary: {
+    nCells: number
+    nValid: number
+    nUnknown: number
+    nBoundary: number
+    nEdgeCensored: number
+    minMargin: number | null
+    medianMargin: number | null
+  }
+  [extra: string]: unknown
+}
+
+/** Query parameters for GET /api/runs/:id/regime-boundary. Unset values are
+ * omitted from the request so the server applies its defaults. */
+export interface RegimeBoundaryQuery {
+  mode?: RegimeBoundaryMode
+  edgePolicy?: RegimeBoundaryEdgePolicy
+  aperiodicIsRegime?: boolean
+  divergedIsRegime?: boolean
+}
+
+export interface RegimeBoundaryResponse {
+  view: RegimeBoundaryView
+}
+
 /** Plot payload produced by the robust_chaos payload handler. */
 export type CertificateEvidenceView = 'lyapunov' | 'atlas' | 'basins'
 

@@ -126,6 +126,11 @@ function _api_handler(req::HTTP.Request)
             return _api_response(Dict(
                 "session" => _certificate_evidence_session_payload(session, parts[5]),
             ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "regime-boundary"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            return _api_response(Dict("view" => _regime_boundary_route_payload(session, query)))
         elseif req.method == "GET" && length(parts) == 3 && parts[1] == "api" && parts[2] == "runs"
             session = _session_from_path(parts)
             return _api_response(Dict("session" => _session_payload(session)))

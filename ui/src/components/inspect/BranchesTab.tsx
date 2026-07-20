@@ -4,6 +4,11 @@ import { branchIsVisible, useBranchViewStore } from '../../store/branch-view'
 import { usePlotControlsStore } from '../../store/plot-controls'
 import { periodColor } from '../../plot/color-utils'
 import {
+  censusRows,
+  clampKnotIndex,
+} from '../../plot/reachability-census'
+import type { ReachabilityKnot, ReachabilityPlotPayload } from '../../api/types'
+import {
   borderCollisionPresentation,
   normalFormPresentation,
   normalizeSpecialPointTypeKey,
@@ -153,6 +158,102 @@ const VIRTUALIZE_THRESHOLD = 120
 const ROW_HEIGHT = 33
 const OVERSCAN = 12
 
+const REACH_BRANCH_WINDOW = 200
+
+/** Branch-reachability census: knot chips + the seven-category seed breakdown
+ * for the selected knot, plus a per-source-branch matched-fraction table.
+ * Period is descriptive, never an identity claim. */
+function ReachabilityCensus({ payload }: { payload: ReachabilityPlotPayload }) {
+  const knots = payload.knots ?? []
+  const [selected, setSelected] = useState(0)
+  const index = clampKnotIndex(payload, selected)
+  const knot: ReachabilityKnot | null = knots[index] ?? null
+  const paramName = payload.paramName || 'parameter'
+
+  if (knots.length === 0) {
+    return (
+      <div className="empty-state" style={{ margin: '18px auto' }}>
+        <span>This basin-reachability run produced no parameter knots.</span>
+      </div>
+    )
+  }
+
+  const rows = knot ? censusRows(knot.counts) : []
+  const total = knot?.counts.total ?? 0
+  const branches = (knot?.branches ?? []).slice(0, REACH_BRANCH_WINDOW)
+  const branchOverflow = (knot?.branches?.length ?? 0) - branches.length
+
+  return (
+    <>
+      <span className="micro">Parameter knot ({paramName})</span>
+      <div className="chip-row" role="group" aria-label="Parameter knots">
+        {knots.map((k, i) => (
+          <button
+            key={i}
+            type="button"
+            className={'ctx-chip' + (i === index ? ' active' : '')}
+            aria-pressed={i === index}
+            onClick={() => setSelected(i)}
+          >
+            {Number(k.param).toPrecision(4)}
+          </button>
+        ))}
+      </div>
+      <p className="set-note">
+        Each seed's minimal-period cycle is period-gated, phase-matched by geometry, and assigned
+        only to a stable covered source branch. The seven categories sum to the full seed denominator.
+      </p>
+      <span className="micro">Seed census · {total} seeds</span>
+      <table className="data">
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th className="num">Count</th>
+            <th className="num">Fraction</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td>{r.label}</td>
+              <td className="num">{r.count}</td>
+              <td className="num">{(r.fraction * 100).toFixed(1)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <span className="micro">Source branches at this knot</span>
+      <table className="data">
+        <thead>
+          <tr>
+            <th>Branch</th>
+            <th className="num">Period</th>
+            <th>Stable</th>
+            <th>Covered</th>
+            <th className="num">Confidence</th>
+            <th className="num">Matched</th>
+          </tr>
+        </thead>
+        <tbody>
+          {branches.map((b, i) => (
+            <tr key={`${b.branchId}-${i}`}>
+              <td title={b.branchId}>{String(b.branchId).slice(0, 8)}</td>
+              <td className="num">P{b.period}</td>
+              <td>{b.stable ? 'yes' : 'no'}</td>
+              <td>{b.covered ? 'yes' : 'no'}</td>
+              <td className="num">{Number(b.confidence).toFixed(2)}</td>
+              <td className="num">{(Number(b.matchedFraction) * 100).toFixed(1)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {branchOverflow > 0 && (
+        <p className="set-note">+{branchOverflow} more source branches not shown.</p>
+      )}
+    </>
+  )
+}
+
 export function BranchesTab({
   session: sessionOverride,
   emptyMessage = 'Run an analysis to see its branches.',
@@ -225,6 +326,9 @@ export function BranchesTab({
         <span>{emptyMessage}</span>
       </div>
     )
+  }
+  if (spec && typeof spec === 'object' && spec.kind === 'reachability') {
+    return <ReachabilityCensus payload={spec as ReachabilityPlotPayload} />
   }
   if (!overlay || rows.length === 0) {
     return (

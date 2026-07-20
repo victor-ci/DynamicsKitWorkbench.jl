@@ -184,6 +184,34 @@ function _workbench_analysis_specs()
                 "supportsSlice" => false,
                 "viewToggles" => String[]
             )
+        ),
+        Dict(
+            "id" => "branch_reachability",
+            "label" => "Basin reachability",
+            "description" => "Staged from a completed continuation or branch-atlas run: at each parameter knot it seeds a grid of initial conditions and reports, per source branch, the fraction of seeds that converge to that branch (its basin reachability), alongside a full seven-category census (matched / unmatched / aperiodic / diverged / unresolved / stability-mismatch / outside-coverage). Render-only; a multistability-aware view of the source branches, not a new continuation.",
+            "supportsRefinement" => false,
+            "entryPoint" => "derived",
+            "capabilities" => Dict(
+                "plotKind" => "reachability",
+                "producesBranches" => false,
+                "supportsRefinement" => false,
+                "supportsSlice" => false,
+                "viewToggles" => String[]
+            )
+        ),
+        Dict(
+            "id" => "tolerance_map",
+            "label" => "Tolerance regime map",
+            "description" => "Staged from a completed 2D bifurcation map: propagates independent component tolerances on the two plane parameters through the fixed classified-map surrogate (Monte-Carlo, nearest physical-cell lookup — never model reruns). Reports nominal-regime probability, dominant regime and its probability, entropy, and unknown / out-of-domain mass as switchable heatmap views. A finite surrogate estimate, not a closed-form tolerance proof.",
+            "supportsRefinement" => false,
+            "entryPoint" => "derived",
+            "capabilities" => Dict(
+                "plotKind" => "heatmap",
+                "producesBranches" => false,
+                "supportsRefinement" => false,
+                "supportsSlice" => false,
+                "viewToggles" => String[]
+            )
         )
     ]
 end
@@ -377,6 +405,34 @@ function _workbench_analysis_option_docs()
         "atlasBranchSwitchingMaxSteps" => "Continuation step cap for each branch-switching probe.",
         "atlasBranchSwitchingMaxSeedCandidates" => "Maximum candidate seeds evaluated per branch-switching probe.",
         "atlasBranchSwitchingMaxBranches" => "Maximum new branches the atlas may add through branch switching.",
+        # Basin reachability (derived from continuation/atlas)
+        "brSourceSessionId" => "Internal: session ID of the completed continuation or atlas source whose branches are measured. Set automatically when staging basin reachability from that session; do not set manually. Participates in result identity together with the source branch content.",
+        "brParamSamples" => "Comma-separated parameter knots at which the seed-basin census is taken. Blank derives evenly spaced knots across the source parameter interval.",
+        "brParamKnots" => "Number of evenly spaced parameter knots derived across the source interval when explicit parameter knots are blank.",
+        "brXIndex" => "State coordinate varied along the seed grid's horizontal axis.",
+        "brYIndex" => "State coordinate varied along the seed grid's vertical axis.",
+        "brXMin" => "Lower bound of the seed grid's horizontal axis. Blank derives a padded bound that encloses the source branch cycles.",
+        "brXMax" => "Upper bound of the seed grid's horizontal axis. Blank derives a padded bound that encloses the source branch cycles.",
+        "brYMin" => "Lower bound of the seed grid's vertical axis. Blank derives a padded bound that encloses the source branch cycles.",
+        "brYMax" => "Upper bound of the seed grid's vertical axis. Blank derives a padded bound that encloses the source branch cycles.",
+        "brXSteps" => "Number of seed-grid intervals along the horizontal axis (grid has steps + 1 points).",
+        "brYSteps" => "Number of seed-grid intervals along the vertical axis (grid has steps + 1 points).",
+        "brMaxPeriod" => "Maximum orbit period a seed may settle to before it is classed aperiodic/high-period.",
+        "brPrecision" => "Orbit-matching tolerance used when detecting each seed's settled period.",
+        "brIterations" => "Iterations (or section crossings) per seed; must exceed the maximum period so a full cycle can close.",
+        "brMatchTolerance" => "Distance below which a settled seed cycle is counted as reaching a source branch cycle.",
+        "brAmbiguityRatio" => "Guard ratio in (0, 1): a seed is only assigned to the nearest branch when the next-nearest branch is at least this much farther, otherwise it stays unresolved.",
+        "brStabilityTol" => "Multiplier tolerance separating stable from unstable settled cycles when the census checks stability agreement.",
+        # Tolerance regime map (derived from bifurcation_map)
+        "tmSourceSessionId" => "Internal: session ID of the completed 2D bifurcation map whose classified regimes are perturbed. Set automatically when staging a tolerance map from that session; do not set manually. Participates in result identity together with the source map content.",
+        "tmToleranceAKind" => "Tolerance distribution applied to the first (horizontal) plane parameter: uniform (± half-width) or Gaussian (standard deviation). Zero means the parameter is treated as exact.",
+        "tmToleranceAScale" => "Tolerance magnitude for the first plane parameter: uniform half-width or Gaussian standard deviation in that parameter's own units. Zero is accepted (exact axis).",
+        "tmToleranceBKind" => "Tolerance distribution applied to the second (vertical) plane parameter: uniform (± half-width) or Gaussian (standard deviation). Zero means the parameter is treated as exact.",
+        "tmToleranceBScale" => "Tolerance magnitude for the second plane parameter: uniform half-width or Gaussian standard deviation in that parameter's own units. Zero is accepted (exact axis).",
+        "tmSamples" => "Monte-Carlo perturbed operating points drawn per grid cell. Larger values tighten the probability estimates (and their Wilson intervals).",
+        "tmSeed" => "Random seed for the deterministic per-cell Monte-Carlo stream; the same seed reproduces the field bitwise regardless of thread count.",
+        "tmAperiodicIsRegime" => "Count aperiodic/high-period cells as their own resolved regime (rather than unknown) when tallying probabilities.",
+        "tmDivergedIsRegime" => "Count diverged cells as their own resolved regime (rather than unknown) when tallying probabilities.",
     )
 end
 
@@ -572,6 +628,34 @@ function _workbench_analysis_option_schema()
         Dict("key" => "rcMinChaoticBasinFraction", "label" => "Min chaotic basin fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinChaoticBasinFractionField", "inputId" => "rcMinChaoticBasinFraction", "appliesTo" => ["robust_chaos"], "default" => 0.8),
         Dict("key" => "rcMinBasinResolvedFraction", "label" => "Min basin resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinBasinResolvedFractionField", "inputId" => "rcMinBasinResolvedFraction", "appliesTo" => ["robust_chaos"], "default" => 0.8),
         Dict("key" => "rcSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "robust_chaos", "fieldId" => "rcSourceSessionIdField", "inputId" => "rcSourceSessionId", "appliesTo" => ["robust_chaos"], "default" => nothing, "advanced" => true),
+        # Basin reachability (derived from a completed continuation/atlas source)
+        Dict("key" => "brSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "branch_reachability", "fieldId" => "brSourceSessionIdField", "inputId" => "brSourceSessionId", "appliesTo" => ["branch_reachability"], "default" => nothing, "advanced" => true),
+        Dict("key" => "brParamSamples", "label" => "Parameter knots", "type" => "csv_number", "group" => "branch_reachability", "fieldId" => "brParamSamplesField", "inputId" => "brParamSamples", "appliesTo" => ["branch_reachability"], "default" => Float64[]),
+        Dict("key" => "brParamKnots", "label" => "Derived knot count", "type" => "optional_positive_int", "group" => "branch_reachability", "fieldId" => "brParamKnotsField", "inputId" => "brParamKnots", "appliesTo" => ["branch_reachability"], "default" => 5),
+        Dict("key" => "brXIndex", "label" => "Seed grid x state index", "type" => "int", "group" => "branch_reachability", "fieldId" => "brXIndexField", "inputId" => "brXIndex", "appliesTo" => ["branch_reachability"], "default" => 1),
+        Dict("key" => "brYIndex", "label" => "Seed grid y state index", "type" => "int", "group" => "branch_reachability", "fieldId" => "brYIndexField", "inputId" => "brYIndex", "appliesTo" => ["branch_reachability"], "default" => 2),
+        Dict("key" => "brXMin", "label" => "Seed grid x minimum", "type" => "optional_number", "group" => "branch_reachability", "fieldId" => "brXMinField", "inputId" => "brXMin", "appliesTo" => ["branch_reachability"], "default" => nothing),
+        Dict("key" => "brXMax", "label" => "Seed grid x maximum", "type" => "optional_number", "group" => "branch_reachability", "fieldId" => "brXMaxField", "inputId" => "brXMax", "appliesTo" => ["branch_reachability"], "default" => nothing),
+        Dict("key" => "brYMin", "label" => "Seed grid y minimum", "type" => "optional_number", "group" => "branch_reachability", "fieldId" => "brYMinField", "inputId" => "brYMin", "appliesTo" => ["branch_reachability"], "default" => nothing),
+        Dict("key" => "brYMax", "label" => "Seed grid y maximum", "type" => "optional_number", "group" => "branch_reachability", "fieldId" => "brYMaxField", "inputId" => "brYMax", "appliesTo" => ["branch_reachability"], "default" => nothing),
+        Dict("key" => "brXSteps", "label" => "Seed grid x steps", "type" => "int", "group" => "branch_reachability", "fieldId" => "brXStepsField", "inputId" => "brXSteps", "appliesTo" => ["branch_reachability"], "default" => 40),
+        Dict("key" => "brYSteps", "label" => "Seed grid y steps", "type" => "int", "group" => "branch_reachability", "fieldId" => "brYStepsField", "inputId" => "brYSteps", "appliesTo" => ["branch_reachability"], "default" => 40),
+        Dict("key" => "brMaxPeriod", "label" => "Max period", "type" => "int", "group" => "branch_reachability", "fieldId" => "brMaxPeriodField", "inputId" => "brMaxPeriod", "appliesTo" => ["branch_reachability"], "default" => 10),
+        Dict("key" => "brPrecision", "label" => "Precision", "type" => "number", "group" => "branch_reachability", "fieldId" => "brPrecisionField", "inputId" => "brPrecision", "appliesTo" => ["branch_reachability"], "default" => 1e-4, "advanced" => true),
+        Dict("key" => "brIterations", "label" => "Iterations", "type" => "int", "group" => "branch_reachability", "fieldId" => "brIterationsField", "inputId" => "brIterations", "appliesTo" => ["branch_reachability"], "default" => 1000, "advanced" => true),
+        Dict("key" => "brMatchTolerance", "label" => "Match tolerance", "type" => "number", "group" => "branch_reachability", "fieldId" => "brMatchToleranceField", "inputId" => "brMatchTolerance", "appliesTo" => ["branch_reachability"], "default" => 1e-3, "advanced" => true),
+        Dict("key" => "brAmbiguityRatio", "label" => "Ambiguity ratio", "type" => "number", "group" => "branch_reachability", "fieldId" => "brAmbiguityRatioField", "inputId" => "brAmbiguityRatio", "appliesTo" => ["branch_reachability"], "default" => 0.5, "advanced" => true),
+        Dict("key" => "brStabilityTol", "label" => "Stability tolerance", "type" => "number", "group" => "branch_reachability", "fieldId" => "brStabilityTolField", "inputId" => "brStabilityTol", "appliesTo" => ["branch_reachability"], "default" => 1e-7, "advanced" => true),
+        # Tolerance regime map (derived from a completed 2D bifurcation map)
+        Dict("key" => "tmSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "tolerance_map", "fieldId" => "tmSourceSessionIdField", "inputId" => "tmSourceSessionId", "appliesTo" => ["tolerance_map"], "default" => nothing, "advanced" => true),
+        Dict("key" => "tmToleranceAKind", "label" => "A-axis tolerance", "type" => "select", "group" => "tolerance_map", "fieldId" => "tmToleranceAKindField", "inputId" => "tmToleranceAKind", "appliesTo" => ["tolerance_map"], "default" => "uniform", "options" => [Dict("value" => "uniform", "label" => "Uniform (± half-width)"), Dict("value" => "gaussian", "label" => "Gaussian (std)")]),
+        Dict("key" => "tmToleranceAScale", "label" => "A-axis tolerance scale", "type" => "number", "group" => "tolerance_map", "fieldId" => "tmToleranceAScaleField", "inputId" => "tmToleranceAScale", "appliesTo" => ["tolerance_map"], "default" => 0.0),
+        Dict("key" => "tmToleranceBKind", "label" => "B-axis tolerance", "type" => "select", "group" => "tolerance_map", "fieldId" => "tmToleranceBKindField", "inputId" => "tmToleranceBKind", "appliesTo" => ["tolerance_map"], "default" => "uniform", "options" => [Dict("value" => "uniform", "label" => "Uniform (± half-width)"), Dict("value" => "gaussian", "label" => "Gaussian (std)")]),
+        Dict("key" => "tmToleranceBScale", "label" => "B-axis tolerance scale", "type" => "number", "group" => "tolerance_map", "fieldId" => "tmToleranceBScaleField", "inputId" => "tmToleranceBScale", "appliesTo" => ["tolerance_map"], "default" => 0.0),
+        Dict("key" => "tmSamples", "label" => "Samples per cell", "type" => "int", "group" => "tolerance_map", "fieldId" => "tmSamplesField", "inputId" => "tmSamples", "appliesTo" => ["tolerance_map"], "default" => 2000),
+        Dict("key" => "tmSeed", "label" => "Random seed", "type" => "string", "group" => "tolerance_map", "fieldId" => "tmSeedField", "inputId" => "tmSeed", "appliesTo" => ["tolerance_map"], "default" => "4483551", "advanced" => true),
+        Dict("key" => "tmAperiodicIsRegime", "label" => "Aperiodic is a regime", "type" => "bool", "group" => "tolerance_map", "fieldId" => "tmAperiodicIsRegimeField", "inputId" => "tmAperiodicIsRegime", "appliesTo" => ["tolerance_map"], "default" => true, "advanced" => true),
+        Dict("key" => "tmDivergedIsRegime", "label" => "Diverged is a regime", "type" => "bool", "group" => "tolerance_map", "fieldId" => "tmDivergedIsRegimeField", "inputId" => "tmDivergedIsRegime", "appliesTo" => ["tolerance_map"], "default" => true, "advanced" => true),
     ]
     return _attach_workbench_analysis_option_docs!(schema)
 end
@@ -770,6 +854,16 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         # Discrete maps (and those that already support basins explicitly) get robust_chaos auto-added.
         if "basins" in supported && "lyapunov_diagram" in supported && "robust_chaos" ∉ supported
             push!(supported, "robust_chaos")
+        end
+        # Basin reachability is derived from a completed continuation/atlas run, so a system is eligible
+        # only when it can produce branches. Staged contextually; hidden from the cold picker.
+        if ("atlas" in supported || "continuation" in supported) && "branch_reachability" ∉ supported
+            push!(supported, "branch_reachability")
+        end
+        # Tolerance regime map is derived from a completed 2D bifurcation map, so eligibility follows
+        # bifurcation_map support. Staged contextually; hidden from the cold picker.
+        if "bifurcation_map" in supported && "tolerance_map" ∉ supported
+            push!(supported, "tolerance_map")
         end
         unique!(supported)
         spec["supportedAnalyses"] = supported

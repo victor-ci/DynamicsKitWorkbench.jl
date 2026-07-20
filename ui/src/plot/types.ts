@@ -1,5 +1,10 @@
 /** Shapes of `session.plot` served by `_plot_payload` (src/server/payload.jl).
  * Typed loosely: the builder reads defensively and unknown fields pass through. */
+import type {
+  ReachabilityPlotPayload,
+  RegimeBoundaryView,
+  ToleranceMapPlotPayload,
+} from '../api/types'
 
 export interface PlotLayoutSpec {
   xTitle?: string
@@ -239,3 +244,6 @@ export type PlotSpec =
   | HeatmapPlotSpec
   | PhasePlotSpec
   | SpectrumPlotSpec
+  | ReachabilityPlotPayload
+  | ToleranceMapPlotPayload
+  | RegimeBoundaryView

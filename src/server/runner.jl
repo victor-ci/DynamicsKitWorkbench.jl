@@ -2262,6 +2262,354 @@ function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Fl
     return Dict("phase_portrait" => result), nothing
 end
 
+# --- Derived-analysis source resolution (T2.3 / T2.4) --------------------------------------------
+# branch_reachability and tolerance_map are derived-only: they consume a completed source session's
+# evidence (continuation/atlas branches, or a bifurcation-map periodicity grid) instead of a fresh
+# cold run. Unlike robust_chaos source reuse — which silently falls back to fresh computation on any
+# mismatch — a derived analysis has no fresh path, so every compatibility failure is raised
+# explicitly. `evidence_key` is a stable content hash of the reused evidence (branch ids + serialized
+# branches, or the serialized map periodicity grid), independent of the ephemeral source session id,
+# so the derived result cache keys on evidence identity rather than session lifetime.
+struct _DerivedSource
+    kind::String
+    source_session_id::String
+    source_analysis_type::String
+    evidence_key::String
+    branches::Vector{BranchResult}
+    branch_ids::Vector{String}
+    branch_summaries::Vector{Dict{String, Any}}
+    map_result::Union{Nothing, BifurcationMapResult}
+    provenance::Dict{String, Any}
+end
+
+function _derived_source_lookup(source_id::AbstractString;
+                                sessions_override::Union{Nothing, AbstractDict}=nothing)
+    if isnothing(sessions_override)
+        return lock(_WORKBENCH_LOCK) do
+            get(_WORKBENCH_SESSIONS, String(source_id), nothing)
+        end
+    end
+    return get(sessions_override, String(source_id), nothing)
+end
+
+# Content-address the derived source: hash the library serialization of the source evidence, but strip
+# the run `timestamp` so an identical source re-computed (or re-opened under a new session id) yields the
+# same evidence key. The evidence identity is the source *content* (branch geometry / classified map),
+# never when it happened to run.
+_strip_volatile_evidence(x) = x
+_strip_volatile_evidence(v::AbstractVector) = Any[_strip_volatile_evidence(x) for x in v]
+function _strip_volatile_evidence(d::AbstractDict)
+    out = Dict{String, Any}()
+    for (k, v) in pairs(d)
+        String(k) == "timestamp" && continue
+        out[String(k)] = _strip_volatile_evidence(v)
+    end
+    return out
+end
+
+_evidence_key(payload) = bytes2hex(sha256(
+    Vector{UInt8}(codeunits(_stable_repr(_strip_volatile_evidence(payload))))))
+
+function _reach_same_param_roles(sys::DynamicalSystem, source_cfg::AbstractDict, derived_cfg::Dict{String, Any})
+    src = source_cfg isa Dict{String, Any} ? source_cfg :
+        Dict{String, Any}(String(k) => v for (k, v) in pairs(source_cfg))
+    p_src = _resolve_param_index(sys, src)
+    p_der = _resolve_param_index(sys, derived_cfg)
+    p_src == p_der || return false
+    return sort(_resolve_linked_param_indices(sys, src, p_src)) ==
+           sort(_resolve_linked_param_indices(sys, derived_cfg, p_der))
+end
+
+function _resolve_derived_source(analysis_type::AbstractString,
+                                 sys::DynamicalSystem,
+                                 system_key::AbstractString,
+                                 resolved_options::AbstractDict,
+                                 import_source::AbstractDict,
+                                 base_params::Vector{Float64},
+                                 run_config::Dict{String, Any};
+                                 log::Union{Nothing, Function}=nothing,
+                                 sessions_override::Union{Nothing, AbstractDict}=nothing)
+    is_reach = analysis_type == "branch_reachability"
+    source_key = is_reach ? "brSourceSessionId" : "tmSourceSessionId"
+    source_id = _as_string(get(run_config, source_key, ""), "")
+    isempty(source_id) && throw(ArgumentError(is_reach ?
+        "Basin reachability is a derived analysis: stage it from a completed continuation or atlas run (no source session was provided)." :
+        "Tolerance regime map is a derived analysis: stage it from a completed bifurcation-map run (no source session was provided)."))
+
+    source = _derived_source_lookup(source_id; sessions_override=sessions_override)
+    isnothing(source) && throw(ArgumentError(
+        "Source session '$source_id' is no longer available. Re-open the source analysis and stage the derived run again."))
+
+    if is_reach
+        source.analysis_type in ("continuation", "atlas") || throw(ArgumentError(
+            "Basin reachability must derive from a continuation or atlas run; source session '$source_id' is a '$(source.analysis_type)' run."))
+    else
+        source.analysis_type == "bifurcation_map" || throw(ArgumentError(
+            "Tolerance regime map must derive from a bifurcation-map run; source session '$source_id' is a '$(source.analysis_type)' run."))
+    end
+
+    same_system = isempty(system_key) ? (source.system.name == sys.name) : (source.system_key == String(system_key))
+    same_system || throw(ArgumentError(
+        "Source session '$source_id' was produced for a different system; re-stage from a matching run."))
+    _plain(source.system_options) == _plain(resolved_options) || throw(ArgumentError(
+        "Source session '$source_id' used different system options; re-stage from a matching run."))
+    _workbench_import_fingerprint(source.import_source) == _workbench_import_fingerprint(import_source) || throw(ArgumentError(
+        "Source session '$source_id' used a different imported-system source; re-stage from a matching run."))
+    source.base_params == base_params || throw(ArgumentError(
+        "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+
+    provenance = Dict{String, Any}(
+        "sourceSessionId" => source_id,
+        "sourceAnalysisType" => source.analysis_type,
+        "sourceSystemKey" => source.system_key,
+        "sourceSystemLabel" => source.system_label,
+        "statusEvidence" => false,
+    )
+
+    if is_reach
+        _reach_same_param_roles(sys, source.run_config, run_config) || throw(ArgumentError(
+            "Source continuation parameter role differs from the derived request; re-stage from a matching run."))
+        snapshot = source.current_snapshot
+        (!isnothing(snapshot) && !isempty(snapshot.branches)) || throw(ArgumentError(
+            "Source session '$source_id' has no completed branches to measure reachability against."))
+        branches = BranchResult[e.branch for e in snapshot.branches]
+        branch_ids = String[e.id for e in snapshot.branches]
+        summaries = Dict{String, Any}[
+            Dict{String, Any}("id" => e.id, "period" => e.branch.period, "source" => e.source)
+            for e in snapshot.branches]
+        evidence_payload = Dict{String, Any}(
+            "kind" => "branch_reachability",
+            "branchIds" => branch_ids,
+            "branches" => Any[_serialize_branch_result(b) for b in branches],
+        )
+        evidence_key = _evidence_key(evidence_payload)
+        provenance["branchCount"] = length(branch_ids)
+        provenance["branchIds"] = branch_ids
+        provenance["branchSummaries"] = summaries
+        return _DerivedSource("branch_reachability", source_id, source.analysis_type, evidence_key,
+                              branches, branch_ids, summaries, nothing, provenance)
+    end
+
+    map_result = get(source.data, "bifurcation_map", nothing)
+    map_result isa BifurcationMapResult || throw(ArgumentError(
+        "Source session '$source_id' does not hold a completed bifurcation-map result."))
+    evidence_key = _evidence_key(_serialize_map_result(map_result))
+    provenance["mapParamNames"] = [String(map_result.param_names[1]), String(map_result.param_names[2])]
+    provenance["mapMaxPeriod"] = map_result.max_period
+    return _DerivedSource("tolerance_map", source_id, source.analysis_type, evidence_key,
+                          BranchResult[], String[], Dict{String, Any}[], map_result, provenance)
+end
+
+_reach_axis_override_present(value) =
+    !isnothing(value) && !(value isa AbstractString && isempty(strip(value)))
+
+function _reach_has_axis_override(run_config::AbstractDict, min_key::AbstractString, max_key::AbstractString)
+    return _reach_axis_override_present(get(run_config, min_key, nothing)) &&
+           _reach_axis_override_present(get(run_config, max_key, nothing))
+end
+
+function _reach_derive_axis_span(branches, index::Int)
+    lo = Inf; hi = -Inf
+    field = Symbol(:x, index)
+    for br in branches
+        for pt in _branch_points(br)
+            hasproperty(pt, field) || continue
+            v = Float64(getproperty(pt, field))
+            isfinite(v) || continue
+            lo = min(lo, v); hi = max(hi, v)
+        end
+    end
+    (isfinite(lo) && isfinite(hi)) || return nothing
+    return (lo, hi)
+end
+
+# Seed-grid bounds are derived from the source branch coordinates (padded), never a blind default box,
+# so a reachability grid always encloses the branch attractors it is measuring. Explicit brX*/brY*
+# overrides win; when only one side is given, the other is still derived from branch coverage.
+function _reach_axis_bounds(branches, index::Int, run_config::AbstractDict,
+                            min_key::AbstractString, max_key::AbstractString)
+    lo_raw = get(run_config, min_key, nothing)
+    hi_raw = get(run_config, max_key, nothing)
+    have_lo = _reach_axis_override_present(lo_raw)
+    have_hi = _reach_axis_override_present(hi_raw)
+    if have_lo && have_hi
+        lo = _as_float(lo_raw, 0.0); hi = _as_float(hi_raw, 1.0)
+        lo < hi || throw(ArgumentError("Seed-grid bound $min_key ($lo) must be < $max_key ($hi)."))
+        return (lo, hi)
+    end
+    derived = _reach_derive_axis_span(branches, index)
+    isnothing(derived) && throw(ArgumentError(
+        "Cannot derive seed-grid bounds for state axis $index from the source branches (no finite branch coordinates); specify $min_key and $max_key explicitly."))
+    lo, hi = derived
+    pad = max(0.25 * (hi - lo), 0.5)
+    lo_final = have_lo ? _as_float(lo_raw, lo) : lo - pad
+    hi_final = have_hi ? _as_float(hi_raw, hi) : hi + pad
+    lo_final < hi_final || throw(ArgumentError(
+        "Derived seed-grid bounds for state axis $index collapsed to an empty span; specify $min_key and $max_key explicitly."))
+    return (lo_final, hi_final)
+end
+
+function _branch_reachability_config(sys::DynamicalSystem,
+                                     base_params::Vector{Float64},
+                                     run_config::Dict{String, Any},
+                                     branches,
+                                     branch_ids::Vector{String})
+    param_index = _resolve_param_index(sys, run_config)
+    linked = _resolve_linked_param_indices(sys, run_config, param_index)
+
+    param_min = _as_float(get(run_config, "paramMin", 0.0), 0.0)
+    param_max = _as_float(get(run_config, "paramMax", 1.0), 1.0)
+    isfinite(param_min) && isfinite(param_max) && param_max > param_min || throw(ArgumentError(
+        "Basin reachability requires finite source parameter bounds with paramMax > paramMin; got paramMin=$param_min, paramMax=$param_max."))
+
+    knots = _as_float_vector(get(run_config, "brParamSamples", Float64[]), Float64[])
+    filter!(isfinite, knots)
+    if isempty(knots)
+        n = clamp(_as_int(get(run_config, "brParamKnots", 5), 5), 2, 64)
+        knots = collect(range(param_min, param_max; length=n))
+    end
+    sort!(unique!(knots))
+
+    x_index = clamp(_as_int(get(run_config, "brXIndex", 1), 1), 1, sys.dim)
+    y_default = min(sys.dim, 2)
+    y_index = clamp(_as_int(get(run_config, "brYIndex", y_default), y_default), 1, sys.dim)
+    x_index == y_index && throw(ArgumentError(
+        "Basin reachability seed-grid axes must be distinct; got x_index=y_index=$x_index. Set brXIndex/brYIndex to different state coordinates."))
+
+    x_min, x_max = _reach_axis_bounds(branches, x_index, run_config, "brXMin", "brXMax")
+    y_min, y_max = _reach_axis_bounds(branches, y_index, run_config, "brYMin", "brYMax")
+
+    max_period = max(1, _as_int(get(run_config, "brMaxPeriod", 8), 8))
+    iterations = max(max_period + 1, _as_int(get(run_config, "brIterations", 1000), 1000))
+    x_steps = clamp(_as_int(get(run_config, "brXSteps", 50), 50), 2, 400)
+    y_steps = clamp(_as_int(get(run_config, "brYSteps", 50), 50), 2, 400)
+
+    config = BranchReachabilityConfig(
+        param_samples = knots,
+        param_index = param_index,
+        linked_param_indices = linked,
+        base_params = copy(base_params),
+        x_min = x_min, x_max = x_max, x_steps = x_steps,
+        y_min = y_min, y_max = y_max, y_steps = y_steps,
+        x_index = x_index, y_index = y_index,
+        max_period = max_period,
+        precision = _as_float(get(run_config, "brPrecision", 1e-4), 1e-4),
+        iterations = iterations,
+        match_tolerance = _as_float(get(run_config, "brMatchTolerance", 1e-3), 1e-3),
+        ambiguity_ratio = _as_float(get(run_config, "brAmbiguityRatio", 0.5), 0.5),
+        stability_tol = _as_float(get(run_config, "brStabilityTol", 1e-7), 1e-7),
+        branch_ids = copy(branch_ids),
+        threaded = _as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        ode_solver = _as_string(get(run_config, "solver", "auto"), "auto"),
+        ode_reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8),
+        ode_abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8),
+        min_crossing_time = sys isa ContinuousODE ? _workbench_min_crossing_time(run_config) : 1e-6,
+    )
+
+    seed_grid = Dict{String, Any}(
+        "xIndex" => x_index, "yIndex" => y_index,
+        "xMin" => x_min, "xMax" => x_max, "xSteps" => x_steps,
+        "yMin" => y_min, "yMax" => y_max, "ySteps" => y_steps,
+        "xBoundsDerived" => !_reach_has_axis_override(run_config, "brXMin", "brXMax"),
+        "yBoundsDerived" => !_reach_has_axis_override(run_config, "brYMin", "brYMax"),
+    )
+    return config, seed_grid
+end
+
+function _run_branch_reachability_analysis(sys::DynamicalSystem,
+                                           base_params::Vector{Float64},
+                                           run_config::Dict{String, Any},
+                                           source::_DerivedSource;
+                                           log::Union{Nothing, Function}=nothing)
+    config, seed_grid = _branch_reachability_config(sys, base_params, run_config, source.branches, source.branch_ids)
+
+    !isnothing(log) && log("Basin reachability started: $(length(source.branches)) source branch(es), $(length(config.param_samples)) parameter knot(s), seed grid $(config.x_steps)x$(config.y_steps) over state axes ($(config.x_index),$(config.y_index)).")
+    started_ns = time_ns()
+    result = _branch_reachability(sys, source.branches, config; log=log)
+    !isnothing(log) && log("Basin reachability complete in $(round((time_ns() - started_ns) / 1e6, digits=1)) ms; $(length(result.samples)) knot(s).")
+
+    diagnostics = Dict{String, Any}(
+        "sourceReuse" => source.provenance,
+        "seedGrid" => seed_grid,
+    )
+    data = Dict{String, Any}(
+        "branch_reachability" => result,
+        "diagnostics" => diagnostics,
+        "source_session_id" => source.source_session_id,
+    )
+    return data, nothing
+end
+
+function _tolerance_from_run_config(run_config::AbstractDict, kind_key::AbstractString, scale_key::AbstractString)
+    kind = lowercase(_as_string(get(run_config, kind_key, "uniform"), "uniform"))
+    scale = _as_float(get(run_config, scale_key, 0.0), 0.0)
+    (isfinite(scale) && scale >= 0) || throw(ArgumentError(
+        "Tolerance scale ($scale_key) must be finite and >= 0; got $scale. Use 0 for an exact (no-jitter) component."))
+    kind == "gaussian" && return GaussianTolerance(scale)
+    kind == "uniform" && return UniformTolerance(scale)
+    throw(ArgumentError("Unknown tolerance kind '$kind' for $kind_key; expected 'uniform' or 'gaussian'."))
+end
+
+function _tolerance_seed(raw)
+    raw === nothing && return ToleranceConfig().seed
+    if raw isa Integer
+        raw >= 0 || throw(ArgumentError("Tolerance seed must be a non-negative integer; got $raw."))
+        return UInt64(raw)
+    elseif raw isa AbstractString
+        s = strip(raw)
+        isempty(s) && return ToleranceConfig().seed
+        v = tryparse(UInt64, s)
+        isnothing(v) && throw(ArgumentError("Tolerance seed must be a non-negative integer; got '$raw'."))
+        return v
+    elseif raw isa Real
+        (isfinite(raw) && raw >= 0) || throw(ArgumentError("Tolerance seed must be a non-negative integer; got $raw."))
+        return UInt64(round(raw))
+    end
+    throw(ArgumentError("Tolerance seed must be a non-negative integer; got a $(typeof(raw))."))
+end
+
+function _run_tolerance_map_analysis(sys::DynamicalSystem,
+                                     base_params::Vector{Float64},
+                                     run_config::Dict{String, Any},
+                                     source::_DerivedSource;
+                                     log::Union{Nothing, Function}=nothing)
+    map_result = source.map_result
+    isnothing(map_result) && throw(ArgumentError("Tolerance regime map has no source bifurcation-map result."))
+
+    tol_a = _tolerance_from_run_config(run_config, "tmToleranceAKind", "tmToleranceAScale")
+    tol_b = _tolerance_from_run_config(run_config, "tmToleranceBKind", "tmToleranceBScale")
+    n_samples = max(1, _as_int(get(run_config, "tmSamples", 2000), 2000))
+    seed = _tolerance_seed(get(run_config, "tmSeed", nothing))
+
+    config = ToleranceConfig(
+        tolerance_a = tol_a,
+        tolerance_b = tol_b,
+        n_samples = n_samples,
+        seed = seed,
+        threaded = _as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        aperiodic_is_regime = _as_bool(get(run_config, "tmAperiodicIsRegime", true), true),
+        diverged_is_regime = _as_bool(get(run_config, "tmDivergedIsRegime", true), true),
+    )
+
+    !isnothing(log) && log("Tolerance regime map started: $(n_samples) samples/cell, seed=$(seed); periodicity-only classification (status_evidence=false).")
+    started_ns = time_ns()
+    # No `cells`/`status_codes` supplied: the map runner retains only a periodicity grid, so
+    # classification is periodicity-only (status_evidence=false) — declared honestly, never faked.
+    result = _tolerance_regime_map(map_result, config)
+    !isnothing(log) && log("Tolerance regime map complete in $(round((time_ns() - started_ns) / 1e6, digits=1)) ms.")
+
+    diagnostics = Dict{String, Any}(
+        "sourceReuse" => source.provenance,
+        "statusEvidence" => false,
+    )
+    data = Dict{String, Any}(
+        "tolerance_map" => result,
+        "diagnostics" => diagnostics,
+        "source_session_id" => source.source_session_id,
+    )
+    return data, nothing
+end
+
 function _run_workbench_analysis(payload::Dict{String, Any})
     started_ns = time_ns()
     analysis_type = _as_string(get(payload, "analysisType", "atlas"), "atlas")
@@ -2288,7 +2636,26 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")
 
         import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
-        cache_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, merged_run_config)
+
+        # Derived analyses (T2.3/T2.4) resolve and validate their completed source session up front so
+        # its content-addressed evidence key flows into the result cache key (not the ephemeral source
+        # session id). Any incompatibility raises here — there is no fresh fallback path.
+        derived_source = nothing
+        if analysis_type in ("branch_reachability", "tolerance_map")
+            derived_source = _resolve_derived_source(analysis_type, sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+            merged_run_config["sourceEvidenceKey"] = derived_source.evidence_key
+            log("Derived source resolved: session='$(derived_source.source_session_id)' evidenceKey='$(derived_source.evidence_key)' (content-addressed, session-id independent).")
+        end
+
+        key_config = merged_run_config
+        if !isnothing(derived_source)
+            # Key on evidence content (sourceEvidenceKey), not the ephemeral source session id, so an
+            # identical source re-opened under a new id still hits the cache.
+            key_config = copy(merged_run_config)
+            delete!(key_config, "brSourceSessionId")
+            delete!(key_config, "tmSourceSessionId")
+        end
+        cache_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, key_config)
         cache_result_file = _workbench_result_path(cache_key, analysis_type, system_key)
         cache_enabled = _as_bool(get(merged_run_config, "fileCache", true), true)
 
@@ -2337,6 +2704,10 @@ function _run_workbench_analysis(payload::Dict{String, Any})
             _run_basins_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "bifurcation_map"
             _run_bifurcation_map_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
+        elseif analysis_type == "branch_reachability"
+            _run_branch_reachability_analysis(sys, base_params, merged_run_config, derived_source; log=log)
+        elseif analysis_type == "tolerance_map"
+            _run_tolerance_map_analysis(sys, base_params, merged_run_config, derived_source; log=log)
         elseif analysis_type == "robust_chaos"
             _run_robust_chaos_analysis(
                 sys,

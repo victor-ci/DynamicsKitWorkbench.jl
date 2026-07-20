@@ -304,6 +304,13 @@ end
 
 _matrix_row_payload(mat::AbstractMatrix) = [collect(row) for row in eachrow(mat)]
 
+# Special-float-preserving row payload: distances/margins carry meaning in their non-finite values
+# (Inf = no boundary along the grid line, NaN = invalid/unknown cell), which `_json_safe` would flatten
+# to a single `null`. Encode each cell as a finite number or one of the string tokens the frontend
+# decodes ("inf"/"-inf"/"nan"), matching the library's own special-float wire encoding.
+_encode_special_cell(v::Real) = isfinite(v) ? Float64(v) : (isnan(v) ? "nan" : (v > 0 ? "inf" : "-inf"))
+_special_float_row_payload(mat::AbstractMatrix) = [Any[_encode_special_cell(v) for v in row] for row in eachrow(mat)]
+
 function _transposed_matrix_row_payload(value)
     if value isa AbstractMatrix{<:Real}
         return _matrix_row_payload(value')
@@ -1835,6 +1842,231 @@ function _robust_chaos_evidence_plot_payload(
     error("Unknown certificate evidence view '$view'. Choose lyapunov, atlas, or basins.")
 end
 
+# Branch-reachability plot payload: one matched-fraction curve per source branch across the parameter
+# knots, plus a bounded per-knot census (seven category counts over the stated full seed denominator +
+# per-branch period/stable/covered/confidence/fraction). The heavy per-cell assignment/status/distance
+# matrices stay in the library-owned serialization; they are never expanded into the normal payload.
+function _reachability_plot_payload(session::WorkbenchSession)
+    result = session.data["branch_reachability"]
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    params = Float64[s.param for s in result.samples]
+    branch_ids = collect(result.branch_ids)
+    branch_periods = collect(result.branch_periods)
+
+    series = Vector{Dict{String, Any}}(undef, length(branch_ids))
+    for k in eachindex(branch_ids)
+        fractions = Float64[
+            get(_branch_reachability_fractions(s), branch_ids[k], NaN) for s in result.samples]
+        series[k] = Dict{String, Any}(
+            "branchId" => branch_ids[k],
+            "period" => k <= length(branch_periods) ? branch_periods[k] : 0,
+            "fractions" => fractions,
+        )
+    end
+
+    knots = Vector{Dict{String, Any}}(undef, length(result.samples))
+    for (i, s) in enumerate(result.samples)
+        counts = _reachability_category_counts(s)
+        fracs = _reachability_category_fractions(s)
+        branches = Vector{Dict{String, Any}}(undef, length(s.branch_ids))
+        for k in eachindex(s.branch_ids)
+            branches[k] = Dict{String, Any}(
+                "branchId" => s.branch_ids[k],
+                "period" => s.branch_periods[k],
+                "stable" => s.branch_stable[k],
+                "covered" => s.branch_covered[k],
+                "confidence" => s.branch_confidence[k],
+                "matchedCount" => s.matched_counts[k],
+                "matchedFraction" => s.matched_fractions[k],
+            )
+        end
+        knots[i] = Dict{String, Any}(
+            "param" => s.param,
+            "counts" => Dict{String, Any}(
+                "matched" => counts.matched,
+                "unmatched" => counts.unmatched,
+                "aperiodic" => counts.aperiodic,
+                "diverged" => counts.diverged,
+                "unresolved" => counts.unresolved,
+                "stabilityMismatch" => counts.stability_mismatch,
+                "outsideCoverage" => counts.outside_coverage,
+                "total" => counts.total,
+            ),
+            "fractions" => Dict{String, Any}(
+                "matched" => fracs.matched,
+                "unmatched" => fracs.unmatched,
+                "aperiodic" => fracs.aperiodic,
+                "diverged" => fracs.diverged,
+                "unresolved" => fracs.unresolved,
+                "stabilityMismatch" => fracs.stability_mismatch,
+                "outsideCoverage" => fracs.outside_coverage,
+            ),
+            "branches" => branches,
+        )
+    end
+
+    return Dict{String, Any}(
+        "kind" => "reachability",
+        "layout" => _plot_layout_payload(session),
+        "paramName" => String(result.param_name),
+        "params" => params,
+        "branchIds" => branch_ids,
+        "branchPeriods" => branch_periods,
+        "series" => series,
+        "knots" => knots,
+        "seedGrid" => get(diagnostics, "seedGrid", Dict{String, Any}()),
+        "sourceReuse" => get(diagnostics, "sourceReuse", Dict{String, Any}()),
+    )
+end
+
+# Tolerance-regime-map plot payload: the derived heatmap layers the UI can switch between. Unknown and
+# out-of-domain probabilities are shipped as *separate* layers (never combined), and the Wilson
+# interval bounds/standard error ride alongside for the nominal-probability confidence overlay.
+function _tolerance_map_plot_payload(session::WorkbenchSession)
+    result = session.data["tolerance_map"]
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    return Dict{String, Any}(
+        "kind" => "toleranceHeatmap",
+        "layout" => _plot_layout_payload(session),
+        "x" => copy(result.a_grid),
+        "y" => copy(result.b_grid),
+        "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
+        "regimeLabels" => collect(result.regime_labels),
+        "maxPeriod" => isempty(result.regime_labels) ? 0 : maximum(result.regime_labels),
+        "layers" => Dict{String, Any}(
+            "nominalProbability" => _matrix_row_payload(result.nominal_probability'),
+            "nominalRegime" => _matrix_row_payload(result.nominal_regime'),
+            "dominantRegime" => _matrix_row_payload(result.dominant_regime'),
+            "dominantProbability" => _matrix_row_payload(result.dominant_probability'),
+            "entropy" => _matrix_row_payload(result.entropy'),
+            "unknownProbability" => _matrix_row_payload(result.unknown_probability'),
+            "oodProbability" => _matrix_row_payload(result.out_of_domain_probability'),
+        ),
+        "nominalResolved" => _matrix_row_payload(result.nominal_resolved'),
+        "wilson" => Dict{String, Any}(
+            "lower" => _matrix_row_payload(result.nominal_ci_lower'),
+            "upper" => _matrix_row_payload(result.nominal_ci_upper'),
+            "standardError" => _matrix_row_payload(result.nominal_standard_error'),
+        ),
+        "nSamples" => result.n_samples,
+        "nEffective" => result.n_effective,
+        "seed" => string(result.seed),
+        "toleranceA" => _tolerance_descriptor(result.tolerance_a),
+        "toleranceB" => _tolerance_descriptor(result.tolerance_b),
+        "statusEvidence" => result.status_evidence,
+        "convention" => result.convention,
+        "summary" => _tolerance_summary_payload(result),
+        "sourceReuse" => get(diagnostics, "sourceReuse", Dict{String, Any}()),
+    )
+end
+
+_tolerance_descriptor(tol::UniformTolerance) = Dict{String, Any}("kind" => "uniform", "scale" => tol.half_width)
+_tolerance_descriptor(tol::GaussianTolerance) = Dict{String, Any}("kind" => "gaussian", "scale" => tol.std)
+_tolerance_descriptor(::AbstractTolerance) = Dict{String, Any}("kind" => "unknown", "scale" => 0.0)
+
+function _tolerance_summary_payload(result)
+    s = _tolerance_regime_summary(result)
+    return Dict{String, Any}(
+        "nCells" => s.n_cells,
+        "nRegimes" => s.n_regimes,
+        "nEffective" => s.n_effective,
+        "meanNominalProbability" => s.mean_nominal_probability,
+        "meanEntropy" => s.mean_entropy,
+        "meanOutOfDomainProbability" => s.mean_out_of_domain_probability,
+        "meanUnknownProbability" => s.mean_unknown_probability,
+    )
+end
+
+# Regime-boundary margin view (lazy /regime-boundary route). `mode` selects the margin surface:
+# "euclidean" (isotropic cell-centre distance), "a" (single-parameter drift along the A axis), or
+# "b" (along the B axis). Distances carry special-float meaning (Inf = no boundary on that grid line,
+# NaN = invalid/unknown cell), so they are wire-encoded with tokens the frontend decodes. Parallel
+# boolean masks let the UI blank unknown cells and annotate edge-censored (≥) lower bounds.
+const _REGIME_BOUNDARY_MODES = ("euclidean", "a", "b")
+
+function _regime_boundary_view_payload(session::WorkbenchSession, result, mode::AbstractString)
+    mode in _REGIME_BOUNDARY_MODES || throw(ArgumentError(
+        "Unknown regime-boundary mode '$mode'; choose euclidean, a, or b."))
+    distance = mode == "a" ? result.distance_a : (mode == "b" ? result.distance_b : result.distance)
+    summary = _regime_boundary_summary(result)
+    return Dict{String, Any}(
+        "kind" => "regimeBoundary",
+        "layout" => _plot_layout_payload(session),
+        "mode" => mode,
+        "x" => copy(result.a_grid),
+        "y" => copy(result.b_grid),
+        "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
+        "z" => _special_float_row_payload(distance'),
+        "labels" => _matrix_row_payload(result.labels'),
+        "valid" => _matrix_row_payload(result.valid'),
+        "resolved" => _matrix_row_payload(result.resolved'),
+        "boundaryMask" => _matrix_row_payload(result.boundary_mask'),
+        "boundaryKind" => _matrix_row_payload(result.boundary_kind'),
+        "edgeCensored" => _matrix_row_payload(result.edge_censored'),
+        "edgePolicy" => String(result.edge_policy),
+        "statusEvidence" => result.status_evidence,
+        "convention" => result.convention,
+        "summary" => Dict{String, Any}(
+            "nCells" => summary.n_cells,
+            "nValid" => summary.n_valid,
+            "nUnknown" => summary.n_unknown,
+            "nBoundary" => summary.n_boundary,
+            "nEdgeCensored" => summary.n_edge_censored,
+            "minMargin" => summary.min_margin,
+            "medianMargin" => summary.median_margin,
+        ),
+    )
+end
+
+function _regime_boundary_config_from_query(query::AbstractDict)
+    edge_policy = lowercase(_as_string(get(query, "edgePolicy", "censored"), "censored"))
+    edge_policy in ("censored", "boundary", "ignore") || throw(ArgumentError(
+        "Unknown regime-boundary edge policy '$edge_policy'; choose censored, boundary, or ignore."))
+    return RegimeBoundaryConfig(
+        edge_policy = Symbol(edge_policy),
+        aperiodic_is_regime = _as_bool(get(query, "aperiodicIsRegime", nothing), true),
+        diverged_is_regime = _as_bool(get(query, "divergedIsRegime", nothing), true),
+    )
+end
+
+# Lazily derive (and in-session cache) the regime-boundary margins for a bifurcation-map session.
+# This is a cheap deterministic transform of the existing periodicity grid: no new session, no result
+# file, and no on-disk cache write. Results are memoised per config on the live session object, so a
+# restored map session recomputes on first request but reuses thereafter. `_serialize_session_data`
+# ignores the cache key, so it never bloats saved sessions.
+function _regime_boundary_result_cached!(session::WorkbenchSession, map_result, config, config_key::AbstractString)
+    cached = lock(_WORKBENCH_LOCK) do
+        cache = get(session.data, "_regime_boundary_cache", nothing)
+        cache isa AbstractDict ? get(cache, config_key, nothing) : nothing
+    end
+    cached isa RegimeBoundaryResult && return cached
+    result = _regime_boundary_distances(map_result; config=config)
+    lock(_WORKBENCH_LOCK) do
+        cache = get(session.data, "_regime_boundary_cache", nothing)
+        if !(cache isa AbstractDict)
+            cache = Dict{String, Any}()
+            session.data["_regime_boundary_cache"] = cache
+        end
+        cache[config_key] = result
+    end
+    return result
+end
+
+function _regime_boundary_route_payload(session::WorkbenchSession, query::AbstractDict)
+    session.analysis_type == "bifurcation_map" || throw(ArgumentError(
+        "Regime-boundary margins are available only for bifurcation-map sessions; this is a '$(session.analysis_type)' session."))
+    map_result = get(session.data, "bifurcation_map", nothing)
+    map_result isa BifurcationMapResult || throw(ArgumentError(
+        "This session does not hold a bifurcation-map result to derive margins from."))
+    mode = lowercase(_as_string(get(query, "mode", "euclidean"), "euclidean"))
+    mode in _REGIME_BOUNDARY_MODES || throw(ArgumentError(
+        "Unknown regime-boundary mode '$mode'; choose euclidean, a, or b."))
+    config = _regime_boundary_config_from_query(query)
+    config_key = string(config.edge_policy, ':', config.aperiodic_is_regime, ':', config.diverged_is_regime)
+    result = _regime_boundary_result_cached!(session, map_result, config, config_key)
+    return _regime_boundary_view_payload(session, result, mode)
+end
+
 function _plot_payload(session::WorkbenchSession;
                        omit_current_snapshot::Bool=false,
                        current_family_metadata::Union{Nothing, AbstractDict}=nothing,
@@ -2054,6 +2286,14 @@ function _plot_payload(session::WorkbenchSession;
             "evidenceViews" => get(session.data, "robust_chaos_evidence", nothing) isa RobustChaosEvidence ?
                 ["lyapunov", "atlas", "basins"] : String[],
         )
+    end
+
+    if analysis_type == "branch_reachability"
+        return _reachability_plot_payload(session)
+    end
+
+    if analysis_type == "tolerance_map"
+        return _tolerance_map_plot_payload(session)
     end
 
     return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))

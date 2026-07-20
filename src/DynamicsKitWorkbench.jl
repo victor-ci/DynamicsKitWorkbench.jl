@@ -19,7 +19,7 @@ using JLD2                  # session/result persistence (jldsave, load, save)
 using Plots                 # PNG / heatmap export (savefig, heatmap, cgrad)
 using Dates
 using Unicode
-using SHA                   # sha1, bytes2hex — source/result fingerprints
+using SHA                   # sha1, sha256, bytes2hex — source/result fingerprints
 using UUIDs                 # uuid4 — session + imported-module ids
 using StaticArrays          # SVector
 using LinearAlgebra         # dot, norm

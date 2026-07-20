@@ -95,3 +95,28 @@ const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
 const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
 const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
 const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
+
+# Branch reachability (T2.3): multistability-aware census that reports, per continuation/atlas
+# branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this
+# only from a completed continuation/atlas source; the library owns the census and its wire format.
+const _branch_reachability = branch_reachability
+const _reachability_category_counts = reachability_category_counts
+const _reachability_category_fractions = reachability_category_fractions
+const _branch_reachability_fractions = branch_reachability_fractions
+const _branch_reachability_status_label = branch_reachability_status_label
+const _serialize_branch_reachability_result = serialize_branch_reachability_result
+const _deserialize_branch_reachability_result = deserialize_branch_reachability_result
+
+# Tolerance / regime-margin fields (T2.4): both derive from a completed 2D bifurcation-map result.
+# `regime_boundary_distances` is the cheap deterministic margin transform (lazy, same-session view);
+# `tolerance_regime_map` is the Monte-Carlo component-tolerance propagation (derived heatmap session).
+# The workbench supplies neither `cells` nor `status_codes` because the map runner does not retain a
+# MapCellGrid in session data — classification runs on periodicity alone (status_evidence=false).
+const _regime_boundary_distances = regime_boundary_distances
+const _tolerance_regime_map = tolerance_regime_map
+const _regime_boundary_summary = regime_boundary_summary
+const _tolerance_regime_summary = tolerance_regime_summary
+const _serialize_regime_boundary_result = serialize_regime_boundary_result
+const _deserialize_regime_boundary_result = deserialize_regime_boundary_result
+const _serialize_tolerance_map_result = serialize_tolerance_map_result
+const _deserialize_tolerance_map_result = deserialize_tolerance_map_result

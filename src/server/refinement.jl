@@ -5,6 +5,10 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
     diagnostics = _plain(get(session.data, "diagnostics", Dict{String, Any}()))
     current_family_metadata = !isnothing(session.current_snapshot) ? _snapshot_cached_branch_metadata(session, session.current_snapshot) : nothing
     preview_family_metadata = !isnothing(session.preview_snapshot) ? _snapshot_cached_branch_metadata(session, session.preview_snapshot) : nothing
+    source_session_id = let v = get(session.data, "source_session_id", nothing)
+        s = isnothing(v) ? "" : _as_string(v, "")
+        isempty(s) ? nothing : s
+    end
     Dict(
         "id" => session.id,
         "analysisType" => session.analysis_type,
@@ -20,6 +24,7 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "periods" => periods,
         "skeletonParams" => skeleton_params,
         "supportsRefinement" => session.analysis_type == "atlas",
+        "sourceSessionId" => source_session_id,
         "hasPriorDiscovery" => _session_has_prior_discovery(session),
         "savedFile" => session.saved_file,
         "analysisRuntimeMs" => _session_total_runtime_ms(session),

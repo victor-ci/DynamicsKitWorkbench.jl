@@ -199,7 +199,137 @@ export function certifyThisRegion() {
     )
 }
 
-// ─── Certificate drill-down actions ─────────────────────────────────────────
+// ─── Derived render-only analyses (T2.3 / T2.4) ─────────────────────────────
+
+/** True when the given session's system supports the target analysis. */
+function systemSupports(session: SessionPayload, targetAnalysis: string): boolean {
+  const system = useCatalogStore.getState().systems.find((sys) => sys.id === session.systemKey)
+  return !!system?.supportedAnalyses?.includes(targetAnalysis)
+}
+
+/** "Measure basin reach" is offered on a completed continuation/atlas session
+ * whose system supports branch_reachability. */
+export function measureBasinReachAvailable(session: SessionPayload | null): boolean {
+  if (!session) return false
+  if (session.analysisType !== 'continuation' && session.analysisType !== 'atlas') return false
+  if (session.plot == null) return false
+  return systemSupports(session, 'branch_reachability')
+}
+
+/** "Propagate tolerances" is offered on a completed bifurcation_map session
+ * whose system supports tolerance_map. */
+export function propagateTolerancesAvailable(session: SessionPayload | null): boolean {
+  if (!session) return false
+  if (session.analysisType !== 'bifurcation_map') return false
+  if (session.plot == null) return false
+  return systemSupports(session, 'tolerance_map')
+}
+
+/** Stage a branch-reachability (basin reachability) run from a completed
+ * continuation/atlas session. Render-only — staged, never
+ * auto-run. Reuses the source's swept interval and pins the source session id
+ * so the backend can reuse its branch evidence. */
+export function measureBasinReach() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !measureBasinReachAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const carried: Record<string, unknown> = {
+    analysisParams: rc.analysisParams,
+    bifurcationParam: rc.bifurcationParam,
+    linkedBifurcationParams: rc.linkedBifurcationParams,
+    paramMin: rc.paramMin,
+    paramMax: rc.paramMax,
+    brSourceSessionId: session.id,
+  }
+  if (!stageIntoConfigure(session, 'branch_reachability', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'branch-reachability',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+  run.addLog(
+    'Basin reachability staged — review the seed grid and parameter knots, then Run.',
+    'success',
+  )
+  useUiStore.getState().toast('Basin reachability staged — review the seed grid, then Run', 'warn')
+}
+
+/** Stage a tolerance regime-map run from a completed bifurcation_map session.
+ * Render-only surrogate estimate — staged, never auto-run. */
+export function propagateTolerances() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !propagateTolerancesAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const quarterCell = (minValue: unknown, maxValue: unknown, stepsValue: unknown) => {
+    const min = Number(minValue)
+    const max = Number(maxValue)
+    const steps = Number(stepsValue)
+    return Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(steps) && steps > 0 && max > min
+      ? (max - min) / (4 * steps)
+      : 0
+  }
+  const carried: Record<string, unknown> = {
+    analysisParams: rc.analysisParams,
+    tmSourceSessionId: session.id,
+    tmToleranceAScale: quarterCell(rc.mapAMin, rc.mapAMax, rc.mapASteps),
+    tmToleranceBScale: quarterCell(rc.mapBMin, rc.mapBMax, rc.mapBSteps),
+  }
+  if (!stageIntoConfigure(session, 'tolerance_map', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'tolerance-map',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+  run.addLog(
+    'Tolerance regime map staged — review tolerance kinds/scales and sampling, then Run (finite classified-map surrogate estimate).',
+    'success',
+  )
+  useUiStore.getState().toast('Tolerance regime map staged — review tolerances, then Run', 'warn')
+}
+
+/** Provenance for the two derived render-only analyses (source back-nav). */
+export interface DerivedProvenance {
+  kind: 'branch-reachability' | 'tolerance-map'
+  sourceSessionId: string
+  sourceLabel: string
+  sourceAnalysisType: string
+}
+
+const DERIVED_PROVENANCE_KINDS = new Set(['branch-reachability', 'tolerance-map'])
+
+/** Extract derived provenance from a session's uiState.derivedFrom if present. */
+export function derivedProvenance(uiState: unknown): DerivedProvenance | null {
+  const df = (uiState as { derivedFrom?: unknown } | undefined)?.derivedFrom
+  if (!df || typeof df !== 'object') return null
+  const d = df as Record<string, unknown>
+  if (typeof d.kind !== 'string' || !DERIVED_PROVENANCE_KINDS.has(d.kind)) return null
+  if (typeof d.sourceSessionId !== 'string' || typeof d.sourceLabel !== 'string') return null
+  return {
+    kind: d.kind as DerivedProvenance['kind'],
+    sourceSessionId: d.sourceSessionId,
+    sourceLabel: d.sourceLabel,
+    sourceAnalysisType: typeof d.sourceAnalysisType === 'string' ? d.sourceAnalysisType : 'unknown',
+  }
+}
+
+/** Navigate back to a derived analysis's source session (fetched from server). */
+export async function goBackToDerivedSource(provenance: DerivedProvenance): Promise<void> {
+  const run = useRunStore.getState()
+  try {
+    const { getRun } = await import('../api/client')
+    const data = await getRun(provenance.sourceSessionId)
+    const { adoptSession } = await import('./session-actions')
+    adoptSession(data.session, provenance.sourceLabel)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    run.addLog(`Could not return to ${provenance.sourceLabel}: ${detail}`, 'error')
+    useUiStore.getState().toast(`Could not return to the source session: ${detail}`, 'warn')
+  }
+}
 
 /** Stage a lyapunov_diagram run over the certificate interval. */
 export function stageLyapunovFromCert() {
