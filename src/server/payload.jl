@@ -1232,20 +1232,13 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
     return points
 end
 
-# Overlay map-native fold/flip/NS points as additional special-point markers. New results key them
-# by branch identity so atlas refinement cannot misassign annotations; saved results from the
-# original continuation-only implementation retain positional-vector compatibility.
+# Overlay map fold/flip/NS points as additional special-point markers, keyed by
+# branch identity so atlas refinement cannot misassign annotations.
 function _append_map_special_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     map_sets = get(session.data, "map_special_points", nothing)
-    isnothing(map_sets) && return points
-    for (i, entry) in enumerate(snapshot.branches)
-        located = if map_sets isa AbstractDict
-            get(map_sets, entry.id, nothing)
-        elseif map_sets isa AbstractVector
-            i <= length(map_sets) ? map_sets[i] : nothing
-        else
-            nothing
-        end
+    map_sets isa AbstractDict || return points
+    for entry in snapshot.branches
+        located = get(map_sets, entry.id, nothing)
         (located === nothing || isempty(located)) && continue
         traces = _session_branch_phase_payloads_cached(session, entry)
         isempty(traces) && continue
@@ -1324,21 +1317,15 @@ function _border_collision_classification_view(classification)
 end
 
 # Overlay border-collision points as additional special-point markers of type `bcb`. Like
-# `_append_map_special_points!` these are keyed by branch identity for new results (atlas refinement
-# safe) with a positional-vector fallback for legacy saved sessions. Every returned point — including
+# `_append_map_special_points!` these are keyed by branch identity (atlas refinement safe).
+# Every returned point — including
 # non-`:ok` classifications the library chose to surface — is emitted so the UI never hides an
 # `:unavailable`/`:degenerate` verdict.
 function _append_border_collision_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     bcb_sets = get(session.data, "border_collision_points", nothing)
-    isnothing(bcb_sets) && return points
-    for (i, entry) in enumerate(snapshot.branches)
-        located = if bcb_sets isa AbstractDict
-            get(bcb_sets, entry.id, nothing)
-        elseif bcb_sets isa AbstractVector
-            i <= length(bcb_sets) ? bcb_sets[i] : nothing
-        else
-            nothing
-        end
+    bcb_sets isa AbstractDict || return points
+    for entry in snapshot.branches
+        located = get(bcb_sets, entry.id, nothing)
         (located === nothing || isempty(located)) && continue
         traces = _session_branch_phase_payloads_cached(session, entry)
         isempty(traces) && continue
@@ -1465,6 +1452,14 @@ function _plot_layout_payload(session::WorkbenchSession)
             "xTitle" => _as_string(get(orbit, "paramName", "parameter"), "parameter"),
             "yTitle" => "Orbit amplitude (x$(state_index) peak-to-peak)",
             "title" => "$(session.system_label) — Collocation orbits"
+        )
+    elseif analysis_type == "homoclinic"
+        branch = session.data["homoclinic_branch"]
+        names = get(branch, "paramNames", Any["primary", "secondary"])
+        return Dict(
+            "xTitle" => _as_string(names[2], "secondary"),
+            "yTitle" => _as_string(names[1], "primary"),
+            "title" => "$(session.system_label) — Homoclinic locus"
         )
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
@@ -1620,6 +1615,7 @@ function _collocation_plot_payload(session::WorkbenchSession)
             "markerColor" => color
         ))
     end
+
     point_data = Dict{String, Any}(
         "param" => params,
         "amplitude" => amplitude,
@@ -1632,7 +1628,105 @@ function _collocation_plot_payload(session::WorkbenchSession)
         "layout" => _plot_layout_payload(session),
         "series" => series,
         "pointData" => point_data,
+        "connectingOrbitSeedAvailable" => !isempty(_jsonish_dict(
+            get(orbit, "connectingOrbitSeed", Dict{String, Any}()))),
         "availableProperties" => ["param", "amplitude", "period", "stabilityCode", "pointIndex"]
+    )
+end
+
+function _homoclinic_plot_payload(session::WorkbenchSession)
+    branch = session.data["homoclinic_branch"]
+    primary = Float64[_as_float(value) for value in get(branch, "primaryValues", Any[])]
+    secondary = Float64[_as_float(value) for value in get(branch, "secondaryValues", Any[])]
+    return_times = Float64[_as_float(value) for value in get(branch, "returnTimes", Any[])]
+    epsilon_start = Float64[_as_float(value) for value in get(branch, "epsilonStartValues", Any[])]
+    epsilon_end = Float64[_as_float(value) for value in get(branch, "epsilonEndValues", Any[])]
+    saddle_rows = get(branch, "saddles", Any[])
+    target_saddle_rows = get(branch, "targetSaddles", Any[])
+    n = minimum((
+        length(primary), length(secondary), length(return_times),
+        length(epsilon_start), length(epsilon_end),
+    ))
+    primary = primary[1:n]
+    secondary = secondary[1:n]
+    return_times = return_times[1:n]
+    epsilon_start = epsilon_start[1:n]
+    epsilon_end = epsilon_end[1:n]
+    # Per-sample saddle norm: saddle_rows is a list of dim-many rows, each of length N.
+    # Norm at index i = sqrt(sum_j saddle_rows[j][i]^2).
+    saddle_norm = Float64[
+        sqrt(sum(
+            (_as_float(row[index], 0.0)^2 for row in saddle_rows if length(row) >= index);
+            init=0.0,
+        ))
+        for index in 1:n
+    ]
+    target_saddle_norm = Float64[
+        sqrt(sum(
+            (_as_float(row[index], 0.0)^2 for row in target_saddle_rows if length(row) >= index);
+            init=0.0,
+        ))
+        for index in 1:n
+    ]
+    raw_residuals = Float64[_as_float(value, NaN) for value in get(branch, "residuals", Any[])]
+    residuals = length(raw_residuals) >= n ? raw_residuals[1:n] :
+        vcat(raw_residuals, fill(NaN, n - length(raw_residuals)))
+    raw_paths = [_as_string(v, "") for v in get(branch, "correctorPaths", Any[])]
+    path_strings = length(raw_paths) >= n ? raw_paths[1:n] :
+        vcat(raw_paths, fill("", n - length(raw_paths)))
+    corrector_path_code = Float64[
+        v == "newton" ? 1.0 : v == "fallback" ? 2.0 : 0.0 for v in path_strings
+    ]
+    connection_kind = _as_string(get(branch, "connectionKind", "homoclinic"), "homoclinic")
+    series_name = connection_kind == "heteroclinic" ? "Heteroclinic locus" :
+                  connection_kind == "saddle_cycle" ? "Saddle-cycle homoclinic locus" :
+                  "Homoclinic locus"
+    series = Dict{String, Any}[
+        Dict(
+            "name" => series_name,
+            "x" => secondary,
+            "y" => primary,
+            "mode" => "lines+markers",
+            "markerRole" => "accent",
+        ),
+    ]
+    special_points = [_jsonish_dict(p) for p in get(branch, "specialPoints", Any[])]
+    test_functions = _jsonish_dict(get(branch, "testFunctions", Dict{String, Any}()))
+    test_statuses = _jsonish_dict(get(branch, "testStatuses", Dict{String, Any}()))
+    if !isempty(special_points)
+        push!(series, Dict(
+            "name" => "Connection events",
+            "x" => Float64[_as_float(get(item, "secondaryParam", NaN), NaN) for item in special_points],
+            "y" => Float64[_as_float(get(item, "primaryParam", NaN), NaN) for item in special_points],
+            "mode" => "markers",
+            "markerRole" => "critical",
+        ))
+    end
+    return Dict(
+        "kind" => "scatter",
+        "layout" => _plot_layout_payload(session),
+        "series" => series,
+        "connectionKind" => connection_kind,
+        "specialPoints" => special_points,
+        "testFunctions" => test_functions,
+        "testStatuses" => test_statuses,
+        "pointData" => Dict(
+            "primary" => primary,
+            "secondary" => secondary,
+            "returnTime" => return_times,
+            "epsilonStart" => epsilon_start,
+            "epsilonEnd" => epsilon_end,
+            "saddleNorm" => saddle_norm,
+            "targetSaddleNorm" => target_saddle_norm,
+            "residual" => residuals,
+            "correctorPathCode" => corrector_path_code,
+            "pointIndex" => Float64[Float64(index) for index in 1:n],
+        ),
+        "availableProperties" => [
+            "primary", "secondary", "returnTime", "epsilonStart",
+            "epsilonEnd", "saddleNorm", "targetSaddleNorm",
+            "residual", "correctorPathCode", "pointIndex",
+        ],
     )
 end
 
@@ -2149,6 +2243,8 @@ function _plot_payload(session::WorkbenchSession;
         return _lyapunov_spectrum_plot_payload(session)
     elseif analysis_type == "collocation"
         return _collocation_plot_payload(session)
+    elseif analysis_type == "homoclinic"
+        return _homoclinic_plot_payload(session)
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
         layer = Dict(

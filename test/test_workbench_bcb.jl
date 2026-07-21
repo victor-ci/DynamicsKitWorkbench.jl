@@ -35,9 +35,6 @@ with_temp_workbench_dirs() do _paths
 @testset "Border-collision bifurcation interpretation" begin
     @test _BCB_REGISTRATION["importedCount"] == 1
     @test isempty(_BCB_REGISTRATION["errors"])
-    @test DynamicsKitWorkbench._deserialize_border_collision_points(nothing) ==
-          Dict{String, Any}()
-
     @testset "Continuation attaches a persistence BCB near the border crossing" begin
         session = DynamicsKitWorkbench._run_workbench_analysis(_bcb_continuation_payload(_BCB_SPEC))
         @test session.analysis_type == "continuation"
@@ -86,20 +83,14 @@ with_temp_workbench_dirs() do _paths
         @test only(restored_bcb)["scenario"] == "persistence"
         @test only(restored_bcb)["status"] == "ok"
 
-        # Positional (legacy) persistence: reshape the keyed set into a branch-ordered vector.
-        positional = DynamicsKitWorkbench._serialize_workbench_session(session)
-        positional_data = Dict{String, Any}(pairs(positional["data"]))
-        keyed_sets = positional_data["border_collision_points"]
-        positional_data["border_collision_points"] = [
-            keyed_sets[entry.id] for entry in session.current_snapshot.branches
+        invalid = DynamicsKitWorkbench._serialize_workbench_session(session)
+        invalid_data = Dict{String, Any}(pairs(invalid["data"]))
+        invalid_data["border_collision_points"] = [
+            bcb_sets[entry.id] for entry in session.current_snapshot.branches
         ]
-        positional["data"] = positional_data
-        restored_positional = DynamicsKitWorkbench._deserialize_workbench_session(positional)
-        @test restored_positional.data["border_collision_points"] isa AbstractVector
-        positional_bcb = _bcb_points(
-            DynamicsKitWorkbench._session_payload(restored_positional)["plot"]["currentSnapshot"]["specialPoints"])
-        @test length(positional_bcb) == 1
-        @test only(positional_bcb)["scenario"] == "persistence"
+        invalid["data"] = invalid_data
+        @test_throws ErrorException DynamicsKitWorkbench._deserialize_workbench_session(
+            invalid)
 
         # A non-ok point whose locating parameter is unavailable remains visible at an explicit
         # branch anchor without pretending that the anchor is the collision location.

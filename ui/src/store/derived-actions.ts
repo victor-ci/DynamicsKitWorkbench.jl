@@ -225,6 +225,78 @@ export function propagateTolerancesAvailable(session: SessionPayload | null): bo
   return systemSupports(session, 'tolerance_map')
 }
 
+/** "Continue saddle loop" is offered only from a completed collocation branch
+ * when the server advertised homoclinic continuation for this system. */
+export function continueSaddleLoopAvailable(session: SessionPayload | null): boolean {
+  if (!session || session.analysisType !== 'collocation' || session.plot == null) return false
+  const plot = session.plot as {
+    connectingOrbitSeedAvailable?: boolean
+    pointData?: { period?: unknown }
+  }
+  const periods = plot.pointData?.period
+  return plot.connectingOrbitSeedAvailable === true &&
+    Array.isArray(periods) &&
+    periods.some((value) => typeof value === 'number' && Number.isFinite(value)) &&
+    systemSupports(session, 'homoclinic')
+}
+
+/** Stage the two-parameter homoclinic locus from a collocation source. */
+export function continueSaddleLoop() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !continueSaddleLoopAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const analysisParams = (rc.analysisParams as Record<string, unknown>) ?? {}
+  const primary = typeof rc.bifurcationParam === 'string' ? rc.bifurcationParam : ''
+  const names = session.paramNames?.length ? session.paramNames : Object.keys(analysisParams)
+  if (!primary || !names.includes(primary)) {
+    run.addLog(
+      'Cannot stage a homoclinic locus: the source bifurcation parameter is missing or invalid.',
+      'error',
+    )
+    useUiStore.getState().toast('A valid source bifurcation parameter is required', 'warn')
+    return
+  }
+  const secondary = names.find((name) => name !== primary)
+  if (!secondary) {
+    run.addLog('Cannot stage a homoclinic locus: the system needs a distinct second parameter.', 'error')
+    useUiStore.getState().toast('A second model parameter is required', 'warn')
+    return
+  }
+  const centerValue = Number(analysisParams[secondary])
+  if (!Number.isFinite(centerValue)) {
+    run.addLog(
+      `Cannot stage a homoclinic locus: ${secondary} has no finite source value.`,
+      'error',
+    )
+    useUiStore.getState().toast(`A finite ${secondary} value is required`, 'warn')
+    return
+  }
+  const center = centerValue
+  const halfSpan = Math.max(Math.abs(center) * 0.1, 0.1)
+  const carried: Record<string, unknown> = {
+    ...rc,
+    homoclinicParam: secondary,
+    homoclinicMin: center - halfSpan,
+    homoclinicMax: center + halfSpan,
+    homoclinicSourceSessionId: session.id,
+  }
+  if (!stageIntoConfigure(session, 'homoclinic', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'homoclinic',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('collocation')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'collocation',
+  })
+  run.addLog(
+    `Connecting-orbit locus staged: longest-period orbit seeds the saddle-loop in ${secondary}. Review projection distances and continuation bounds, then Run.`,
+    'success',
+  )
+  useUiStore
+    .getState()
+    .toast(`Connecting-orbit locus staged in ${secondary} — review distances and bounds, then Run`, 'warn')
+}
+
 /** Stage a branch-reachability (basin reachability) run from a completed
  * continuation/atlas session. Render-only — staged, never
  * auto-run. Reuses the source's swept interval and pins the source session id
@@ -293,13 +365,13 @@ export function propagateTolerances() {
 
 /** Provenance for the two derived render-only analyses (source back-nav). */
 export interface DerivedProvenance {
-  kind: 'branch-reachability' | 'tolerance-map'
+  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic'
   sourceSessionId: string
   sourceLabel: string
   sourceAnalysisType: string
 }
 
-const DERIVED_PROVENANCE_KINDS = new Set(['branch-reachability', 'tolerance-map'])
+const DERIVED_PROVENANCE_KINDS = new Set(['branch-reachability', 'tolerance-map', 'homoclinic'])
 
 /** Extract derived provenance from a session's uiState.derivedFrom if present. */
 export function derivedProvenance(uiState: unknown): DerivedProvenance | null {

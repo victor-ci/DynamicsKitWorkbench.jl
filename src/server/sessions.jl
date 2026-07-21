@@ -57,7 +57,8 @@ const _WORKBENCH_LOG_HANDLES_GUARD = ReentrantLock()
 const _WORKBENCH_IMPORTED_MODULES = Dict{String, NamedTuple{(:import_mod, :constructor_cache), Tuple{Module, Dict{String, Any}}}}()
 const _WORKBENCH_IMPORTED_MODULES_GUARD = ReentrantLock()
 const _WORKBENCH_DEFAULT_VAR_DIR = normpath(joinpath(_WORKBENCH_SRC_DIR, "..", "var"))
-const _WORKBENCH_RESULT_SCHEMA_VERSION = 3
+const _WORKBENCH_SESSION_FORMAT = "workbench-session-v1"
+const _WORKBENCH_RESULT_SCHEMA_VERSION = 4
 const _WORKBENCH_GRID_CACHE_SCHEMA = "workbench-grid-cache-v1"
 const _WORKBENCH_GRID_CACHE_ALGORITHM_VERSION = 1
 const _WORKBENCH_IMPLEMENTATION_FINGERPRINT_VERSION = 1
@@ -127,4 +128,3 @@ function _request_workbench_abort()
         return true
     end
 end
-

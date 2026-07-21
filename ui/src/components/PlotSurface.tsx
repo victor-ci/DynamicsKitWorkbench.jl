@@ -36,6 +36,7 @@ function readThemeColors(el: HTMLElement): PlotThemeColors {
     grid: styles.getPropertyValue('--grid').trim() || '#22272e',
     muted: styles.getPropertyValue('--ink-3').trim() || '#626b76',
     accent: styles.getPropertyValue('--accent').trim() || undefined,
+    critical: styles.getPropertyValue('--crit').trim() || undefined,
     surface: styles.getPropertyValue('--surface-2').trim() || undefined,
     border: styles.getPropertyValue('--border-strong').trim() || undefined,
   }

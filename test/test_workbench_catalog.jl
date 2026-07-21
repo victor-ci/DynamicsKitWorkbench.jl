@@ -36,7 +36,7 @@ using JSON3
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
         @test referenced_keys ⊆ schema_keys
 
-        @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema if get(item, "compatOnly", false) != true)
+        @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema)
 
         advanced_schema = filter(item -> get(item, "advanced", false) == true, schema)
         @test !isempty(advanced_schema)
@@ -45,9 +45,6 @@ using JSON3
         @test all(haskey(item, "fieldId") for item in advanced_schema)
         @test all(haskey(item, "inputId") for item in advanced_schema)
         @test all(haskey(item, "default") || haskey(item, "defaultByKind") for item in advanced_schema)
-
-        compat_only_schema = filter(item -> get(item, "compatOnly", false) == true, schema)
-        @test Set(String(item["key"]) for item in compat_only_schema) == Set(["mapReuseNeighborSeeds"])
 
     end
 

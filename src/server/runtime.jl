@@ -67,18 +67,11 @@ function _optional_nonnegative_int(value, field_name::AbstractString="value")
 end
 
 function _map_seed_mode_from_run_config(run_config::AbstractDict{<:AbstractString, <:Any})
-    raw_mode = get(run_config, "mapSeedMode", nothing)
-    if !isnothing(raw_mode)
-        mode = lowercase(strip(String(raw_mode)))
-        mode in ("fixed", "neighbor_full", "neighbor_accelerated") ||
-            error("Expected mapSeedMode to be one of fixed, neighbor_full, or neighbor_accelerated; got $(repr(raw_mode)).")
-        return mode
-    end
-
-    reuse_neighbor_seeds = _as_bool(get(run_config, "mapReuseNeighborSeeds", false), false)
-    neighbor_transient = haskey(run_config, "mapNeighborTransient") ? _optional_nonnegative_int(get(run_config, "mapNeighborTransient", nothing), "mapNeighborTransient") : nothing
-    !reuse_neighbor_seeds && return "fixed"
-    return isnothing(neighbor_transient) ? "neighbor_full" : "neighbor_accelerated"
+    raw_mode = get(run_config, "mapSeedMode", "fixed")
+    mode = lowercase(strip(String(raw_mode)))
+    mode in ("fixed", "neighbor_full", "neighbor_accelerated") ||
+        error("Expected mapSeedMode to be one of fixed, neighbor_full, or neighbor_accelerated; got $(repr(raw_mode)).")
+    return mode
 end
 
 function _map_seed_settings_from_run_config(run_config::AbstractDict{<:AbstractString, <:Any})
@@ -487,4 +480,3 @@ function _resolve_base_params(sys::DynamicalSystem, raw_params, defaults::Abstra
     end
     return params
 end
-

@@ -5,6 +5,7 @@ import type { AnalysisOptionDescriptor } from '../schema/types'
 export interface AnalysisCapabilities {
   plotKind?: string
   producesBranches?: boolean
+  hasBranchInspector?: boolean
   supportsRefinement?: boolean
   supportsSlice?: boolean
   viewToggles?: string[]

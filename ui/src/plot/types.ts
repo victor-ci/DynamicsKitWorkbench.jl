@@ -165,6 +165,7 @@ export interface ScatterSeriesSpec {
   y?: number[]
   mode?: string
   markerColor?: string
+  markerRole?: 'accent' | 'critical'
   [extra: string]: unknown
 }
 
@@ -173,6 +174,11 @@ export interface ScatterPlotSpec {
   layout?: PlotLayoutSpec
   series?: ScatterSeriesSpec[]
   pointData?: Record<string, unknown>
+  availableProperties?: string[]
+  connectingOrbitSeedAvailable?: boolean
+  connectionKind?: string
+  specialPoints?: unknown[]
+  testStatuses?: Record<string, unknown>
   [extra: string]: unknown
 }
 

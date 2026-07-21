@@ -190,6 +190,13 @@ with_temp_workbench_dirs() do _paths
         DynamicsKitWorkbench._save_workbench_session(session, session_path)
         sidecar_path = DynamicsKitWorkbench._history_sidecar_path(session_path, history_snapshot_id)
         @test isfile(sidecar_path)
+        stored = JLD2.load(session_path, "session")
+        @test stored["format"] == DynamicsKitWorkbench._WORKBENCH_SESSION_FORMAT
+        @test stored["history_storage"] == "sidecar"
+        invalid_format = deepcopy(stored)
+        invalid_format["format"] = "workbench-session-old"
+        @test_throws ErrorException DynamicsKitWorkbench._deserialize_workbench_session(
+            invalid_format)
 
         loaded = DynamicsKitWorkbench._load_workbench_session(session_path)
         @test length(loaded.history) == 1
@@ -456,16 +463,13 @@ with_temp_workbench_dirs() do _paths
         @test loaded_payload["plot"]["kind"] == "certificate"
         @test loaded_payload["plot"]["evidenceViews"] == ["lyapunov", "atlas", "basins"]
 
-        legacy_data = Dict(
+        cert_only = Dict(
             "robust_chaos_certificate" =>
                 DynamicsKit.serialize_robust_chaos_certificate(cert),
         )
-        legacy_restored = DynamicsKitWorkbench._deserialize_session_data(
-            "robust_chaos",
-            legacy_data,
-        )
-        @test haskey(legacy_restored, "robust_chaos_certificate")
-        @test !haskey(legacy_restored, "robust_chaos_evidence")
+        @test_throws KeyError DynamicsKitWorkbench._deserialize_session_data(
+            "robust_chaos", cert_only)
+
     end
 
     @testset "Robust-chaos source-result reuse — atlas layer" begin

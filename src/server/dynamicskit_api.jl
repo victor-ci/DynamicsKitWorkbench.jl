@@ -128,3 +128,7 @@ const _deserialize_tolerance_map_result = deserialize_tolerance_map_result
 const _codim2_special_points = codim2_special_points
 const _serialize_codim2_special_point = serialize_codim2_special_point
 const _deserialize_codim2_special_point = deserialize_codim2_special_point
+
+const _connecting_orbit_config = ConnectingOrbitConfig
+const _homoclinic_orbit_continuation = homoclinic_orbit_continuation
+const _serialize_homoclinic_branch_result = serialize_homoclinic_branch_result

@@ -145,7 +145,6 @@ export function validateRunConfig(
   }
 
   for (const descriptor of schema) {
-    if (descriptor.compatOnly) continue
     if (!optionDescriptorApplies(descriptor, analysisType, systemKind, runConfig)) continue
     const message = validateSchemaValue(
       descriptor,

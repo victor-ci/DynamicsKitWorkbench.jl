@@ -5,6 +5,7 @@ export type CertificateInspectView = 'certificate' | 'lyapunov' | 'atlas' | 'bas
 
 export interface InspectorCapabilities {
   producesBranches?: boolean
+  hasBranchInspector?: boolean
   supportsRefinement?: boolean
   supportsSlice?: boolean
 }
@@ -15,11 +16,6 @@ export interface InspectTabContext {
   supportsRefinement?: boolean
   certificateView?: CertificateInspectView | null
 }
-
-const BRANCH_RESULT_ANALYSES = new Set([
-  'codim2_curves',
-  'branch_reachability',
-])
 
 /** Resolve tab availability in precedence order: a certificate/evidence view
  * overrides its parent analysis, the certificate report is history-only,
@@ -45,7 +41,7 @@ export function resolveInspectTabs({
   }
 
   const tabs: InspectTab[] = ['View']
-  if (capabilities?.producesBranches || BRANCH_RESULT_ANALYSES.has(analysisType ?? '')) {
+  if (capabilities?.producesBranches || capabilities?.hasBranchInspector) {
     tabs.push('Branches')
   }
   if (supportsRefinement || capabilities?.supportsRefinement) {

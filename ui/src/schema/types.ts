@@ -25,5 +25,4 @@ export interface AnalysisOptionDescriptor {
   default?: unknown
   defaultByKind?: Record<string, unknown>
   advanced?: boolean
-  compatOnly?: boolean
 }

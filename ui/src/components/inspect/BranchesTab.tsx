@@ -18,8 +18,15 @@ import {
   codim2TableRows,
   type Codim2TableRow,
 } from '../../plot/codim2-special-points'
+import {
+  connectionEventRows,
+  connectionKindLabel,
+  connectionTestStatusRows,
+  type ConnectionEventRow,
+  type ConnectionTestStatusRow,
+} from '../../plot/homoclinic-events'
 import { continuationFailureSummary } from '../../schema/continuation-view'
-import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
+import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, ScatterPlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
 import { DocDot } from '../configure/OptionField'
 
@@ -332,6 +339,99 @@ function Codim2OrganisingPointsTable({ spec }: { spec: HeatmapPlotSpec }) {
   )
 }
 
+const CONNECTION_EVENT_TABLE_CAP = 100
+
+function HomoclinicEventsTable({ spec }: { spec: ScatterPlotSpec }) {
+  const connectionKind = String(spec.connectionKind ?? 'homoclinic')
+  const allRows = useMemo(
+    () => connectionEventRows(spec.specialPoints ?? []),
+    [spec.specialPoints],
+  )
+  const rows = allRows.slice(0, CONNECTION_EVENT_TABLE_CAP)
+  const overflow = allRows.length - rows.length
+  const statusRows = useMemo(
+    () => connectionTestStatusRows(spec.testStatuses),
+    [spec.testStatuses],
+  )
+  const kindLabel = connectionKindLabel(connectionKind)
+  if (allRows.length === 0 && statusRows.length === 0) {
+    return (
+      <div className="empty-state" style={{ margin: '18px auto' }}>
+        <span>No connecting-orbit test data is available for this locus.</span>
+      </div>
+    )
+  }
+  return (
+    <>
+      {allRows.length > 0 ? (
+        <>
+          <span className="micro">{kindLabel} events · {allRows.length} detected</span>
+          <div className="table-scroll">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Event</th>
+                  <th>Primary</th>
+                  <th>Secondary</th>
+                  <th>Test value</th>
+                  <th>Status</th>
+                  <th>Quality</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row: ConnectionEventRow) => (
+                  <tr key={row.id}>
+                    <td title={row.kind}>{row.label}</td>
+                    <td className="num">{row.primaryParam.toExponential(4)}</td>
+                    <td className="num">{row.secondaryParam.toFixed(4)}</td>
+                    <td className="num">{Number.isFinite(row.testValue) ? row.testValue.toExponential(3) : '—'}</td>
+                    <td>{row.status}</td>
+                    <td className="num">{(row.quality * 100).toFixed(0)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {overflow > 0 && (
+            <p className="set-note">
+              +{overflow} more events not shown (table capped at {CONNECTION_EVENT_TABLE_CAP}).
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="set-note">No zero crossings were detected along this locus.</p>
+      )}
+      {statusRows.length > 0 && (
+        <>
+          <span className="micro">Test availability by locus sample</span>
+          <div className="table-scroll">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Available</th>
+                  <th>Unavailable</th>
+                  <th>Degenerate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {statusRows.map((row: ConnectionTestStatusRow) => (
+                  <tr key={row.kind}>
+                    <td title={row.kind}>{row.label}</td>
+                    <td className="num">{row.available}</td>
+                    <td className="num">{row.unavailable}</td>
+                    <td className="num">{row.degenerate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
 export function BranchesTab({
   session: sessionOverride,
   emptyMessage = 'Run an analysis to see its branches.',
@@ -413,6 +513,10 @@ export function BranchesTab({
   if (spec && typeof spec === 'object' && spec.kind === 'heatmap' &&
       session?.analysisType === 'codim2_curves') {
     return <Codim2OrganisingPointsTable spec={spec as HeatmapPlotSpec} />
+  }
+  if (spec && typeof spec === 'object' && spec.kind === 'scatter' &&
+      session?.analysisType === 'homoclinic') {
+    return <HomoclinicEventsTable spec={spec as ScatterPlotSpec} />
   }
   if (!overlay || rows.length === 0) {
     return (

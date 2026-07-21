@@ -5,6 +5,8 @@ import { formatDurationMs, useRunStore } from '../store/run'
 import {
   certifyEligible,
   certifyThisRegion,
+  continueSaddleLoop,
+  continueSaddleLoopAvailable,
   derivedProvenance,
   goBackToDerivedSource,
   heatmapZoomRerunAvailable,
@@ -117,6 +119,7 @@ export function WorkbenchPage() {
   // Contextual staging availability for the two derived analyses.
   const canMeasureBasinReach = measureBasinReachAvailable(session) && runPhase === 'idle'
   const canPropagateTolerances = propagateTolerancesAvailable(session) && runPhase === 'idle'
+  const canContinueSaddleLoop = continueSaddleLoopAvailable(session) && runPhase === 'idle'
 
   // Lazy regime-boundary margins (bifurcation_map only).
   const isBifurcationMapSession = session?.analysisType === 'bifurcation_map'
@@ -529,6 +532,16 @@ export function WorkbenchPage() {
               onClick={measureBasinReach}
             >
               ⟿ Measure basin reach
+            </button>
+          )}
+          {canContinueSaddleLoop && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage the connecting-orbit locus (saddle-loop continuation) from the longest-period collocation orbit"
+              onClick={continueSaddleLoop}
+            >
+              ⤴ Continue connecting orbit
             </button>
           )}
           {canPropagateTolerances && (

@@ -68,6 +68,7 @@ export interface PlotThemeColors {
   grid: string
   muted: string
   accent?: string
+  critical?: string
   /** Hover-label surface/border; omitted (exports) falls back to grid tones. */
   surface?: string
   border?: string
@@ -696,7 +697,13 @@ function buildScatter(
         x: sample.x,
         y: sample.y,
         marker: {
-          color: series.markerColor ?? STABLE_COLOR,
+            color:
+              series.markerColor ??
+              (series.markerRole === 'accent'
+                ? (theme.accent ?? theme.font)
+                : series.markerRole === 'critical'
+                  ? (theme.critical ?? theme.muted)
+                  : STABLE_COLOR),
           size: cloudMarkerSize(sample.count, controls.pointSize),
           opacity: controls.bruteForceOpacity + 0.2,
         },
@@ -774,7 +781,15 @@ function buildScatter(
       y: sampled.y,
       name: series.name ?? `Series ${index + 1}`,
       marker: {
-        color: series.markerColor ?? (dense ? CLOUD_GREY : periodColor(index + 1)),
+        color:
+          series.markerColor ??
+          (series.markerRole === 'accent'
+            ? (theme.accent ?? theme.font)
+            : series.markerRole === 'critical'
+              ? (theme.critical ?? theme.muted)
+              : dense
+                ? CLOUD_GREY
+                : periodColor(index + 1)),
         size: dense ? 2.4 : controls.pointSize + 1.8,
         opacity: dense ? 0.55 : 0.9,
       },

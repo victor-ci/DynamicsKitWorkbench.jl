@@ -1,7 +1,7 @@
 """Supported analysis presets shown in the UI. Atlas is first so the UI
 defaults to it on initial load."""
 function _workbench_analysis_specs()
-    [
+    specs = [
         Dict(
             "id" => "atlas",
             "label" => "Branch atlas",
@@ -75,6 +75,7 @@ function _workbench_analysis_specs()
             "capabilities" => Dict(
                 "plotKind" => "heatmap",
                 "producesBranches" => false,
+                "hasBranchInspector" => true,
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
                 "viewToggles" => String[]
@@ -194,6 +195,7 @@ function _workbench_analysis_specs()
             "capabilities" => Dict(
                 "plotKind" => "reachability",
                 "producesBranches" => false,
+                "hasBranchInspector" => true,
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
                 "viewToggles" => String[]
@@ -214,6 +216,22 @@ function _workbench_analysis_specs()
             )
         )
     ]
+    push!(specs, Dict(
+        "id" => "homoclinic",
+        "label" => "Homoclinic locus",
+        "description" => "Staged from a completed collocation run: reuses its stored longest-return-time orbit and continues the saddle-loop connection in a second parameter with projection boundary conditions.",
+        "supportsRefinement" => false,
+        "entryPoint" => "derived",
+        "capabilities" => Dict(
+            "plotKind" => "scatter",
+            "producesBranches" => false,
+            "hasBranchInspector" => true,
+            "supportsRefinement" => false,
+            "supportsSlice" => false,
+            "viewToggles" => String[]
+        )
+    ))
+    return specs
 end
 
 function _workbench_analysis_option_docs()
@@ -349,6 +367,26 @@ function _workbench_analysis_option_docs()
         "collocationNewtonMaxIter" => "Newton iteration budget for the collocation orbit corrector (heavier than a return-map solve, so it defaults higher).",
         "collocationOptimalPeriod" => "Let BifurcationKit refine the seed period around the detected estimate before continuation.",
         "collocationBothside" => "Continue in both parameter directions from the seed so a mid-range seed covers the whole continuation interval.",
+        # Homoclinic continuation
+        "homoclinicParam" => "Second model parameter varied along the homoclinic locus. It must differ from the collocation source parameter.",
+        "homoclinicMin" => "Lower bound of the second parameter along the homoclinic locus.",
+        "homoclinicMax" => "Upper bound of the second parameter along the homoclinic locus.",
+        "homoclinicEpsilonStart" => "Projection-boundary distance from the saddle at the start of the truncated connection.",
+        "homoclinicEpsilonEnd" => "Projection-boundary distance from the saddle at the end of the truncated connection.",
+        "homoclinicMaxReturnTime" => "Maximum retained return time for the truncated connection.",
+        "homoclinicDs" => "Initial pseudo-arclength step along the two-parameter homoclinic locus.",
+        "homoclinicDsmax" => "Largest pseudo-arclength step along the homoclinic locus.",
+        "homoclinicDsmin" => "Smallest pseudo-arclength step before continuation stops.",
+        "homoclinicMaxSteps" => "Maximum continuation steps along the homoclinic locus.",
+        "homoclinicNewtonTol" => "Newton residual tolerance for the projection-boundary corrector.",
+        "homoclinicNewtonMaxIter" => "Newton iteration budget for each homoclinic corrector step.",
+        "homoclinicDetectEvents" => "Evaluate standard HomCont saddle and orbit-flip test functions along the locus.",
+        "homoclinicTestOrbitFlip" => "Enable the stable/unstable orbit-flip tests.",
+        "homoclinicTestInclinationFlip" => "Enable the inclination-flip test functions. Only available when the relevant manifold has at least two stable or two unstable eigenvalues; otherwise reported with an unavailable status.",
+        "homoclinicProjectorRefresh" => "Recompute the frozen stable/unstable projectors every N Newton iterations during correction. 1 refreshes every iteration (most robust); higher values freeze projectors for more iterations.",
+        "homoclinicOrbitStride" => "Retain one normalized trajectory every N locus samples, plus endpoints and detected special points.",
+        "homoclinicMaxSavedOrbits" => "Maximum retained normalized trajectories. Endpoints are always kept; detected special-point orbits take priority when the cap permits. The full parameter locus is always kept.",
+        "homoclinicBothside" => "Continue in both directions from the corrected saddle-loop seed.",
         # Solver / continuation (advanced)
         "reltol" => "Relative error tolerance for the ODE integrator on continuous systems.",
         "abstol" => "Absolute error tolerance for the ODE integrator on continuous systems.",
@@ -387,7 +425,6 @@ function _workbench_analysis_option_docs()
         "mapLyapunovTransient" => "Initial iterations discarded before each cell's Lyapunov average. The dedicated Lyapunov-field analysis uses the same transient directly from the fixed initial condition.",
         "mapLyapunovPerturbation" => "Initial trajectory separation used for the per-cell Lyapunov estimate.",
         "mapLyapunovNeutralTolerance" => "Exponents within this band of zero are shown as neutral rather than chaotic in the Lyapunov field.",
-        "mapReuseNeighborSeeds" => "Legacy compatibility flag for the older neighbour-seed map payload; superseded by the seed-mode selector.",
         # Atlas (advanced)
         "atlasAdaptiveRecon" => "Refine the reconnaissance sweep adaptively, adding samples where orbit closure is uncertain.",
         "atlasAdaptiveReconMaxDepth" => "Maximum recursive depth for adaptive reconnaissance refinement.",
@@ -449,10 +486,10 @@ end
 
 function _workbench_analysis_option_schema()
     schema = [
-        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins", "robust_chaos"], "default" => ""),
+        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins", "robust_chaos"], "default" => ""),
         Dict("key" => "linkedBifurcationParams", "label" => "Linked bifurcation parameters", "type" => "multi_select", "group" => "analysis", "fieldId" => "linkedBifurcationParamsField", "inputId" => "linkedBifurcationParams", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "robust_chaos"], "default" => String[]),
-        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 0.0),
-        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "collocation", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 1.0),
+        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 0.0),
+        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 1.0),
         Dict("key" => "periods", "label" => "Periods", "type" => "csv_int", "group" => "analysis", "fieldId" => "periodsField", "inputId" => "periodsInput", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => [1, 2]),
         Dict("key" => "skeletonParams", "label" => "Skeleton parameters", "type" => "csv_number", "group" => "analysis", "fieldId" => "skeletonParamsField", "inputId" => "skeletonParamsInput", "appliesTo" => ["continuation"], "default" => [0.5]),
         Dict("key" => "highPeriodSplitAt", "label" => "High-period split", "type" => "optional_nonnegative_int", "group" => "analysis", "fieldId" => "highPeriodSplitAtField", "inputId" => "highPeriodSplitAt", "appliesTo" => ["continuation"], "default" => 0),
@@ -483,23 +520,43 @@ function _workbench_analysis_option_schema()
         Dict("key" => "spectrumTailFraction", "label" => "Tail fraction", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTailFractionField", "inputId" => "spectrumTailFraction", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.6),
         Dict("key" => "spectrumStateIndex", "label" => "State index", "type" => "int", "group" => "spectrum", "fieldId" => "spectrumStateIndexField", "inputId" => "spectrumStateIndex", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "spectrumWindow", "label" => "Window", "type" => "select", "group" => "spectrum", "fieldId" => "spectrumWindowField", "inputId" => "spectrumWindow", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None")]),
-        Dict("key" => "collocationPeriod", "label" => "Period", "type" => "int", "group" => "collocation", "fieldId" => "collocationPeriodField", "inputId" => "collocationPeriod", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
+        Dict("key" => "collocationPeriod", "label" => "Period", "type" => "int", "group" => "collocation", "fieldId" => "collocationPeriodField", "inputId" => "collocationPeriod", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "collocationStateIndex", "label" => "Amplitude state index", "type" => "int", "group" => "collocation", "fieldId" => "collocationStateIndexField", "inputId" => "collocationStateIndex", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
-        Dict("key" => "collocationNtst", "label" => "Mesh intervals", "type" => "int", "group" => "collocation", "fieldId" => "collocationNtstField", "inputId" => "collocationNtst", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 40),
-        Dict("key" => "collocationDegree", "label" => "Polynomial degree", "type" => "int", "group" => "collocation", "fieldId" => "collocationDegreeField", "inputId" => "collocationDegree", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 4),
-        Dict("key" => "collocationSettleTime", "label" => "Settle time", "type" => "number", "group" => "collocation", "fieldId" => "collocationSettleTimeField", "inputId" => "collocationSettleTime", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 200.0),
-        Dict("key" => "collocationSeedSpan", "label" => "Seed span (periods)", "type" => "number", "group" => "collocation", "fieldId" => "collocationSeedSpanField", "inputId" => "collocationSeedSpan", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1.3, "advanced" => true),
-        Dict("key" => "collocationNewtonMaxIter", "label" => "Newton iterations", "type" => "int", "group" => "collocation", "fieldId" => "collocationNewtonMaxIterField", "inputId" => "collocationNewtonMaxIter", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 30, "advanced" => true),
-        Dict("key" => "collocationMeshAdapt", "label" => "Adaptive mesh", "type" => "bool", "group" => "collocation", "fieldId" => "collocationMeshAdaptField", "inputId" => "collocationMeshAdapt", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => false, "advanced" => true),
-        Dict("key" => "collocationOptimalPeriod", "label" => "Refine seed period", "type" => "bool", "group" => "collocation", "fieldId" => "collocationOptimalPeriodField", "inputId" => "collocationOptimalPeriod", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
-        Dict("key" => "collocationBothside", "label" => "Continue both directions", "type" => "bool", "group" => "collocation", "fieldId" => "collocationBothsideField", "inputId" => "collocationBothside", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
-        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "skeleton", "robust_chaos"], "systemKinds" => ["continuous"], "default" => "auto"),
+        Dict("key" => "collocationNtst", "label" => "Mesh intervals", "type" => "int", "group" => "collocation", "fieldId" => "collocationNtstField", "inputId" => "collocationNtst", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 40),
+        Dict("key" => "collocationDegree", "label" => "Polynomial degree", "type" => "int", "group" => "collocation", "fieldId" => "collocationDegreeField", "inputId" => "collocationDegree", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 4),
+        Dict("key" => "collocationSettleTime", "label" => "Settle time", "type" => "number", "group" => "collocation", "fieldId" => "collocationSettleTimeField", "inputId" => "collocationSettleTime", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 200.0),
+        Dict("key" => "collocationSeedSpan", "label" => "Seed span (periods)", "type" => "number", "group" => "collocation", "fieldId" => "collocationSeedSpanField", "inputId" => "collocationSeedSpan", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 1.3, "advanced" => true),
+        Dict("key" => "collocationNewtonMaxIter", "label" => "Newton iterations", "type" => "int", "group" => "collocation", "fieldId" => "collocationNewtonMaxIterField", "inputId" => "collocationNewtonMaxIter", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 30, "advanced" => true),
+        Dict("key" => "collocationMeshAdapt", "label" => "Adaptive source mesh", "type" => "bool", "group" => "collocation", "fieldId" => "collocationMeshAdaptField", "inputId" => "collocationMeshAdapt", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => false, "advanced" => true),
+        Dict("key" => "collocationOptimalPeriod", "label" => "Refine seed period", "type" => "bool", "group" => "collocation", "fieldId" => "collocationOptimalPeriodField", "inputId" => "collocationOptimalPeriod", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
+        Dict("key" => "collocationBothside", "label" => "Continue source both directions", "type" => "bool", "group" => "collocation", "fieldId" => "collocationBothsideField", "inputId" => "collocationBothside", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicParam", "label" => "Second parameter", "type" => "select", "group" => "homoclinic", "fieldId" => "homoclinicParamField", "inputId" => "homoclinicParam", "appliesTo" => ["homoclinic"], "systemKinds" => ["continuous"], "default" => ""),
+        Dict("key" => "homoclinicMin", "label" => "Minimum", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicMinField", "inputId" => "homoclinicMin", "appliesTo" => ["homoclinic"], "default" => 0.0),
+        Dict("key" => "homoclinicMax", "label" => "Maximum", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicMaxField", "inputId" => "homoclinicMax", "appliesTo" => ["homoclinic"], "default" => 1.0),
+        Dict("key" => "homoclinicEpsilonStart", "label" => "Start distance", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "homoclinicEpsilonStartField", "inputId" => "homoclinicEpsilonStart", "appliesTo" => ["homoclinic"], "default" => nothing),
+        Dict("key" => "homoclinicEpsilonEnd", "label" => "End distance", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "homoclinicEpsilonEndField", "inputId" => "homoclinicEpsilonEnd", "appliesTo" => ["homoclinic"], "default" => nothing),
+        Dict("key" => "homoclinicMaxReturnTime", "label" => "Max return time", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicMaxReturnTimeField", "inputId" => "homoclinicMaxReturnTime", "appliesTo" => ["homoclinic"], "default" => 100.0),
+        Dict("key" => "homoclinicDs", "label" => "Initial step", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicDsField", "inputId" => "homoclinicDs", "appliesTo" => ["homoclinic"], "default" => 0.005),
+        Dict("key" => "homoclinicDsmax", "label" => "Max step", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicDsmaxField", "inputId" => "homoclinicDsmax", "appliesTo" => ["homoclinic"], "default" => 0.02),
+        Dict("key" => "homoclinicDsmin", "label" => "Min step", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicDsminField", "inputId" => "homoclinicDsmin", "appliesTo" => ["homoclinic"], "default" => 1e-7, "advanced" => true),
+        Dict("key" => "homoclinicMaxSteps", "label" => "Max steps", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicMaxStepsField", "inputId" => "homoclinicMaxSteps", "appliesTo" => ["homoclinic"], "default" => 100),
+        Dict("key" => "homoclinicNewtonTol", "label" => "Newton tolerance", "type" => "number", "group" => "homoclinic", "fieldId" => "homoclinicNewtonTolField", "inputId" => "homoclinicNewtonTol", "appliesTo" => ["homoclinic"], "default" => 1e-9, "advanced" => true),
+        Dict("key" => "homoclinicNewtonMaxIter", "label" => "Newton iterations", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicNewtonMaxIterField", "inputId" => "homoclinicNewtonMaxIter", "appliesTo" => ["homoclinic"], "default" => 30, "advanced" => true),
+        Dict("key" => "homoclinicDetectEvents", "label" => "Detect saddle events", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicDetectEventsField", "inputId" => "homoclinicDetectEvents", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicTestOrbitFlip", "label" => "Test orbit flips", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicTestOrbitFlipField", "inputId" => "homoclinicTestOrbitFlip", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicTestInclinationFlip", "label" => "Test inclination flips", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicTestInclinationFlipField", "inputId" => "homoclinicTestInclinationFlip", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicProjectorRefresh", "label" => "Projector refresh cadence", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicProjectorRefreshField", "inputId" => "homoclinicProjectorRefresh", "appliesTo" => ["homoclinic"], "default" => 1, "advanced" => true),
+        Dict("key" => "homoclinicOrbitStride", "label" => "Saved-orbit stride", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicOrbitStrideField", "inputId" => "homoclinicOrbitStride", "appliesTo" => ["homoclinic"], "default" => 10, "advanced" => true),
+        Dict("key" => "homoclinicMaxSavedOrbits", "label" => "Max saved orbits", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicMaxSavedOrbitsField", "inputId" => "homoclinicMaxSavedOrbits", "appliesTo" => ["homoclinic"], "default" => 25, "advanced" => true),
+        Dict("key" => "homoclinicBothside", "label" => "Continue both directions", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicBothsideField", "inputId" => "homoclinicBothside", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicSourceSessionId", "label" => "Source session", "type" => "string", "group" => "homoclinic", "fieldId" => "homoclinicSourceSessionIdField", "inputId" => "homoclinicSourceSessionId", "appliesTo" => ["homoclinic"], "default" => ""),
+        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "homoclinic", "skeleton", "robust_chaos"], "systemKinds" => ["continuous"], "default" => "auto"),
         Dict("key" => "nInitial", "label" => "Initial seeds", "type" => "int", "group" => "solver", "fieldId" => "nInitialField", "inputId" => "nInitial", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 8),
         Dict("key" => "maxBranchesPerPeriod", "label" => "Max branches per period", "type" => "int", "group" => "continuation", "fieldId" => "maxBranchesPerPeriodField", "inputId" => "maxBranchesPerPeriod", "appliesTo" => ["continuation"], "default" => 3),
-        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 0.01),
-        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 0.05),
-        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 1e-6),
-        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 600),
+        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 0.01),
+        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 0.05),
+        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 1e-6),
+        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 600),
         Dict("key" => "palcAggressiveness", "label" => "PALC aggressiveness", "type" => "number", "group" => "continuation", "fieldId" => "palcAggressivenessField", "inputId" => "palcAggressiveness", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 0.5),
         Dict("key" => "reseedEnabled", "label" => "Enable reseeding", "type" => "bool", "group" => "continuation", "fieldId" => "reseedEnabledField", "inputId" => "reseedEnabled", "appliesTo" => ["atlas", "continuation"], "default" => true),
         Dict("key" => "reseedMaxAttempts", "label" => "Reseed attempts", "type" => "int", "group" => "continuation", "fieldId" => "reseedMaxAttemptsField", "inputId" => "reseedMaxAttempts", "appliesTo" => ["atlas", "continuation"], "default" => 3),
@@ -529,7 +586,7 @@ function _workbench_analysis_option_schema()
         Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves", "robust_chaos"], "default" => Threads.nthreads() > 1, "advanced" => true),
         Dict("key" => "reuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "continuation", "fieldId" => "reuseNeighborSeedsField", "inputId" => "reuseNeighborSeeds", "appliesTo" => ["atlas", "continuation"], "systemKinds" => ["continuous"], "default" => false),
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
-        Dict("key" => "detectMapSpecialPoints", "label" => "Map-native special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
+        Dict("key" => "detectMapSpecialPoints", "label" => "Map special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
         Dict("key" => "basinsBifParam", "label" => "Parameter value", "type" => "optional_number", "group" => "basins", "fieldId" => "basinsBifParamField", "inputId" => "basinsBifParam", "appliesTo" => ["basins"], "default" => nothing),
         Dict("key" => "gridXMin", "label" => "Grid x minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMinField", "inputId" => "gridXMin", "appliesTo" => ["basins", "robust_chaos"], "default" => -2.0),
         Dict("key" => "gridXMax", "label" => "Grid x maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMaxField", "inputId" => "gridXMax", "appliesTo" => ["basins", "robust_chaos"], "default" => 2.0),
@@ -563,7 +620,6 @@ function _workbench_analysis_option_schema()
         Dict("key" => "mapNeighborTransient", "label" => "Neighbor transient", "type" => "optional_nonnegative_int", "group" => "map", "fieldId" => "mapNeighborTransientField", "inputId" => "mapNeighborTransient", "appliesTo" => ["bifurcation_map"], "dependsOn" => Dict("key" => "mapSeedMode", "equals" => "neighbor_accelerated"), "default" => nothing),
         Dict("key" => "mapNeighborTileSizeA", "label" => "Neighbor tile size A", "type" => "optional_nonnegative_int", "group" => "map", "fieldId" => "mapNeighborTileSizeAField", "inputId" => "mapNeighborTileSizeA", "appliesTo" => ["bifurcation_map"], "dependsOn" => Dict("key" => "mapSeedMode", "in" => ["neighbor_full", "neighbor_accelerated"]), "default" => nothing),
         Dict("key" => "mapNeighborTileSizeB", "label" => "Neighbor tile size B", "type" => "optional_nonnegative_int", "group" => "map", "fieldId" => "mapNeighborTileSizeBField", "inputId" => "mapNeighborTileSizeB", "appliesTo" => ["bifurcation_map"], "dependsOn" => Dict("key" => "mapSeedMode", "in" => ["neighbor_full", "neighbor_accelerated"]), "default" => nothing),
-        Dict("key" => "mapReuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "map", "fieldId" => "mapReuseNeighborSeedsField", "inputId" => "mapReuseNeighborSeeds", "appliesTo" => ["bifurcation_map"], "default" => false, "compatOnly" => true),
         Dict("key" => "phaseTimeStart", "label" => "Time start", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTimeStartField", "inputId" => "phaseTimeStart", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 0.0),
         Dict("key" => "phaseTimeStop", "label" => "Time stop", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTimeStopField", "inputId" => "phaseTimeStop", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 1.0),
         Dict("key" => "phaseTailFraction", "label" => "Tail fraction", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTailFractionField", "inputId" => "phaseTailFraction", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 0.35),
@@ -571,8 +627,8 @@ function _workbench_analysis_option_schema()
         Dict("key" => "phaseMaxSavedPoints", "label" => "Max saved points", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phaseMaxSavedPointsField", "inputId" => "phaseMaxSavedPoints", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 5000),
         Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "default" => true, "advanced" => true),
         Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "default" => "", "advanced" => true),
-        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
         Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "collocation", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
         Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
         Dict("key" => "detectBifurcation", "label" => "Detect bifurcation points", "type" => "bool", "group" => "continuation", "fieldId" => "detectBifurcationField", "inputId" => "detectBifurcation", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => true, "advanced" => true),
@@ -865,6 +921,9 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         if "bifurcation_map" in supported && "tolerance_map" ∉ supported
             push!(supported, "tolerance_map")
         end
+        if "collocation" in supported && "homoclinic" ∉ supported
+            push!(supported, "homoclinic")
+        end
         unique!(supported)
         spec["supportedAnalyses"] = supported
 
@@ -902,6 +961,10 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["collocationNewtonMaxIter"] = get(defaults, "collocationNewtonMaxIter", 30)
         defaults["collocationOptimalPeriod"] = get(defaults, "collocationOptimalPeriod", true)
         defaults["collocationBothside"] = get(defaults, "collocationBothside", true)
+        defaults["homoclinicParam"] = get(defaults, "homoclinicParam", "")
+        defaults["homoclinicMin"] = get(defaults, "homoclinicMin", 0.0)
+        defaults["homoclinicMax"] = get(defaults, "homoclinicMax", 1.0)
+        defaults["homoclinicMaxReturnTime"] = get(defaults, "homoclinicMaxReturnTime", 100.0)
         defaults["rcMinLyapunovPositiveFraction"] = get(defaults, "rcMinLyapunovPositiveFraction", 0.9)
         defaults["rcMinLyapunovResolvedFraction"] = get(defaults, "rcMinLyapunovResolvedFraction", 0.9)
         defaults["rcMinChaoticBasinFraction"] = get(defaults, "rcMinChaoticBasinFraction", 0.8)
@@ -961,7 +1024,7 @@ function _normalize_workbench_system_spec(spec::AbstractDict{<:AbstractString, <
 end
 
 function _allowed_workbench_run_config_keys(spec::AbstractDict{<:AbstractString, <:Any})
-    allowed = Set{String}(["analysisParams", "mapReuseNeighborSeeds"])
+    allowed = Set{String}(["analysisParams"])
     for descriptor in _workbench_analysis_option_schema()
         key = get(descriptor, "key", nothing)
         isnothing(key) || push!(allowed, String(key))

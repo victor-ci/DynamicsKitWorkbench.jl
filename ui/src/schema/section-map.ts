@@ -13,6 +13,7 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'atlas', title: 'Windows & recovery' },
   { group: 'continuation', title: 'Continuation numerics' },
   { group: 'collocation', title: 'Orbit collocation' },
+  { group: 'homoclinic', title: 'Connecting-orbit locus' },
   { group: 'brute_force', title: 'Parameter sweep' },
   { group: 'lyapunov', title: 'Exponent sweep' },
   { group: 'codim2', title: 'Curve tracing' },
@@ -58,10 +59,11 @@ export const HIDDEN_OPTION_KEYS = new Set([
   'rcSourceSessionId',
   'brSourceSessionId',
   'tmSourceSessionId',
+  'homoclinicSourceSessionId',
 ])
 
 /** Selects whose options are the selected system's parameter names. */
-export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])
+export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam'])
 
 /** Multi-selects offering the system's parameter names minus the linked
  * primary parameter (a parameter cannot be linked to itself). */

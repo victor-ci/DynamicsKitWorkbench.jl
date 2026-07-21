@@ -169,7 +169,7 @@ export function ConfigureSections({ schema, analysisId, system, query }: Configu
 
   const sections = useMemo<Section[]>(() => {
     const applicable = applicableOptionDescriptors(schema, analysisId, systemKind, runConfig).filter(
-      (d) => !d.compatOnly && !HIDDEN_OPTION_KEYS.has(d.key) && (!q || matchesQuery(d, q)),
+      (d) => !HIDDEN_OPTION_KEYS.has(d.key) && (!q || matchesQuery(d, q)),
     )
     const byGroup = new Map<string, AnalysisOptionDescriptor[]>()
     for (const d of applicable) {

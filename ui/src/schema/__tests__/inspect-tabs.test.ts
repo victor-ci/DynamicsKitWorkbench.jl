@@ -13,6 +13,7 @@ const refinement: InspectorCapabilities = {
 }
 const slice: InspectorCapabilities = { supportsSlice: true }
 const renderOnly: InspectorCapabilities = {}
+const branchInspector: InspectorCapabilities = { hasBranchInspector: true }
 
 describe('resolveInspectTabs', () => {
   it.each([
@@ -25,11 +26,12 @@ describe('resolveInspectTabs', () => {
     ['phase_portrait', renderOnly, ['View', 'History']],
     ['power_spectrum', renderOnly, ['View', 'History']],
     ['collocation', renderOnly, ['View', 'History']],
+    ['homoclinic', branchInspector, ['View', 'Branches', 'History']],
     ['skeleton', renderOnly, ['View', 'History']],
     ['basins', renderOnly, ['View', 'History']],
     ['bifurcation_map', slice, ['View', 'Slice', 'History']],
-    ['codim2_curves', renderOnly, ['View', 'Branches', 'History']],
-    ['branch_reachability', renderOnly, ['View', 'Branches', 'History']],
+    ['codim2_curves', branchInspector, ['View', 'Branches', 'History']],
+    ['branch_reachability', branchInspector, ['View', 'Branches', 'History']],
     ['tolerance_map', renderOnly, ['View', 'History']],
     ['robust_chaos', renderOnly, ['History']],
   ])('%s exposes only meaningful tabs', (analysisType, capabilities, expected) => {

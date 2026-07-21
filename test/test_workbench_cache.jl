@@ -565,11 +565,18 @@ with_temp_workbench_dirs() do _paths
         @test length(orbit["periods"]) == orbit["count"]
         @test all(a -> a >= 0, orbit["amplitude"])
         @test all(t -> t > 0 && isfinite(t), orbit["periods"])
+        seed = orbit["connectingOrbitSeed"]
+        @test seed["branchIndex"] == argmax(orbit["periods"])
+        @test isapprox(seed["returnTime"], maximum(orbit["periods"]); rtol=1e-10)
+        @test length(seed["t"]) == length(first(seed["states"]))
+        @test length(seed["states"]) == collocation.system.dim
         colloc_plot = DynamicsKitWorkbench._session_payload(collocation)["plot"]
         @test colloc_plot["kind"] == "scatter"
+        @test colloc_plot["connectingOrbitSeedAvailable"] === true
         @test Set(["param", "amplitude", "period", "stabilityCode", "pointIndex"]) ⊆ Set(keys(colloc_plot["pointData"]))
         restored_collocation = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(collocation))
         @test Int(restored_collocation.data["orbit_branch"]["count"]) == orbit["count"]
+        @test restored_collocation.data["orbit_branch"]["connectingOrbitSeed"] == seed
         # Collocation is ODE-only.
         @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(Dict(
             "analysisType" => "collocation", "systemKey" => "henon",
@@ -605,24 +612,15 @@ with_temp_workbench_dirs() do _paths
         restored_specials = DynamicsKitWorkbench._session_payload(restored_cont)["plot"]["currentSnapshot"]["specialPoints"]
         restored_pd = only(p for p in restored_specials if lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map")
         @test restored_pd["normalForm"]["criticality"] == "supercritical"
-
-        positional_cont = DynamicsKitWorkbench._serialize_workbench_session(cont)
-        positional_data = Dict{String, Any}(pairs(positional_cont["data"]))
-        positional_sets = positional_data["map_special_points"]
-        positional_data["map_special_points"] = [
-            positional_sets[entry.id] for entry in cont.current_snapshot.branches
+        invalid_cont = DynamicsKitWorkbench._serialize_workbench_session(cont)
+        invalid_data = Dict{String, Any}(pairs(invalid_cont["data"]))
+        invalid_sets = invalid_data["map_special_points"]
+        invalid_data["map_special_points"] = [
+            invalid_sets[entry.id] for entry in cont.current_snapshot.branches
         ]
-        positional_cont["data"] = positional_data
-        restored_positional_cont =
-            DynamicsKitWorkbench._deserialize_workbench_session(positional_cont)
-        @test restored_positional_cont.data["map_special_points"] isa AbstractVector
-        positional_specials = DynamicsKitWorkbench._session_payload(
-            restored_positional_cont)["plot"]["currentSnapshot"]["specialPoints"]
-        positional_pd = only(
-            p for p in positional_specials
-            if lowercase(String(get(p, "type", ""))) == "pd" &&
-               String(get(p, "source", "")) == "map")
-        @test positional_pd["normalForm"]["criticality"] == "supercritical"
+        invalid_cont["data"] = invalid_data
+        @test_throws ErrorException DynamicsKitWorkbench._deserialize_workbench_session(
+            invalid_cont)
 
         ns_without_multiplier = Dict{String, Any}(
             "type" => "ns", "branchId" => "branch-1", "param" => 1.0)
@@ -666,25 +664,6 @@ with_temp_workbench_dirs() do _paths
         )
         restored_atlas_specials = DynamicsKitWorkbench._session_payload(restored_atlas)["plot"]["currentSnapshot"]["specialPoints"]
         @test count(p -> lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map", restored_atlas_specials) == 1
-
-        positional_atlas = DynamicsKitWorkbench._serialize_workbench_session(
-            atlas_normal_form)
-        positional_atlas_data = Dict{String, Any}(pairs(positional_atlas["data"]))
-        positional_atlas_sets = positional_atlas_data["map_special_points"]
-        positional_atlas_data["map_special_points"] = [
-            positional_atlas_sets[entry.id]
-            for entry in atlas_normal_form.current_snapshot.branches
-        ]
-        positional_atlas["data"] = positional_atlas_data
-        restored_positional_atlas =
-            DynamicsKitWorkbench._deserialize_workbench_session(positional_atlas)
-        @test restored_positional_atlas.data["map_special_points"] isa AbstractVector
-        positional_atlas_specials = DynamicsKitWorkbench._session_payload(
-            restored_positional_atlas)["plot"]["currentSnapshot"]["specialPoints"]
-        @test count(
-            p -> lowercase(String(get(p, "type", ""))) == "pd" &&
-                 String(get(p, "source", "")) == "map",
-            positional_atlas_specials) == 1
 
         # A failed seed is a candidate-level diagnostic, not a reason to discard every
         # successful period in a multi-period request.
@@ -1474,7 +1453,7 @@ with_temp_workbench_dirs() do _paths
             Dict{String, Any}(),
             cfg.base_params,
             cfg;
-            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapReuseNeighborSeeds" => true)
+            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapSeedMode" => "neighbor_full")
         )
 
         cached_result, diagnostics = DynamicsKitWorkbench._grid_cached_bifurcation_map(multistable_map, cfg, cache_spec)
@@ -1509,7 +1488,7 @@ with_temp_workbench_dirs() do _paths
             Dict{String, Any}(),
             accelerated_cfg.base_params,
             accelerated_cfg;
-            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapReuseNeighborSeeds" => true, "mapNeighborTransient" => 0)
+            run_config=Dict("fileCache" => true, "mapGridCache" => true, "mapSeedMode" => "neighbor_accelerated", "mapNeighborTransient" => 0)
         )
         _, accelerated_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(multistable_map, accelerated_cfg, accelerated_spec)
         @test accelerated_diag["eligible"] == false
@@ -2220,9 +2199,8 @@ with_temp_workbench_dirs() do _paths
         @test any(entry -> entry["path"] == "server/routes.jl", impl["files"])
         @test any(entry -> entry["path"] == "server/dynamicskit_api.jl", impl["files"])
 
-        # Schema version is bumped to 3 so any pre-existing v1/v2 cache files
-        # cannot collide with current keys (one-time hard invalidation).
-        @test DynamicsKitWorkbench._WORKBENCH_RESULT_SCHEMA_VERSION == 3
+        # The strict current session/payload shape gets a fresh cache namespace.
+        @test DynamicsKitWorkbench._WORKBENCH_RESULT_SCHEMA_VERSION == 4
 
         # The same inputs must produce the same cache key (stability), and
         # changing only one input must change the key (sensitivity to runtime).

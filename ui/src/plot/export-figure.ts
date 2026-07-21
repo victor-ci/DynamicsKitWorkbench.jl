@@ -37,12 +37,16 @@ const LIGHT_PALETTE: ExportPalette = {
   font: '#52565c',
   grid: '#e1e0d9',
   muted: '#82888f',
+  accent: '#8f5a00',
+  critical: '#c22f2f',
   paper: '#ffffff',
 }
 const DARK_PALETTE: ExportPalette = {
   font: '#9aa3ad',
   grid: '#22272e',
   muted: '#626b76',
+  accent: '#e8a33c',
+  critical: '#e05c5c',
   paper: '#0d1013',
 }
 

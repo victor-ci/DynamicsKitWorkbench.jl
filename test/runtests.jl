@@ -4,6 +4,7 @@ using DynamicsKit
 using Aqua
 using StaticArrays
 using JSON3
+using JLD2
 using LinearAlgebra
 
 include("support/fixtures.jl")

@@ -10,7 +10,13 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
     default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
     merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
     base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
-    result_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, merged_run_config)
+    sources = _resolve_workbench_analysis_sources(
+        analysis_type, sys, system_key, resolved_options, import_source,
+        base_params, merged_run_config)
+    merged_run_config = sources.run_config
+    result_key = _workbench_result_key(
+        analysis_type, system_key, resolved_options, import_source, base_params,
+        sources.key_config)
     result_file = _workbench_result_path(result_key, analysis_type, system_key)
     param_index = _resolve_param_index(sys, merged_run_config)
     explicit_search_min, explicit_search_max = _explicit_search_bounds(merged_run_config)
@@ -766,7 +772,7 @@ function _run_continuation_analysis(sys::DynamicalSystem,
     ), snapshot
 end
 
-# Map-native fold/flip/NS points keyed by branch identity.
+# Map fold/flip/NS points keyed by branch identity.
 # The payload layer places each point against its branch trace and carries the attached
 # normal-form classification into hover/inspection views.
 function _continuation_map_special_points(sys::DynamicalSystem,
@@ -1232,10 +1238,10 @@ end
 # `OrbitBranchResult` carries BifurcationKit collocation objects that don't serialize, so everything
 # the plot/session needs is extracted here into plain arrays via the public orbit accessors — the
 # session then holds no BifurcationKit internals (payload/serialization stay JSON-plain).
-function _run_collocation_analysis(sys::ContinuousODE,
-                                   base_params::Vector{Float64},
-                                   run_config::Dict{String, Any};
-                                   log::Union{Nothing, Function}=nothing)
+function _collocation_analysis_source(sys::ContinuousODE,
+                                      base_params::Vector{Float64},
+                                      run_config::Dict{String, Any};
+                                      log::Union{Nothing, Function}=nothing)
     param_index = _resolve_param_index(sys, run_config)
     linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
     initial_point = _workbench_initial_point_override(sys, run_config)
@@ -1272,10 +1278,98 @@ function _run_collocation_analysis(sys::ContinuousODE,
     started_ns = time_ns()
     result = continuation_orbit_collocation(sys, cfg; period=period, params=copy(base_params),
         initial_point=copy(initial_point), solver=solver, reltol=reltol, abstol=abstol)
-    orbit_data = _orbit_branch_payload(result, sys, state_index;
-        min_crossing_time=_workbench_min_crossing_time(run_config), solver=solver, reltol=reltol, abstol=abstol, log=log)
-    !isnothing(log) && log("Collocation continuation complete: $(orbit_data["count"]) orbit(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return (
+        result=result,
+        config=cfg,
+        state_index=state_index,
+        solver=solver,
+        reltol=reltol,
+        abstol=abstol,
+        started_ns=started_ns,
+    )
+end
+
+function _run_collocation_analysis(sys::ContinuousODE,
+                                   base_params::Vector{Float64},
+                                   run_config::Dict{String, Any};
+                                   log::Union{Nothing, Function}=nothing)
+    source = _collocation_analysis_source(sys, base_params, run_config; log=log)
+    result = source.result
+    orbit_data = _orbit_branch_payload(result, sys, source.state_index;
+        min_crossing_time=_workbench_min_crossing_time(run_config), solver=source.solver,
+        reltol=source.reltol, abstol=source.abstol, log=log)
+    !isnothing(log) && log("Collocation continuation complete: $(orbit_data["count"]) orbit(s) in $(((time_ns() - source.started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("orbit_branch" => orbit_data), nothing
+end
+
+function _run_homoclinic_analysis(sys::ContinuousODE,
+                                  base_params::Vector{Float64},
+                                  run_config::Dict{String, Any},
+                                  source;
+                                  log::Union{Nothing, Function}=nothing)
+    primary_index = source.primary_param_index
+    secondary_name = Symbol(_as_string(
+        get(run_config, "homoclinicParam", ""),
+        "",
+    ))
+    secondary_index = findfirst(==(secondary_name), sys.param_names)
+    isnothing(secondary_index) && throw(ArgumentError(
+        "Choose a valid second parameter for homoclinic continuation."))
+    secondary_index == primary_index && throw(ArgumentError(
+        "The homoclinic second parameter must differ from the collocation source parameter."))
+
+    hom_continuation = ContinuationConfig(
+        p_min=_as_float(get(run_config, "homoclinicMin", 0.0), 0.0),
+        p_max=_as_float(get(run_config, "homoclinicMax", 1.0), 1.0),
+        ds=_as_float(get(run_config, "homoclinicDs", 0.005), 0.005),
+        dsmax=_as_float(get(run_config, "homoclinicDsmax", 0.02), 0.02),
+        dsmin=_as_float(get(run_config, "homoclinicDsmin", 1e-7), 1e-7),
+        max_steps=_as_int(get(run_config, "homoclinicMaxSteps", 100), 100),
+        newton_tol=_as_float(get(run_config, "homoclinicNewtonTol", 1e-9), 1e-9),
+        newton_max_iter=_as_int(get(run_config, "homoclinicNewtonMaxIter", 30), 30),
+        detect_bifurcation=0,
+        param_index=secondary_index,
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+    )
+    config = _connecting_orbit_config(
+        continuation=hom_continuation,
+        kind=:homoclinic,
+        epsilon_start=_as_float(get(run_config, "homoclinicEpsilonStart", nothing), NaN),
+        epsilon_end=_as_float(get(run_config, "homoclinicEpsilonEnd", nothing), NaN),
+        max_return_time=_as_float(get(run_config, "homoclinicMaxReturnTime", 100.0), 100.0),
+        projector_refresh=_as_int(get(run_config, "homoclinicProjectorRefresh", 1), 1),
+        detect_events=_as_bool(get(run_config, "homoclinicDetectEvents", true), true),
+        test_orbit_flip=_as_bool(get(run_config, "homoclinicTestOrbitFlip", true), true),
+        test_inclination_flip=_as_bool(get(run_config, "homoclinicTestInclinationFlip", true), true),
+        orbit_save_stride=_as_int(get(run_config, "homoclinicOrbitStride", 10), 10),
+        max_saved_orbits=_as_int(get(run_config, "homoclinicMaxSavedOrbits", 25), 25),
+        bothside=_as_bool(get(run_config, "homoclinicBothside", true), true),
+    )
+    !isnothing(log) && log(
+        "Homoclinic continuation started: source=$(String(sys.param_names[primary_index])), " *
+        "locus=$(String(secondary_name)), range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], " *
+        "collocationSession=$(source.source_session_id), sourceReturnTime=$(round(source.return_time; digits=6))")
+    seed_params = copy(base_params)
+    seed_params[primary_index] = source.primary_param
+    result = _homoclinic_orbit_continuation(
+        sys,
+        config;
+        primary_param_index=primary_index,
+        orbit_guess=source.states,
+        truncation_time=last(source.t) - first(source.t),
+        base_params=seed_params,
+        source_period=source.orbit_period,
+        source_index=source.branch_index,
+        provenance="collocation-session-seed",
+    )
+    wire = _serialize_homoclinic_branch_result(result)
+    !isnothing(log) && log(
+        "Homoclinic continuation complete: $(length(result.primary_values)) locus samples, " *
+        "$(length(result.orbits)) stored trajectories")
+    return Dict(
+        "homoclinic_branch" => wire,
+        "source_session_id" => source.source_session_id,
+    ), nothing
 end
 
 # Extract a plain, JSON-ready summary of a continued periodic-orbit branch: per-orbit continuation
@@ -1290,6 +1384,9 @@ function _orbit_branch_payload(result::OrbitBranchResult, sys::ContinuousODE, st
     periods = orbit_branch_periods(result)
     amplitude = orbit_branch_amplitude(result; state_index=state_index)
     n = length(params)
+    n > 0 || error("Collocation continuation returned no periodic orbits.")
+    seed_index = argmax(periods)
+    seed_t, seed_states = orbit_branch_orbit(result, seed_index)
     stability_code = fill(-1, n)
     for i in 1:n
         try
@@ -1311,7 +1408,16 @@ function _orbit_branch_payload(result::OrbitBranchResult, sys::ContinuousODE, st
         "stateIndex" => state_index,
         "paramName" => String(result.param_name),
         "orbitPeriod" => result.period,
-        "method" => String(result.method)
+        "method" => String(result.method),
+        "connectingOrbitSeed" => Dict(
+            "branchIndex" => seed_index,
+            "primaryParamIndex" => result.param_index,
+            "primaryParam" => Float64(params[seed_index]),
+            "orbitPeriod" => result.period,
+            "returnTime" => Float64(last(seed_t) - first(seed_t)),
+            "t" => collect(Float64, seed_t),
+            "states" => [collect(Float64, row) for row in eachrow(seed_states)],
+        ),
     )
 end
 
@@ -2323,6 +2429,29 @@ function _derived_source_lookup(source_id::AbstractString;
     return get(sessions_override, String(source_id), nothing)
 end
 
+function _validate_source_session_compatibility(
+        source::WorkbenchSession,
+        source_id::AbstractString,
+        sys::DynamicalSystem,
+        system_key::AbstractString,
+        resolved_options::AbstractDict,
+        import_source::AbstractDict,
+        base_params::Vector{Float64})
+    same_system = isempty(system_key) ?
+        (source.system.name == sys.name) :
+        (source.system_key == String(system_key))
+    same_system || throw(ArgumentError(
+        "Source session '$source_id' was produced for a different system; re-stage from a matching run."))
+    _plain(source.system_options) == _plain(resolved_options) || throw(ArgumentError(
+        "Source session '$source_id' used different system options; re-stage from a matching run."))
+    _workbench_import_fingerprint(source.import_source) ==
+        _workbench_import_fingerprint(import_source) || throw(ArgumentError(
+        "Source session '$source_id' used a different imported-system source; re-stage from a matching run."))
+    source.base_params == base_params || throw(ArgumentError(
+        "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    return source
+end
+
 # Content-address the derived source: hash the library serialization of the source evidence, but strip
 # the run `timestamp` so an identical source re-computed (or re-opened under a new session id) yields the
 # same evidence key. The evidence identity is the source *content* (branch geometry / classified map),
@@ -2340,6 +2469,76 @@ end
 
 _evidence_key(payload) = bytes2hex(sha256(
     Vector{UInt8}(codeunits(_stable_repr(_strip_volatile_evidence(payload))))))
+
+function _resolve_homoclinic_source(
+        sys::ContinuousODE,
+        system_key::AbstractString,
+        resolved_options::AbstractDict,
+        import_source::AbstractDict,
+        base_params::Vector{Float64},
+        run_config::Dict{String, Any};
+        sessions_override::Union{Nothing, AbstractDict}=nothing)
+    source_id = _as_string(get(run_config, "homoclinicSourceSessionId", ""), "")
+    isempty(source_id) && throw(ArgumentError(
+        "Homoclinic continuation is a derived analysis: stage it from a completed collocation run."))
+
+    source = _derived_source_lookup(source_id; sessions_override=sessions_override)
+    isnothing(source) && throw(ArgumentError(
+        "Source session '$source_id' is no longer available. Re-open the collocation run and stage the homoclinic continuation again."))
+    source.analysis_type == "collocation" || throw(ArgumentError(
+        "Homoclinic continuation must derive from a collocation run; source session '$source_id' is a '$(source.analysis_type)' run."))
+    _validate_source_session_compatibility(
+        source, source_id, sys, system_key, resolved_options, import_source, base_params)
+
+    source_primary_index = _resolve_param_index(sys, source.run_config)
+    requested_primary_index = _resolve_param_index(sys, run_config)
+    source_primary_index == requested_primary_index || throw(ArgumentError(
+        "Source collocation parameter differs from the homoclinic request; re-stage from the source run."))
+
+    orbit_data = _jsonish_dict(get(source.data, "orbit_branch", Dict{String, Any}()))
+    seed = _jsonish_dict(get(orbit_data, "connectingOrbitSeed", Dict{String, Any}()))
+    isempty(seed) && throw(ArgumentError(
+        "Source session '$source_id' does not contain a stored connecting-orbit seed. Re-run collocation with the current workbench version."))
+
+    branch_index = _as_int(get(seed, "branchIndex", 0), 0)
+    primary_param_index = _as_int(get(seed, "primaryParamIndex", 0), 0)
+    primary_param = _as_float(get(seed, "primaryParam", NaN), NaN)
+    orbit_period = _as_int(get(seed, "orbitPeriod", 0), 0)
+    return_time = _as_float(get(seed, "returnTime", NaN), NaN)
+    t = Float64[_as_float(value, NaN) for value in get(seed, "t", Any[])]
+    states = _matrix_from_rows(get(seed, "states", Any[]), Float64)
+
+    branch_index >= 1 || throw(ArgumentError("Stored collocation seed has an invalid branch index."))
+    primary_param_index == source_primary_index || throw(ArgumentError(
+        "Stored collocation seed parameter metadata does not match its source session."))
+    isfinite(primary_param) || throw(ArgumentError(
+        "Stored collocation seed parameter is not finite."))
+    orbit_period >= 1 || throw(ArgumentError(
+        "Stored collocation seed orbit period must be at least one."))
+    isfinite(return_time) && return_time > 0 || throw(ArgumentError(
+        "Stored collocation seed return time must be finite and positive."))
+    length(t) >= 2 && all(isfinite, t) && all(>(0), diff(t)) || throw(ArgumentError(
+        "Stored collocation seed time samples must be finite and strictly increasing."))
+    size(states) == (sys.dim, length(t)) || throw(ArgumentError(
+        "Stored collocation seed state shape $(size(states)) does not match $(sys.dim) states by $(length(t)) samples."))
+    all(isfinite, states) || throw(ArgumentError(
+        "Stored collocation seed states must be finite."))
+    isapprox(last(t) - first(t), return_time; rtol=1e-8, atol=1e-10) ||
+        throw(ArgumentError(
+            "Stored collocation seed return time does not match its time samples."))
+
+    return (
+        source_session_id=source_id,
+        evidence_key=_evidence_key(seed),
+        branch_index=branch_index,
+        primary_param_index=primary_param_index,
+        primary_param=primary_param,
+        orbit_period=orbit_period,
+        return_time=return_time,
+        t=t,
+        states=states,
+    )
+end
 
 function _reach_same_param_roles(sys::DynamicalSystem, source_cfg::AbstractDict, derived_cfg::Dict{String, Any})
     src = source_cfg isa Dict{String, Any} ? source_cfg :
@@ -2379,15 +2578,8 @@ function _resolve_derived_source(analysis_type::AbstractString,
             "Tolerance regime map must derive from a bifurcation-map run; source session '$source_id' is a '$(source.analysis_type)' run."))
     end
 
-    same_system = isempty(system_key) ? (source.system.name == sys.name) : (source.system_key == String(system_key))
-    same_system || throw(ArgumentError(
-        "Source session '$source_id' was produced for a different system; re-stage from a matching run."))
-    _plain(source.system_options) == _plain(resolved_options) || throw(ArgumentError(
-        "Source session '$source_id' used different system options; re-stage from a matching run."))
-    _workbench_import_fingerprint(source.import_source) == _workbench_import_fingerprint(import_source) || throw(ArgumentError(
-        "Source session '$source_id' used a different imported-system source; re-stage from a matching run."))
-    source.base_params == base_params || throw(ArgumentError(
-        "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    _validate_source_session_compatibility(
+        source, source_id, sys, system_key, resolved_options, import_source, base_params)
 
     provenance = Dict{String, Any}(
         "sourceSessionId" => source_id,
@@ -2429,6 +2621,56 @@ function _resolve_derived_source(analysis_type::AbstractString,
     provenance["mapMaxPeriod"] = map_result.max_period
     return _DerivedSource("tolerance_map", source_id, source.analysis_type, evidence_key,
                           BranchResult[], String[], Dict{String, Any}[], map_result, provenance)
+end
+
+function _resolve_workbench_analysis_sources(
+        analysis_type::AbstractString,
+        sys::DynamicalSystem,
+        system_key::AbstractString,
+        resolved_options::AbstractDict,
+        import_source::AbstractDict,
+        base_params::Vector{Float64},
+        run_config::Dict{String, Any};
+        log::Union{Nothing, Function}=nothing,
+        sessions_override::Union{Nothing, AbstractDict}=nothing)
+    resolved_run_config = copy(run_config)
+    derived_source = nothing
+    homoclinic_source = nothing
+
+    if analysis_type in ("branch_reachability", "tolerance_map")
+        derived_source = _resolve_derived_source(
+            analysis_type, sys, system_key, resolved_options, import_source,
+            base_params, resolved_run_config; log=log,
+            sessions_override=sessions_override)
+        resolved_run_config["sourceEvidenceKey"] = derived_source.evidence_key
+        !isnothing(log) && log(
+            "Derived source resolved: session='$(derived_source.source_session_id)' " *
+            "evidenceKey='$(derived_source.evidence_key)' (content-addressed, session-id independent).")
+    elseif analysis_type == "homoclinic"
+        sys isa ContinuousODE || error(
+            "Homoclinic continuation is currently available only for continuous ODE systems.")
+        homoclinic_source = _resolve_homoclinic_source(
+            sys, system_key, resolved_options, import_source, base_params,
+            resolved_run_config; sessions_override=sessions_override)
+        resolved_run_config["sourceEvidenceKey"] = homoclinic_source.evidence_key
+        !isnothing(log) && log(
+            "Collocation source resolved: session='$(homoclinic_source.source_session_id)' " *
+            "evidenceKey='$(homoclinic_source.evidence_key)' (content-addressed, session-id independent).")
+    end
+
+    key_config = resolved_run_config
+    if !isnothing(derived_source) || !isnothing(homoclinic_source)
+        key_config = copy(resolved_run_config)
+        delete!(key_config, "brSourceSessionId")
+        delete!(key_config, "tmSourceSessionId")
+        delete!(key_config, "homoclinicSourceSessionId")
+    end
+    return (
+        run_config=resolved_run_config,
+        key_config=key_config,
+        derived_source=derived_source,
+        homoclinic_source=homoclinic_source,
+    )
 end
 
 _reach_axis_override_present(value) =
@@ -2668,24 +2910,15 @@ function _run_workbench_analysis(payload::Dict{String, Any})
 
         import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
 
-        # Derived analyses resolve and validate their completed source session up front so
-        # its content-addressed evidence key flows into the result cache key (not the ephemeral source
-        # session id). Any incompatibility raises here — there is no fresh fallback path.
-        derived_source = nothing
-        if analysis_type in ("branch_reachability", "tolerance_map")
-            derived_source = _resolve_derived_source(analysis_type, sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
-            merged_run_config["sourceEvidenceKey"] = derived_source.evidence_key
-            log("Derived source resolved: session='$(derived_source.source_session_id)' evidenceKey='$(derived_source.evidence_key)' (content-addressed, session-id independent).")
-        end
-
-        key_config = merged_run_config
-        if !isnothing(derived_source)
-            # Key on evidence content (sourceEvidenceKey), not the ephemeral source session id, so an
-            # identical source re-opened under a new id still hits the cache.
-            key_config = copy(merged_run_config)
-            delete!(key_config, "brSourceSessionId")
-            delete!(key_config, "tmSourceSessionId")
-        end
+        # Derived analyses resolve their source before cache lookup. The result key
+        # uses source content rather than the ephemeral source session id.
+        sources = _resolve_workbench_analysis_sources(
+            analysis_type, sys, system_key, resolved_options, import_source,
+            base_params, merged_run_config; log=log)
+        merged_run_config = sources.run_config
+        key_config = sources.key_config
+        derived_source = sources.derived_source
+        homoclinic_source = sources.homoclinic_source
         cache_key = _workbench_result_key(analysis_type, system_key, resolved_options, import_source, base_params, key_config)
         cache_result_file = _workbench_result_path(cache_key, analysis_type, system_key)
         cache_enabled = _as_bool(get(merged_run_config, "fileCache", true), true)
@@ -2695,6 +2928,11 @@ function _run_workbench_analysis(payload::Dict{String, Any})
                 cached_session = _load_workbench_result(cache_result_file; log_file=log_file)
                 cached_session.cache_hit = true
                 cached_session.log_file = log_file
+                if !isnothing(homoclinic_source)
+                    cached_session.run_config = deepcopy(merged_run_config)
+                    cached_session.data["source_session_id"] =
+                        homoclinic_source.source_session_id
+                end
                 log("Result cache hit: loaded stored analysis from '$(cache_result_file)'.")
                 return cached_session
             catch err
@@ -2729,6 +2967,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         elseif analysis_type == "collocation"
             sys isa ContinuousODE || error("Collocation orbit continuation is currently available only for continuous ODE systems.")
             _run_collocation_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "homoclinic"
+            _run_homoclinic_analysis(
+                sys, base_params, merged_run_config, homoclinic_source; log=log)
         elseif analysis_type == "skeleton"
             _run_skeleton_analysis(sys, system_key, resolved_options, import_source, base_params, merged_run_config; log=log)
         elseif analysis_type == "basins"

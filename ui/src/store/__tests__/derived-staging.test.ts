@@ -11,7 +11,7 @@ const system: SystemSpec = {
   id: 'henon',
   label: 'Hénon map',
   kind: 'discrete',
-  supportedAnalyses: ['atlas', 'continuation', 'bifurcation_map', 'branch_reachability', 'tolerance_map'],
+  supportedAnalyses: ['atlas', 'continuation', 'collocation', 'homoclinic', 'bifurcation_map', 'branch_reachability', 'tolerance_map'],
   constructorOptions: [{ name: 'gain', default: 10 }],
   analysisDefaults: {},
 } as SystemSpec
@@ -57,6 +57,30 @@ function mapSession(): SessionPayload {
   } as SessionPayload
 }
 
+function collocationSession(): SessionPayload {
+  return {
+    id: 'source-collocation',
+    analysisType: 'collocation',
+    systemKey: 'henon',
+    systemLabel: 'Analytic saddle loop',
+    paramNames: ['c', 'q', 'damping'],
+    systemOptions: { gain: 20 },
+    runConfig: {
+      analysisParams: { c: -0.002, q: 1, damping: 0.4 },
+      bifurcationParam: 'c',
+      paramMin: -0.002,
+      paramMax: -0.0002,
+      collocationBothside: false,
+    },
+    plot: {
+      kind: 'scatter',
+      connectingOrbitSeedAvailable: true,
+      pointData: { period: [6.0, 8.5, 7.0] },
+    },
+    uiState: {},
+  } as SessionPayload
+}
+
 beforeAll(async () => {
   const storage = new Map<string, string>()
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
@@ -78,6 +102,8 @@ beforeEach(() => {
     analyses: [
       { id: 'atlas', label: 'Branch atlas' },
       { id: 'continuation', label: 'Continuation' },
+      { id: 'collocation', label: 'Collocation orbits' },
+      { id: 'homoclinic', label: 'Homoclinic locus', entryPoint: 'derived' },
       { id: 'bifurcation_map', label: 'Bifurcation map' },
       { id: 'branch_reachability', label: 'Basin reachability', entryPoint: 'derived' },
       { id: 'tolerance_map', label: 'Tolerance regime map', entryPoint: 'derived' },
@@ -142,6 +168,76 @@ describe('propagateTolerances', () => {
     useRunStore.setState({ phase: 'idle', session: mapSession(), log: [], pendingDerivedFrom: null })
   })
 
+  describe('continueSaddleLoop', () => {
+    beforeEach(() => {
+      useRunStore.setState({ phase: 'idle', session: collocationSession(), log: [], pendingDerivedFrom: null })
+    })
+
+    it('is available only for a completed collocation source with backend support', () => {
+      expect(derived.continueSaddleLoopAvailable(collocationSession())).toBe(true)
+      expect(derived.continueSaddleLoopAvailable(atlasSession())).toBe(false)
+    })
+
+    it('stages the second parameter around its source value and selects the longest-period orbit', () => {
+      derived.continueSaddleLoop()
+      expect(useCatalogStore.getState().selectedAnalysisId).toBe('homoclinic')
+      expect(useConfigStore.getState().runConfig).toMatchObject({
+        bifurcationParam: 'c',
+        homoclinicParam: 'q',
+        homoclinicMin: 0.9,
+        homoclinicMax: 1.1,
+        homoclinicSourceSessionId: 'source-collocation',
+      })
+      expect(useRunStore.getState().pendingDerivedFrom).toEqual({
+        kind: 'homoclinic',
+        sourceSessionId: 'source-collocation',
+        sourceLabel: 'Collocation orbits — Analytic saddle loop',
+        sourceAnalysisType: 'collocation',
+      })
+      expect(useRunStore.getState().phase).toBe('idle')
+    })
+
+    it('is unavailable when the collocation result has no finite orbit periods', () => {
+      const empty = collocationSession()
+      empty.plot = {
+        kind: 'scatter',
+        connectingOrbitSeedAvailable: true,
+        pointData: { period: [] },
+      } as SessionPayload['plot']
+      expect(derived.continueSaddleLoopAvailable(empty)).toBe(false)
+    })
+
+    it('does not accept coercible non-number period values', () => {
+      const malformed = collocationSession()
+      malformed.plot = {
+        kind: 'scatter',
+        connectingOrbitSeedAvailable: true,
+        pointData: { period: [true, '8.5'] },
+      } as SessionPayload['plot']
+      expect(derived.continueSaddleLoopAvailable(malformed)).toBe(false)
+    })
+
+    it('is unavailable for a collocation result without a stored seed', () => {
+      const incomplete = collocationSession()
+      delete (incomplete.plot as { connectingOrbitSeedAvailable?: boolean }).connectingOrbitSeedAvailable
+      expect(derived.continueSaddleLoopAvailable(incomplete)).toBe(false)
+    })
+
+    it('reports an invalid source bifurcation parameter instead of staging', () => {
+      const malformed = collocationSession()
+      delete (malformed.runConfig as Record<string, unknown>).bifurcationParam
+      useRunStore.setState({ session: malformed })
+
+      derived.continueSaddleLoop()
+
+      expect(useCatalogStore.getState().selectedAnalysisId).toBe('atlas')
+      expect(useRunStore.getState().pendingDerivedFrom).toBeNull()
+      expect(useRunStore.getState().log.at(-1)?.message).toContain(
+        'source bifurcation parameter is missing or invalid',
+      )
+    })
+  })
+
   it('is available only for a completed bifurcation_map', () => {
     expect(derived.propagateTolerancesAvailable(mapSession())).toBe(true)
     expect(derived.propagateTolerancesAvailable(atlasSession())).toBe(false)
@@ -167,7 +263,7 @@ describe('propagateTolerances', () => {
 })
 
 describe('derivedProvenance', () => {
-  it('extracts the two derived kinds and ignores others', () => {
+  it('extracts supported derived kinds and ignores others', () => {
     expect(
       derived.derivedProvenance({
         derivedFrom: {
@@ -178,6 +274,16 @@ describe('derivedProvenance', () => {
         },
       })?.kind,
     ).toBe('branch-reachability')
+    expect(
+      derived.derivedProvenance({
+        derivedFrom: {
+          kind: 'homoclinic',
+          sourceSessionId: 's2',
+          sourceLabel: 'Collocation — oscillator',
+          sourceAnalysisType: 'collocation',
+        },
+      })?.kind,
+    ).toBe('homoclinic')
     expect(derived.derivedProvenance({ derivedFrom: { kind: 'robust-chaos-certificate' } })).toBeNull()
     expect(derived.derivedProvenance({})).toBeNull()
   })
