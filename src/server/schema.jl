@@ -1,3 +1,81 @@
+"""
+Compute-backend `select` options for the `computeBackend` run-config field: CPU and Auto are
+always offered, followed by every GPU vendor `available_gpu_backends()` reports right now. Present-
+only, never a disabled affordance — a vendor whose extension is not loaded (or, like Metal, is
+loaded but never reports a usable device) simply does not appear, so an explicit choice always maps
+to a real, currently-usable backend.
+"""
+function _workbench_compute_backend_options()
+    options = Dict{String, Any}[
+        Dict("value" => "cpu", "label" => "CPU"),
+        Dict("value" => "auto", "label" => "Auto (GPU if available)")
+    ]
+    for vendor in available_gpu_backends()
+        push!(options, Dict("value" => String(vendor), "label" => uppercase(String(vendor))))
+    end
+    return options
+end
+
+# CPU is the schema fallback (used only where the client's persisted Settings default is not in
+# play, e.g. schemaDefaultRunConfig in isolation); the client always layers its own "Use GPU when
+# available" preference over this the same way it does for `threaded` (see systemDefaults() in
+# ui/src/store/config.ts).
+_workbench_default_compute_backend() = "cpu"
+
+"""
+Runtime GPU capability, published alongside the option schema in `GET /api/analyses` so Settings can
+show honest availability copy without a dedicated route. `availableGpuBackends` mirrors
+`available_gpu_backends()` — empty on a CPU-only install/session, or when no loaded vendor extension
+reports a usable device (e.g. Metal, which has no double-precision hardware to run this library's
+FP64-validated closures on).
+"""
+function _workbench_compute_capabilities()
+    backends = available_gpu_backends()
+    Dict(
+        "availableGpuBackends" => String.(backends),
+        "gpuAvailable" => !isempty(backends)
+    )
+end
+
+"""
+Whether the `computeBackend` field is offered for `(analysis_type, system_kind)` — mirrors the
+client's `optionDescriptorApplies` (ui/src/schema/schema-utils.ts) against the same option-schema
+`appliesTo`/`systemKinds` metadata, server-side, so a value that could never have reached this
+analysis/system-kind combination through Configure can be recognized and normalized away wherever
+`run_config` is merged/hashed (see `_workbench_normalize_compute_backend`) — reading the live
+schema instead of hand-listing analysis ids again keeps this in lockstep with the descriptors below
+without a second, driftable list of eligible analyses.
+"""
+function _workbench_compute_backend_applies(analysis_type::AbstractString, system_kind::AbstractString)
+    for descriptor in _workbench_analysis_option_schema()
+        get(descriptor, "key", nothing) == "computeBackend" || continue
+        analysis_type in get(descriptor, "appliesTo", String[]) || continue
+        kinds = get(descriptor, "systemKinds", nothing)
+        (isnothing(kinds) || isempty(kinds) || system_kind in kinds) && return true
+    end
+    return false
+end
+
+"""
+Normalize `run_config["computeBackend"]` to the schema default ("cpu") when `(analysis_type,
+system_kind)` has no matching `computeBackend` descriptor. A run/preset/session can legitimately
+carry an explicit vendor pick from a *different*, GPU-eligible analysis on the same system (the
+field is seeded once per system, not reset on every analysis switch — see `systemDefaults()` in
+ui/src/store/config.ts); left unnormalized, that leftover value would otherwise reach an ineligible
+analysis's merged run config and result-cache key unchanged, fragmenting the cache and reaching
+`_workbench_compute_backend` for an analysis that never offers the field. Applied once where
+`run_config` is merged/hashed, this replaces the analysis-specific "force cpu" workaround
+`_run_codim2_analysis` used to need for exactly this leftover-value case.
+"""
+function _workbench_normalize_compute_backend(analysis_type::AbstractString, system_kind::AbstractString,
+                                              run_config::AbstractDict{<:AbstractString, <:Any})
+    haskey(run_config, "computeBackend") || return run_config
+    _workbench_compute_backend_applies(analysis_type, system_kind) && return run_config
+    normalized = copy(run_config)
+    normalized["computeBackend"] = "cpu"
+    return normalized
+end
+
 """Supported analysis presets shown in the UI. Atlas is first so the UI
 defaults to it on initial load."""
 function _workbench_analysis_specs()
@@ -78,7 +156,11 @@ function _workbench_analysis_specs()
                 "hasBranchInspector" => true,
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
-                "viewToggles" => String[]
+                "viewToggles" => String[],
+                # GPU-capable for DiscreteMap only (a coupled two-trajectory computation on
+                # ContinuousODE, not the independent-cell pattern the GPU path implements); the
+                # `computeBackend` schema field carries the systemKinds restriction.
+                "gpuCapable" => true
             )
         ),
         Dict(
@@ -156,7 +238,8 @@ function _workbench_analysis_specs()
                 "producesBranches" => false,
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
-                "viewToggles" => String[]
+                "viewToggles" => String[],
+                "gpuCapable" => true
             )
         ),
         Dict(
@@ -169,7 +252,8 @@ function _workbench_analysis_specs()
                 "producesBranches" => false,
                 "supportsRefinement" => false,
                 "supportsSlice" => true,
-                "viewToggles" => String[]
+                "viewToggles" => String[],
+                "gpuCapable" => true
             )
         ),
         Dict(
@@ -262,6 +346,7 @@ function _workbench_analysis_option_docs()
         "spectrumStateIndex" => "State coordinate whose retained time tail and power spectrum are plotted.",
         "spectrumWindow" => "Spectral window applied before the FFT. Hann reduces leakage; None keeps the raw detrended tail.",
         "solver" => "ODE integrator used for continuous systems. Auto switches to a stiff-aware choice when the ε parameter is small.",
+        "computeBackend" => "CPU is the always-available default. Auto uses a detected GPU for this run when one is available and the configuration is eligible, otherwise it runs on the CPU with no error. Explicitly picking a listed GPU vendor requires that vendor to be available right now; an ineligible configuration (e.g. neighbor-seeded traversal, switching events, or multistability) fails the run with a specific reason instead of silently falling back. Results are numerically equivalent regardless of backend — this only changes what computes them.",
         "nInitial" => "Number of initial guesses used when searching for periodic-orbit seeds with Newton iteration.",
         "maxBranchesPerPeriod" => "Upper limit on how many distinct continuation branches are kept for each requested period.",
         "ds" => "Initial pseudo-arclength continuation step size.",
@@ -584,6 +669,17 @@ function _workbench_analysis_option_schema()
         # Machine-level concern: the default lives in the client's Settings →
         # Compute defaults; this per-run override sits behind Advanced.
         Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves", "robust_chaos"], "default" => Threads.nthreads() > 1, "advanced" => true),
+        # Compute backend: unlike `threaded` above, this per-run Advanced override is not
+        # redundant with the Settings default — Settings picks CPU vs Auto globally, while a specific
+        # run can still pin an explicit detected vendor (or force CPU) regardless of that default.
+        # Offered only for analyses with a GPU-capable implementation (`bifurcation_map`, `basins` on
+        # either system kind; `lyapunov_field` on DiscreteMap only — the ContinuousODE Lyapunov field is
+        # a coupled two-trajectory computation the GPU path does not implement, so a second descriptor
+        # with the same key restricts that appliesTo entry to `systemKinds=["discrete"]` rather than
+        # offering a control that could never do anything). `options` is generated from the runtime's
+        # `available_gpu_backends()` so an explicit vendor is only ever offered when actually usable.
+        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["bifurcation_map", "basins"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
+        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["discrete"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
         Dict("key" => "reuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "continuation", "fieldId" => "reuseNeighborSeedsField", "inputId" => "reuseNeighborSeeds", "appliesTo" => ["atlas", "continuation"], "systemKinds" => ["continuous"], "default" => false),
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
         Dict("key" => "detectMapSpecialPoints", "label" => "Map special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),

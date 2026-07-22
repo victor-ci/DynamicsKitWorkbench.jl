@@ -39,7 +39,8 @@ function _api_handler(req::HTTP.Request)
         path == "/api/health" && return _api_response(Dict("ok" => true))
         path == "/api/analyses" && return _api_response(Dict(
             "items" => _workbench_analysis_specs(),
-            "optionSchema" => _workbench_analysis_option_schema()
+            "optionSchema" => _workbench_analysis_option_schema(),
+            "computeCapabilities" => _workbench_compute_capabilities()
         ))
         path == "/api/systems" && return _api_response(Dict("items" => _workbench_system_specs()))
         if req.method == "GET" && path == "/api/runs/active-progress"
@@ -203,9 +204,8 @@ function _api_handler(req::HTTP.Request)
         bt = catch_backtrace()
         detailed = sprint(io -> showerror(io, err, bt))
         # Best-effort: when the URL identifies a session, append the error to
-        # that session's per-run log so the per-session log file remains the
-        # authoritative progress/failure trail (as the development guide promises). The
-        # logging path must never mask the original error.
+        # that session's per-run log so it remains the authoritative
+        # progress/failure trail. The logging path must never mask the original error.
         try
             path = HTTP.URIs.URI(req.target).path
             parts = split(path, '/'; keepempty=false)

@@ -1,3 +1,18 @@
+const _WORKBENCH_SERIALIZED_COMPUTE_BACKENDS = ("cpu", "cuda", "amdgpu", "metal")
+
+"""
+Deserialize a stored result's `computeBackend` provenance label. Missing labels are legacy CPU
+results; unknown labels are rejected before conversion to avoid interning arbitrary symbols.
+"""
+function _workbench_deserialize_compute_backend(data::AbstractDict{<:AbstractString, <:Any})
+    key = lowercase(strip(_as_string(get(data, "computeBackend", "cpu"), "cpu")))
+    key in _WORKBENCH_SERIALIZED_COMPUTE_BACKENDS || throw(ArgumentError(
+        "Unknown computeBackend provenance $(repr(key)); expected one of " *
+        "$(collect(_WORKBENCH_SERIALIZED_COMPUTE_BACKENDS))."
+    ))
+    return Symbol(key)
+end
+
 function _serialize_continuation_config(config::ContinuationConfig)
     Dict(
         "p_min" => config.p_min,
@@ -158,7 +173,8 @@ function _serialize_basins_result(result::BasinsResult)
         "timestamp" => _serialize_timestamp(result.timestamp),
         "xIndex" => result.x_index,
         "yIndex" => result.y_index,
-        "icTemplate" => copy(result.ic_template)
+        "icTemplate" => copy(result.ic_template),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
@@ -173,7 +189,8 @@ function _deserialize_basins_result(data::AbstractDict{<:AbstractString, <:Any})
         _deserialize_timestamp(data["timestamp"]),
         _as_int(data["xIndex"]),
         _as_int(data["yIndex"]),
-        Float64[_as_float(v) for v in data["icTemplate"]]
+        Float64[_as_float(v) for v in data["icTemplate"]];
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
@@ -194,7 +211,8 @@ function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
         "neutralTolerance" => result.neutral_tolerance,
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
-        "timestamp" => _serialize_timestamp(result.timestamp)
+        "timestamp" => _serialize_timestamp(result.timestamp),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
@@ -210,7 +228,8 @@ function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString,
         _as_float(data["neutralTolerance"]),
         _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
-        _deserialize_timestamp(data["timestamp"])
+        _deserialize_timestamp(data["timestamp"]);
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
@@ -223,7 +242,8 @@ function _serialize_map_result(result::BifurcationMapResult)
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
         "timestamp" => _serialize_timestamp(result.timestamp),
-        "lyapunov" => isnothing(result.lyapunov) ? nothing : _serialize_lyapunov_field_result(result.lyapunov)
+        "lyapunov" => isnothing(result.lyapunov) ? nothing : _serialize_lyapunov_field_result(result.lyapunov),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
@@ -237,8 +257,9 @@ function _deserialize_map_result(data::AbstractDict{<:AbstractString, <:Any})
         _as_int(data["maxPeriod"]),
         _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
-        _deserialize_timestamp(data["timestamp"]),
-        lyapunov_raw isa AbstractDict ? _deserialize_lyapunov_field_result(lyapunov_raw) : nothing
+        _deserialize_timestamp(data["timestamp"]);
+        lyapunov=lyapunov_raw isa AbstractDict ? _deserialize_lyapunov_field_result(lyapunov_raw) : nothing,
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
@@ -890,9 +911,9 @@ function _load_workbench_session(file_path::String)
 end
 
 """
-Make sure the session has a writable `log_file` after load. The per-session log
-is the authoritative progress / failure trail per the development guide, and without one
-refinements, applies, discards, and route-level errors all happen silently.
+Make sure the session has a writable `log_file` after load. Without the
+per-session progress/failure trail, refinements, applies, discards, and
+route-level errors all happen silently.
 Three cases:
 
   - `session.log_file` is already a valid path → reuse it (the next append will

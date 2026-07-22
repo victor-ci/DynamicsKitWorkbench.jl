@@ -213,6 +213,10 @@ export interface HeatmapPlotSpec {
   /** Codim-2 organising points detected along defining-system loci.
    * Present (possibly empty) on newly built codim2_curves payloads. */
   codim2SpecialPoints?: Codim2SpecialPointSpec[]
+  /** Actual compute backend that produced this grid ("cpu" or a GPU vendor, e.g. "cuda") —
+   * provenance from the result's `computeBackend`, not the requested run-config value. Absent
+   * on plot kinds without a GPU-capable implementation. */
+  computeBackend?: string
   [extra: string]: unknown
 }
 

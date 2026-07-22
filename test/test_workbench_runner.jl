@@ -28,6 +28,66 @@
         @test workbench_data["bifurcation_map"] isa BifurcationMapResult
     end
 
+    @testset "Bifurcation map runner threads computeBackend" begin
+        stable_sys = DiscreteMap(
+            (x, p) -> SVector(p[1] + p[2]),
+            1, [:a, :b], "Constant 2P"
+        )
+        base_run_config = Dict{String, Any}(
+            "mapAParam" => "a",
+            "mapBParam" => "b",
+            "mapAMin" => 0.1,
+            "mapAMax" => 0.2,
+            "mapASteps" => 1,
+            "mapBMin" => 0.3,
+            "mapBMax" => 0.4,
+            "mapBSteps" => 1,
+            "mapMaxPeriod" => 2,
+            "mapIterations" => 6
+        )
+        default_data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(stable_sys, [0.1, 0.3], deepcopy(base_run_config))
+        @test default_data["bifurcation_map"].compute_backend == :cpu
+
+        cpu_data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            stable_sys, [0.1, 0.3], merge(deepcopy(base_run_config), Dict{String, Any}("computeBackend" => "cpu"))
+        )
+        @test cpu_data["bifurcation_map"].compute_backend == :cpu
+
+        auto_data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            stable_sys, [0.1, 0.3], merge(deepcopy(base_run_config), Dict{String, Any}("computeBackend" => "auto"))
+        )
+        @test auto_data["bifurcation_map"].compute_backend == :cpu   # honest CPU fallback: no GPU vendor is loaded here
+
+        # An explicit, unavailable vendor must raise — this constant map is fixed-seed with no
+        # switching/multistability/linked params, so it is otherwise GPU-eligible; the failure is
+        # purely about vendor availability, exercising the same path a real GPU machine would hit
+        # for a genuinely ineligible configuration.
+        @test_throws ArgumentError DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            stable_sys, [0.1, 0.3], merge(deepcopy(base_run_config), Dict{String, Any}("computeBackend" => "cuda"))
+        )
+    end
+
+    @testset "Basins runner threads computeBackend" begin
+        stable_sys = henon_map()
+        run_config = Dict{String, Any}(
+            "basinsBifParam" => 1.4,
+            "gridXMin" => -1.0, "gridXMax" => 1.0, "gridXSteps" => 1,
+            "gridYMin" => -1.0, "gridYMax" => 1.0, "gridYSteps" => 1,
+            "basinsMaxPeriod" => 2
+        )
+        default_data, _ = DynamicsKitWorkbench._run_basins_analysis(stable_sys, [1.4, 0.3], deepcopy(run_config))
+        @test default_data["basins"].compute_backend == :cpu
+
+        auto_data, _ = DynamicsKitWorkbench._run_basins_analysis(
+            stable_sys, [1.4, 0.3], merge(deepcopy(run_config), Dict{String, Any}("computeBackend" => "auto"))
+        )
+        @test auto_data["basins"].compute_backend == :cpu
+
+        @test_throws ArgumentError DynamicsKitWorkbench._run_basins_analysis(
+            stable_sys, [1.4, 0.3], merge(deepcopy(run_config), Dict{String, Any}("computeBackend" => "amdgpu"))
+        )
+    end
+
     @testset "Homoclinic schema and payload" begin
         schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
         for key in ("bifurcationParam", "paramMin", "paramMax", "reltol", "abstol")

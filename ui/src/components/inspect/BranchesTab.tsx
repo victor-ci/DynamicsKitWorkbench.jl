@@ -508,8 +508,7 @@ export function BranchesTab({
   if (spec && typeof spec === 'object' && spec.kind === 'reachability') {
     return <ReachabilityCensus payload={spec as ReachabilityPlotPayload} />
   }
-  // Codim-2 heatmap sessions: Branches tab becomes an "Organising points" table
-  // (special-point interpretation belongs in Branches).
+  // Codim-2 heatmap sessions use Branches for their organising-point table.
   if (spec && typeof spec === 'object' && spec.kind === 'heatmap' &&
       session?.analysisType === 'codim2_curves') {
     return <Codim2OrganisingPointsTable spec={spec as HeatmapPlotSpec} />

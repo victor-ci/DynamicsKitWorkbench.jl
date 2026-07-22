@@ -29,7 +29,7 @@ export default function App() {
 
   // Global shortcuts: ⌘K / Ctrl+K opens the command palette, ⌘⏎ / Ctrl+Enter
   // runs the analysis (deliberate chord — plain Enter never runs anything,
-  // the legacy Enter-to-run surprise), Escape closes/clears.
+  // avoiding the legacy Enter-to-run surprise), Escape closes/clears.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

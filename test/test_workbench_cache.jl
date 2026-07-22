@@ -21,6 +21,20 @@ with_temp_workbench_dirs() do _paths
         @test restored_basins.x_index == basins.x_index
         @test restored_basins.y_index == basins.y_index
         @test restored_basins.ic_template == basins.ic_template
+        @test restored_basins.compute_backend == :cpu
+
+        # Legacy sessions predate the computeBackend key; a missing key defaults to :cpu.
+        legacy_basins_data = DynamicsKitWorkbench._serialize_basins_result(basins)
+        delete!(legacy_basins_data, "computeBackend")
+        @test DynamicsKitWorkbench._deserialize_basins_result(legacy_basins_data).compute_backend == :cpu
+
+        cuda_basins_data = DynamicsKitWorkbench._serialize_basins_result(basins)
+        cuda_basins_data["computeBackend"] = "cuda"
+        @test DynamicsKitWorkbench._deserialize_basins_result(cuda_basins_data).compute_backend == :cuda
+
+        invalid_basins_data = DynamicsKitWorkbench._serialize_basins_result(basins)
+        invalid_basins_data["computeBackend"] = "attacker-controlled-backend"
+        @test_throws ArgumentError DynamicsKitWorkbench._deserialize_basins_result(invalid_basins_data)
 
         field = LyapunovFieldResult(
             [0.1, 0.2, 0.3],
@@ -42,14 +56,15 @@ with_temp_workbench_dirs() do _paths
             5,
             "Mock map",
             (:a, :b),
-            DynamicsKitWorkbench.Dates.now(),
-            field
+            DynamicsKitWorkbench.Dates.now();
+            lyapunov=field
         )
         restored_map = DynamicsKitWorkbench._deserialize_map_result(DynamicsKitWorkbench._serialize_map_result(bif_map))
         @test size(restored_map.periodicity) == size(bif_map.periodicity)
         @test restored_map.periodicity == bif_map.periodicity
         @test !isnothing(restored_map.lyapunov)
         @test restored_map.lyapunov.exponents == field.exponents
+        @test restored_map.compute_backend == :cpu
     end
 
     @testset "Analysis runtime is recorded and serialized" begin
@@ -401,6 +416,7 @@ with_temp_workbench_dirs() do _paths
         @test map_plot["kind"] == "heatmap"
         @test haskey(map_plot, "lyapunovLayer")
         @test size(DynamicsKitWorkbench._matrix_from_rows(map_plot["lyapunovLayer"]["z"])) == size(map_session.data["bifurcation_map"].periodicity')
+        @test map_plot["computeBackend"] == "cpu"
 
         field_payload = Dict(
             "analysisType" => "lyapunov_field",
@@ -427,10 +443,12 @@ with_temp_workbench_dirs() do _paths
         @test field_plot["kind"] == "heatmap"
         @test haskey(field_plot, "lyapunovLayer")
         @test DynamicsKitWorkbench._matrix_from_rows(field_plot["z"]) == DynamicsKitWorkbench._matrix_from_rows(field_plot["lyapunovLayer"]["z"])
+        @test field_plot["computeBackend"] == "cpu"
 
         restored_field = DynamicsKitWorkbench._deserialize_workbench_session(DynamicsKitWorkbench._serialize_workbench_session(field_session))
         @test restored_field.analysis_type == "lyapunov_field"
         @test restored_field.data["lyapunov_field"].a_grid == field_session.data["lyapunov_field"].a_grid
+        @test restored_field.data["lyapunov_field"].compute_backend == :cpu
     end
 
     @testset "Codim-2 and power-spectrum workbench sessions serialize" begin
@@ -2051,6 +2069,176 @@ with_temp_workbench_dirs() do _paths
         @test fine_diag["computedCells"] == 56
         @test disabled_diag["eligible"] == false
         @test disabled_diag["disabledReason"] == "fileCache=false"
+        @test fine_session.data["basins"].compute_backend == :cpu
+        @test DynamicsKitWorkbench._session_payload(fine_session)["plot"]["computeBackend"] == "cpu"
+    end
+
+    @testset "Compute backend routes through map/basins/lyapunov_field runners" begin
+        # Cache-key correctness: two requests that are identical except for `computeBackend` must
+        # never collide, even though DynamicsKit's own AutoBackend/CPUBackend resolution on this
+        # GPU-less test session happens to compute the identical CPU answer for both.
+        base_map_run_config = Dict{String, Any}(
+            "analysisParams" => Dict{String, Any}("a" => 1.2, "b" => 0.3),
+            "mapAParam" => "a",
+            "mapBParam" => "b",
+            "mapAMin" => 1.1,
+            "mapAMax" => 1.3,
+            "mapASteps" => 2,
+            "mapBMin" => 0.2,
+            "mapBMax" => 0.4,
+            "mapBSteps" => 2,
+            "mapMaxPeriod" => 4
+        )
+        key_args(backend) = (
+            "bifurcation_map", "henon", Dict{String, Any}(), Dict{String, Any}(), [1.2, 0.3],
+            merge(deepcopy(base_map_run_config), Dict{String, Any}("computeBackend" => backend))
+        )
+        cpu_key = DynamicsKitWorkbench._workbench_result_key(key_args("cpu")...)
+        auto_key = DynamicsKitWorkbench._workbench_result_key(key_args("auto")...)
+        cuda_key = DynamicsKitWorkbench._workbench_result_key(key_args("cuda")...)
+        @test cpu_key != auto_key
+        @test cpu_key != cuda_key
+        @test auto_key != cuda_key
+        # Same request, same key (stability).
+        @test cpu_key == DynamicsKitWorkbench._workbench_result_key(key_args("cpu")...)
+
+        # Actually running "cpu" and "auto" on this GPU-less session both honestly resolve to :cpu.
+        cpu_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(deepcopy(base_map_run_config), Dict{String, Any}("computeBackend" => "cpu", "cacheSalt" => "computeBackend-cpu-$(time_ns())"))
+        )
+        auto_payload = Dict(
+            "analysisType" => "bifurcation_map",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => merge(deepcopy(base_map_run_config), Dict{String, Any}("computeBackend" => "auto", "cacheSalt" => "computeBackend-auto-$(time_ns())"))
+        )
+        cpu_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(cpu_payload))
+        auto_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(auto_payload))
+        @test cpu_session.data["bifurcation_map"].compute_backend == :cpu
+        @test auto_session.data["bifurcation_map"].compute_backend == :cpu
+        @test cpu_session.cache_key != auto_session.cache_key
+
+        # An explicit, unavailable GPU vendor must fail the run with a useful, specific error —
+        # never a silent CPU fallback — for every GPU-eligible analysis this task wires.
+        cuda_map_payload = deepcopy(cpu_payload)
+        cuda_map_payload["runConfig"]["computeBackend"] = "cuda"
+        cuda_map_payload["runConfig"]["cacheSalt"] = "computeBackend-cuda-map-$(time_ns())"
+        @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(cuda_map_payload))
+
+        basins_cuda_payload = Dict(
+            "analysisType" => "basins",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.2, "b" => 0.3),
+                "basinsBifParam" => 1.2,
+                "gridXMin" => -0.4, "gridXMax" => 0.4, "gridXSteps" => 2,
+                "gridYMin" => -0.4, "gridYMax" => 0.4, "gridYSteps" => 2,
+                "computeBackend" => "cuda",
+                "cacheSalt" => "computeBackend-cuda-basins-$(time_ns())"
+            )
+        )
+        @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(basins_cuda_payload))
+
+        lyapunov_field_cuda_payload = Dict(
+            "analysisType" => "lyapunov_field",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.2, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 1.1, "mapAMax" => 1.3, "mapASteps" => 2,
+                "mapBMin" => 0.2, "mapBMax" => 0.4, "mapBSteps" => 2,
+                "mapLyapunovIterations" => 20,
+                "computeBackend" => "cuda",
+                "cacheSalt" => "computeBackend-cuda-lyap-$(time_ns())"
+            )
+        )
+        @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(lyapunov_field_cuda_payload))
+
+        # ContinuousODE lyapunov_field has no GPU-capable implementation at all: an explicit vendor
+        # request left over in the run config (e.g. from a previous map/basins run reusing the same
+        # config) must be silently ignored rather than surfacing a confusing GPU error for an
+        # analysis the user never asked to accelerate.
+        vilnius_params = vilnius_oscillator().param_names
+        continuous_lyapunov_payload = Dict(
+            "analysisType" => "lyapunov_field",
+            "systemKey" => "vilnius",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}(String(name) => 1.0 for name in vilnius_params),
+                "mapAParam" => String(vilnius_params[1]),
+                "mapBParam" => String(vilnius_params[2]),
+                "mapAMin" => 0.9, "mapAMax" => 1.1, "mapASteps" => 1,
+                "mapBMin" => 0.9, "mapBMax" => 1.1, "mapBSteps" => 1,
+                "mapLyapunovIterations" => 5,
+                "mapLyapunovTransient" => 0,
+                "computeBackend" => "cuda",
+                "fileCache" => false
+            )
+        )
+        continuous_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(continuous_lyapunov_payload))
+        @test continuous_session.data["lyapunov_field"].compute_backend == :cpu
+
+        # codim2_curves shares the bifurcation_map runner internally but never offers the control;
+        # a leftover explicit vendor pick must not reach (or fail) its internal map computation.
+        codim2_payload = Dict(
+            "analysisType" => "codim2_curves",
+            "systemKey" => "henon",
+            "systemOptions" => Dict{String, Any}(),
+            "runConfig" => Dict{String, Any}(
+                "analysisParams" => Dict{String, Any}("a" => 1.0, "b" => 0.3),
+                "mapAParam" => "a",
+                "mapBParam" => "b",
+                "mapAMin" => 0.0,
+                "mapAMax" => 1.2,
+                "mapASteps" => 24,
+                "mapBMin" => 0.0,
+                "mapBMax" => 0.35,
+                "mapBSteps" => 24,
+                "mapIterations" => 50,
+                "mapTransient" => 40,
+                "mapMaxPeriod" => 8,
+                "codim2Periods" => [1],
+                "codim2Kind" => "pd",
+                "computeBackend" => "cuda",
+                "fileCache" => false
+            )
+        )
+        codim2_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(codim2_payload))
+        @test codim2_session.data["bifurcation_map"].compute_backend == :cpu
+
+        # Cache-key correctness, the other half of the contract: codim2_curves never offers
+        # `computeBackend`, so a leftover explicit vendor pick must not fragment its result-cache
+        # key either — two otherwise-identical requests differing only in that leftover value must
+        # resolve to the same cache entry, not silently recompute an identical result twice.
+        codim2_key_args(backend) = (
+            "codim2_curves", "henon", Dict{String, Any}(), Dict{String, Any}(), [1.0, 0.3],
+            DynamicsKitWorkbench._workbench_normalize_compute_backend(
+                "codim2_curves", "discrete",
+                Dict{String, Any}(codim2_payload["runConfig"]..., "computeBackend" => backend),
+            ),
+        )
+        @test DynamicsKitWorkbench._workbench_result_key(codim2_key_args("cuda")...) ==
+              DynamicsKitWorkbench._workbench_result_key(codim2_key_args("cpu")...)
+        @test DynamicsKitWorkbench._workbench_result_key(codim2_key_args("auto")...) ==
+              DynamicsKitWorkbench._workbench_result_key(codim2_key_args("cpu")...)
+
+        # Same guarantee for the ContinuousODE lyapunov_field branch above: it never offers
+        # `computeBackend` either, so its cache key must not depend on the leftover value.
+        continuous_lyapunov_key_args(backend) = (
+            "lyapunov_field", "vilnius", Dict{String, Any}(), Dict{String, Any}(), [1.0, 1.0],
+            DynamicsKitWorkbench._workbench_normalize_compute_backend(
+                "lyapunov_field", "continuous",
+                Dict{String, Any}(continuous_lyapunov_payload["runConfig"]..., "computeBackend" => backend),
+            ),
+        )
+        @test DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cuda")...) ==
+              DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cpu")...)
     end
 
     @testset "Map grid cache is disabled when neighbouring seed reuse is enabled" begin
@@ -2176,6 +2364,51 @@ with_temp_workbench_dirs() do _paths
         @test_throws ArgumentError DynamicsKitWorkbench._workbench_solver(sys, "", Float64[])
     end
 
+    @testset "Workbench compute-backend resolution" begin
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}()) isa CPUBackend
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "cpu")) isa CPUBackend
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "CPU")) isa CPUBackend
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "")) isa CPUBackend
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "auto")) isa AutoBackend
+        @test DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "Auto")) isa AutoBackend
+
+        # No GPU vendor extension is loaded in this test session (`available_gpu_backends()` is
+        # empty), so every vendor name — recognized or not — is rejected by the workbench's own
+        # finite-string check before it ever reaches `Symbol(...)`: an unrecognized name and a
+        # known-but-unavailable one must fail identically and precisely, never intern an arbitrary
+        # symbol, and never silently resolve to a constructible-but-useless `GPUBackend`.
+        @test_throws ArgumentError DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "cuda"))
+        @test_throws ArgumentError DynamicsKitWorkbench._workbench_compute_backend(Dict{String, Any}("computeBackend" => "not_a_real_vendor"))
+
+        # Explicitly requesting a GPU vendor that is not loaded/available on this session must
+        # raise a clear, specific error from DynamicsKit — never a silent CPU fallback. This
+        # exercises DynamicsKit's own `gpu_backend`/kernel error path directly (constructed here via
+        # the public `gpu_backend`, not the workbench's request-facing `_workbench_compute_backend`
+        # above, which now rejects this vendor before DynamicsKit ever sees it).
+        henon = henon_map()
+        map_cfg = BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0,
+            b_min=0.0, b_max=0.0, b_steps=0,
+            a_index=1, b_index=2,
+            max_period=2, precision=1e-6, iterations=6,
+            base_params=[0.3, 0.0]
+        )
+        @test_throws ArgumentError bifurcation_map_kernel(henon, map_cfg; backend=gpu_backend(:cuda))
+        basins_cfg = BasinsConfig(
+            bif_param=0.3, max_period=2, precision=1e-6, iterations=6,
+            x_min=-1.0, x_max=1.0, x_steps=1, y_min=-1.0, y_max=1.0, y_steps=1,
+            fixed_params=[0.3, 0.0], param_index=1
+        )
+        @test_throws ArgumentError basins_of_attraction(henon, basins_cfg; backend=gpu_backend(:cuda))
+
+        # Auto never errors on device unavailability — it falls back to CPU and the result's
+        # `compute_backend` field honestly records what actually ran.
+        map_result, _ = bifurcation_map_kernel(henon, map_cfg; backend=auto_backend())
+        @test map_result.compute_backend == :cpu
+        basins_result = basins_of_attraction(henon, basins_cfg; backend=auto_backend())
+        @test basins_result.compute_backend == :cpu
+    end
+
     @testset "Runtime and implementation fingerprints are included in caches" begin
         # The runtime fingerprint covers Julia + key analysis deps. Changing
         # any of those should produce a different cache key so that a behavior
@@ -2187,7 +2420,9 @@ with_temp_workbench_dirs() do _paths
         @test haskey(fp, "bifurcationKit")
         @test haskey(fp, "differentialEquations")
         @test haskey(fp, "forwardDiff")
+        @test haskey(fp, "gpuBackends")
         @test fp["julia"] == string(VERSION)
+        @test fp["gpuBackends"] == "none"   # no GPU vendor extension is loaded in this test session
         @test all(value isa AbstractString && !isempty(value) for value in values(fp))
 
         impl = DynamicsKitWorkbench._workbench_implementation_fingerprint()

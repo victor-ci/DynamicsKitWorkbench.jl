@@ -1042,13 +1042,14 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
                                       cfg::BifurcationMapConfig,
                                       cache_spec::AbstractDict{<:AbstractString, <:Any};
                                       initial_point::Union{Nothing, AbstractVector}=nothing,
+                                      backend::ComputeBackend=CPUBackend(),
                                       log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
     na, nb = length(a_vals), length(b_vals)
 
     if _map_seed_mode(cfg) != :fixed || _map_multistability_enabled(cfg)
-        result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point)
+        result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, backend=backend)
         diagnostics = _grid_cache_diagnostics(cache_spec; computed_cells=length(a_vals) * length(b_vals))
         diagnostics["neighborSeed"] = map_diag
         haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
@@ -1088,7 +1089,7 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
         end
     end
 
-    result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, cells=cells)
+    result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1137,6 +1138,7 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
                                       solver=Tsit5(),
                                       reltol::Float64=1e-8,
                                       abstol::Float64=1e-8,
+                                      backend::ComputeBackend=CPUBackend(),
                                       log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1149,7 +1151,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
             initial_point=initial_point,
             solver=solver,
             reltol=reltol,
-            abstol=abstol
+            abstol=abstol,
+            backend=backend
         )
         diagnostics = _grid_cache_diagnostics(cache_spec; computed_cells=length(a_vals) * length(b_vals))
         diagnostics["neighborSeed"] = map_diag
@@ -1197,7 +1200,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
         solver=solver,
         reltol=reltol,
         abstol=abstol,
-        cells=cells
+        cells=cells,
+        backend=backend
     )
     _check_workbench_abort()
 
@@ -1249,6 +1253,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
                                      cfg::BifurcationMapConfig,
                                      cache_spec::AbstractDict{<:AbstractString, <:Any};
                                      initial_point::Union{Nothing, AbstractVector}=nothing,
+                                     backend::ComputeBackend=CPUBackend(),
                                      log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1276,7 +1281,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
         end
     end
 
-    result = lyapunov_field(sys, cfg; initial_point=initial_point, cells=cells)
+    result = lyapunov_field(sys, cfg; initial_point=initial_point, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1314,6 +1319,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
                                      solver=Tsit5(),
                                      reltol::Float64=1e-8,
                                      abstol::Float64=1e-8,
+                                     backend::ComputeBackend=CPUBackend(),
                                      log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1341,7 +1347,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
         end
     end
 
-    result = lyapunov_field(sys, cfg; initial_point=initial_point, solver=solver, reltol=reltol, abstol=abstol, cells=cells)
+    result = lyapunov_field(sys, cfg; initial_point=initial_point, solver=solver, reltol=reltol, abstol=abstol, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1375,6 +1381,7 @@ end
 function _grid_cached_basins(sys::DiscreteMap,
                              cfg::BasinsConfig,
                              cache_spec::AbstractDict{<:AbstractString, <:Any};
+                             backend::ComputeBackend=CPUBackend(),
                              log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
@@ -1392,7 +1399,7 @@ function _grid_cached_basins(sys::DiscreteMap,
         end
     end
 
-    result = basins_of_attraction(sys, cfg; cells=cells)
+    result = basins_of_attraction(sys, cfg; cells=cells, backend=backend)
 
     computed_cells = nx * ny - reused_cells
     stored_file = nothing
@@ -1415,6 +1422,7 @@ function _grid_cached_basins(sys::ContinuousODE,
                              solver=Tsit5(),
                              reltol::Float64=1e-8,
                              abstol::Float64=1e-8,
+                             backend::ComputeBackend=CPUBackend(),
                              log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
@@ -1434,7 +1442,7 @@ function _grid_cached_basins(sys::ContinuousODE,
         end
     end
 
-    result = basins_of_attraction(sys, cfg; solver=solver, reltol=reltol, abstol=abstol, cells=cells)
+    result = basins_of_attraction(sys, cfg; solver=solver, reltol=reltol, abstol=abstol, cells=cells, backend=backend)
 
     computed_cells = nx * ny - reused_cells
     stored_file = nothing

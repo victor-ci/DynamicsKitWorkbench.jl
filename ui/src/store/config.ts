@@ -24,6 +24,8 @@ function systemDefaults(system: SystemSpec, schema: AnalysisOptionDescriptor[]):
     // Machine-level default from Settings → Compute defaults;
     // a preset or loaded session that pins `threaded` still overrides it.
     threaded: useUiStore.getState().threadedDefault,
+    // Requests filter this machine-level default through the active option schema.
+    computeBackend: useUiStore.getState().gpuDefault ? 'auto' : 'cpu',
   }
 }
 

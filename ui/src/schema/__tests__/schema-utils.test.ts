@@ -75,4 +75,30 @@ describe('schema-utils (ported from src/frontend)', () => {
     expect(schemaInputValid({ key: 'x', type: 'csv_int' }, '1, a')).toBe(false)
     expect(schemaInputValid({ key: 'x', type: 'vector' }, 'anything')).toBe(true)
   })
+
+  it('resolves a duplicate-key descriptor pair by systemKinds, like the real computeBackend schema', () => {
+    // `computeBackend` is served as two descriptors sharing one key — one unrestricted entry
+    // for map/basins (GPU-capable on both system kinds) and one systemKinds=["discrete"] entry for
+    // lyapunov_field (GPU-capable on DiscreteMap only). Exactly one must ever apply for a given
+    // (analysisType, systemKind) context.
+    const computeBackendSchema: AnalysisOptionDescriptor[] = [
+      { key: 'computeBackend', type: 'select', group: 'solver', fieldId: 'computeBackendField', appliesTo: ['bifurcation_map', 'basins'], default: 'cpu', options: [{ value: 'cpu' }, { value: 'auto' }] },
+      { key: 'computeBackend', type: 'select', group: 'solver', fieldId: 'computeBackendField', appliesTo: ['lyapunov_field'], systemKinds: ['discrete'], default: 'cpu', options: [{ value: 'cpu' }, { value: 'auto' }] },
+    ]
+    expect(applicableOptionDescriptors(computeBackendSchema, 'bifurcation_map', 'continuous', {}).map((d) => d.key)).toEqual(['computeBackend'])
+    expect(applicableOptionDescriptors(computeBackendSchema, 'bifurcation_map', 'discrete', {}).map((d) => d.key)).toEqual(['computeBackend'])
+    expect(applicableOptionDescriptors(computeBackendSchema, 'basins', 'continuous', {}).map((d) => d.key)).toEqual(['computeBackend'])
+    expect(applicableOptionDescriptors(computeBackendSchema, 'lyapunov_field', 'discrete', {}).map((d) => d.key)).toEqual(['computeBackend'])
+    // ContinuousODE lyapunov_field has no GPU-capable implementation: neither descriptor applies,
+    // so the field is hidden entirely rather than offering a control that could never do anything.
+    expect(applicableOptionDescriptors(computeBackendSchema, 'lyapunov_field', 'continuous', {})).toEqual([])
+    // codim2_curves shares the map runner internally but is not in either appliesTo list.
+    expect(applicableOptionDescriptors(computeBackendSchema, 'codim2_curves', 'discrete', {})).toEqual([])
+    // A single visible field id either way — never a duplicate rendered control.
+    expect(visibleOptionFieldIds(computeBackendSchema, 'bifurcation_map', 'discrete', {})).toEqual(['computeBackendField'])
+
+    // Defaults resolve identically regardless of which of the two descriptors is iterated last.
+    expect(schemaDefaultRunConfig(computeBackendSchema, 'discrete').computeBackend).toBe('cpu')
+    expect(schemaDefaultRunConfig(computeBackendSchema, 'continuous').computeBackend).toBe('cpu')
+  })
 })

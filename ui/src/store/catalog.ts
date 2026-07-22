@@ -1,15 +1,19 @@
 import { create } from 'zustand'
 import { getAnalyses, getHealth, getSystems } from '../api/client'
-import type { AnalysisSpec, SystemSpec } from '../api/types'
+import type { AnalysisSpec, ComputeCapabilities, SystemSpec } from '../api/types'
 import type { AnalysisOptionDescriptor } from '../schema/types'
 
 export type ServerStatus = 'connecting' | 'online' | 'offline'
+
+const EMPTY_COMPUTE_CAPABILITIES: ComputeCapabilities = { availableGpuBackends: [], gpuAvailable: false }
 
 interface CatalogState {
   status: ServerStatus
   analyses: AnalysisSpec[]
   optionSchema: AnalysisOptionDescriptor[]
   systems: SystemSpec[]
+  /** Runtime GPU availability from GET /api/analyses — drives Settings status copy. */
+  computeCapabilities: ComputeCapabilities
   selectedAnalysisId: string | null
   selectedSystemId: string | null
   selectAnalysis: (id: string) => void
@@ -22,6 +26,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   analyses: [],
   optionSchema: [],
   systems: [],
+  computeCapabilities: EMPTY_COMPUTE_CAPABILITIES,
   selectedAnalysisId: null,
   selectedSystemId: null,
   selectAnalysis: (selectedAnalysisId) => set({ selectedAnalysisId }),
@@ -51,6 +56,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
         analyses: analyses.items ?? [],
         optionSchema: analyses.optionSchema ?? [],
         systems: systems.items ?? [],
+        computeCapabilities: analyses.computeCapabilities ?? EMPTY_COMPUTE_CAPABILITIES,
         // The server lists the default analysis (atlas) first.
         selectedAnalysisId: s.selectedAnalysisId ?? analyses.items?.find((a) => a.entryPoint !== 'derived')?.id ?? null,
         selectedSystemId: s.selectedSystemId ?? systems.items?.[0]?.id ?? null,

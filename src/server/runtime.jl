@@ -39,11 +39,8 @@ end
 function _append_workbench_log(file_path::AbstractString, message::AbstractString)
     isempty(file_path) && return nothing
     io = _workbench_log_handle(file_path)
-    # The per-file ReentrantLock still serialises writes to the same file so
-    # concurrent log calls can't interleave bytes. `flush(io)` keeps the log
-    # tail-able in real time — losing batching, since the development guide flags the
-    # per-session log as the authoritative progress trail and the UI relies
-    # on it being live.
+    # The per-file lock prevents interleaved writes. Flushing keeps progress
+    # visible while the run is active.
     lock(_workbench_log_file_lock(file_path)) do
         println(io, "[$(Dates.format(now(), dateformat"HH:MM:SS"))] $(message)")
         flush(io)
@@ -144,6 +141,27 @@ stability against any callers that may want a parameter-aware default later.
 _workbench_solver(sys::ContinuousODE, solver_key::String, base_params::Vector{Float64}) = select_ode_solver(solver_key)
 
 _workbench_solver(sys::DiscreteMap, solver_key::String, base_params::Vector{Float64}) = nothing
+
+"""Whether `key` names CPU or a GPU backend currently available to this process."""
+_workbench_known_compute_backend_key(key::AbstractString) =
+    key == "cpu" || key in String.(available_gpu_backends())
+
+"""
+Resolve the workbench `computeBackend` run-config key ("cpu" | "auto" | a GPU vendor name, e.g.
+"cuda") to a DynamicsKit selector. Vendor names are validated as strings before `Symbol`
+conversion; DynamicsKit performs the run-specific eligibility check.
+"""
+function _workbench_compute_backend(run_config::AbstractDict{<:AbstractString, <:Any})
+    key = lowercase(strip(_as_string(get(run_config, "computeBackend", "cpu"), "cpu")))
+    isempty(key) && return cpu_backend()
+    key == "cpu" && return cpu_backend()
+    key == "auto" && return auto_backend()
+    _workbench_known_compute_backend_key(key) || throw(ArgumentError(
+        "Unknown or unavailable computeBackend $(repr(key)); expected \"cpu\", \"auto\", or one of " *
+        "$(sort(String.(available_gpu_backends())))."
+    ))
+    return gpu_backend(Symbol(key))
+end
 
 function _apply_workbench_runtime_overrides!(sys::DynamicalSystem,
                                              base_params::Vector{Float64},

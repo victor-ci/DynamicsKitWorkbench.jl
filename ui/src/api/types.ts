@@ -9,6 +9,17 @@ export interface AnalysisCapabilities {
   supportsRefinement?: boolean
   supportsSlice?: boolean
   viewToggles?: string[]
+  /** True for analyses with a GPU-capable implementation (bifurcation_map, basins,
+   * lyapunov_field — see `computeCapabilities` for whether a GPU is actually available
+   * right now, and the `computeBackend` schema field for the per-run override). */
+  gpuCapable?: boolean
+}
+
+/** Runtime GPU capability published alongside the option schema. Empty on a CPU-only
+ * install/session, or when no loaded vendor extension reports a usable device. */
+export interface ComputeCapabilities {
+  availableGpuBackends: string[]
+  gpuAvailable: boolean
 }
 
 export interface AnalysisSpec {
@@ -65,6 +76,7 @@ export interface SystemSpec {
 export interface AnalysesResponse {
   items: AnalysisSpec[]
   optionSchema?: AnalysisOptionDescriptor[]
+  computeCapabilities?: ComputeCapabilities
 }
 
 /** Body of POST /api/runs (src/server/runner.jl `_run_workbench_analysis`). */

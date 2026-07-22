@@ -48,6 +48,93 @@ using JSON3
 
     end
 
+    @testset "Compute backend schema and capabilities" begin
+        schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
+        compute_backend_items = filter(item -> item["key"] == "computeBackend", schema)
+        @test length(compute_backend_items) == 2
+
+        map_basins_item = only(filter(item -> "bifurcation_map" in item["appliesTo"], compute_backend_items))
+        @test "basins" in map_basins_item["appliesTo"]
+        @test !("lyapunov_field" in map_basins_item["appliesTo"])
+        @test !haskey(map_basins_item, "systemKinds")
+        @test map_basins_item["type"] == "select"
+        @test map_basins_item["advanced"] == true
+        @test map_basins_item["default"] == "cpu"
+
+        lyapunov_field_item = only(filter(item -> "lyapunov_field" in item["appliesTo"], compute_backend_items))
+        @test lyapunov_field_item["systemKinds"] == ["discrete"]
+        @test lyapunov_field_item["advanced"] == true
+
+        # codim2_curves shares the map runner internally but never exposes the control:
+        # GPU is offered only for analyses whose implementation is actually GPU-capable.
+        @test !any(item -> "codim2_curves" in get(item, "appliesTo", String[]), compute_backend_items)
+
+        # options is generated from `available_gpu_backends()`; on a CPU-only test session it is
+        # exactly cpu + auto, never a vendor whose extension is not loaded.
+        options = DynamicsKitWorkbench._workbench_compute_backend_options()
+        option_values = [opt["value"] for opt in options]
+        @test option_values[1:2] == ["cpu", "auto"]
+        @test Set(option_values[3:end]) == Set(String.(available_gpu_backends()))
+        @test !("metal" in option_values)
+
+        for item in compute_backend_items
+            @test item["options"] == options
+        end
+
+        caps = DynamicsKitWorkbench._workbench_compute_capabilities()
+        @test caps["availableGpuBackends"] == String.(available_gpu_backends())
+        @test caps["gpuAvailable"] == !isempty(available_gpu_backends())
+
+        # This CI/dev session never has a real GPU vendor loaded.
+        @test isempty(available_gpu_backends())
+        @test caps["gpuAvailable"] == false
+        @test caps["availableGpuBackends"] == String[]
+
+        analyses = DynamicsKitWorkbench._workbench_analysis_specs()
+        for id in ("bifurcation_map", "basins", "lyapunov_field")
+            spec = only(filter(item -> item["id"] == id, analyses))
+            @test spec["capabilities"]["gpuCapable"] == true
+        end
+
+        response = DynamicsKitWorkbench._api_handler(DynamicsKitWorkbench.HTTP.Request("GET", "/api/analyses"))
+        body = JSON3.read(String(response.body))
+        @test haskey(body, :computeCapabilities)
+        @test body.computeCapabilities.gpuAvailable == false
+        @test collect(body.computeCapabilities.availableGpuBackends) == String[]
+
+        # `_workbench_compute_backend_applies` mirrors the client's `optionDescriptorApplies`
+        # against these same two descriptors, server-side — the single source of truth for
+        # "which (analysis, systemKind) combinations offer GPU" on both sides of the wire.
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "continuous")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "discrete")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "continuous")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "discrete")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "discrete")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "discrete")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("atlas", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("continuation", "discrete")
+
+        # `_workbench_normalize_compute_backend` strips a leftover explicit vendor pick back to the
+        # schema default wherever the (analysis, systemKind) pair never offers the field, and leaves
+        # an applicable request untouched — the general mechanism that replaced the analysis-specific
+        # "force cpu" workaround `_run_codim2_analysis` used to need.
+        eligible = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "bifurcation_map", "discrete", Dict{String, Any}("computeBackend" => "cuda"))
+        @test eligible["computeBackend"] == "cuda"
+        ineligible = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "atlas", "continuous", Dict{String, Any}("computeBackend" => "cuda", "threaded" => true))
+        @test ineligible["computeBackend"] == "cpu"
+        @test ineligible["threaded"] == true   # unrelated keys pass through untouched
+        continuous_lyapunov = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "lyapunov_field", "continuous", Dict{String, Any}("computeBackend" => "cuda"))
+        @test continuous_lyapunov["computeBackend"] == "cpu"
+        # A run config with no computeBackend key at all is returned unchanged (no key introduced).
+        no_key = Dict{String, Any}("threaded" => false)
+        @test !haskey(DynamicsKitWorkbench._workbench_normalize_compute_backend("atlas", "continuous", no_key), "computeBackend")
+    end
+
     @testset "Extended support normalization" begin
         specs = [Dict{String, Any}(
             "id" => "mock",

@@ -2262,7 +2262,8 @@ function _plot_payload(session::WorkbenchSession;
             "colorbarTitle" => "Largest Lyapunov exponent",
             "maxPeriod" => 1,
             "zeroLabel" => "0",
-            "lyapunovLayer" => layer
+            "lyapunovLayer" => layer,
+            "computeBackend" => String(result.compute_backend)
         )
     elseif analysis_type == "codim2_curves"
         result = session.data["bifurcation_map"]
@@ -2277,7 +2278,8 @@ function _plot_payload(session::WorkbenchSession;
             "zeroLabel" => "0 / chaotic",
             "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))],
             "codim2SpecialPoints" => _codim2_special_points_payload(
-                get(session.data, "codim2_special_points", Vector{Codim2SpecialPoint}[]))
+                get(session.data, "codim2_special_points", Vector{Codim2SpecialPoint}[])),
+            "computeBackend" => String(result.compute_backend)
         )
         if !isnothing(result.lyapunov)
             payload["lyapunovLayer"] = Dict(
@@ -2383,7 +2385,8 @@ function _plot_payload(session::WorkbenchSession;
             "z" => _matrix_row_payload(result.periodicity'),
             "colorbarTitle" => "Period",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic"
+            "zeroLabel" => "0 / chaotic",
+            "computeBackend" => String(result.compute_backend)
         )
     elseif analysis_type == "bifurcation_map"
         result = session.data["bifurcation_map"]
@@ -2395,7 +2398,8 @@ function _plot_payload(session::WorkbenchSession;
             "z" => _matrix_row_payload(result.periodicity'),
             "colorbarTitle" => "Period",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic"
+            "zeroLabel" => "0 / chaotic",
+            "computeBackend" => String(result.compute_backend)
         )
         if !isnothing(result.lyapunov)
             payload["lyapunovLayer"] = Dict(

@@ -37,6 +37,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
+import { computeBackendTelemetryNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -408,7 +409,7 @@ function overlaySnapshotTraces(
     x: group.x,
     y: group.y,
     // Per-branch metadata riding on the trace for the CSV export's
-    // property columns.
+    // property columns (legacy per-point rows fidelity).
     _period: group.period,
     _stability: group.stability,
     _branchId: group.branchId,
@@ -1111,6 +1112,8 @@ function buildHeatmap(
       telemetry += ` · masking x < ${controls.lyapunovMaskXBelow.toFixed(4)}`
     }
   }
+  const backendNote = computeBackendTelemetryNote(spec.computeBackend)
+  if (backendNote) telemetry += ` · ${backendNote}`
   return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 

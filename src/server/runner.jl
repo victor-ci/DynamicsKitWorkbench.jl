@@ -9,6 +9,8 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
     import_source = _jsonish_dict(get(spec, "importSource", Dict{String, Any}()))
     default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
     merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
+    merged_run_config = _workbench_normalize_compute_backend(
+        analysis_type, sys isa ContinuousODE ? "continuous" : "discrete", merged_run_config)
     base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
     sources = _resolve_workbench_analysis_sources(
         analysis_type, sys, system_key, resolved_options, import_source,
@@ -1517,7 +1519,11 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
             run_config=run_config,
             initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point)
         )
-        _grid_cached_lyapunov_field(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), log=log)
+        # ContinuousODE never reaches this branch (dispatched above); GPU acceleration for the direct
+        # Lyapunov field is DiscreteMap-only (a coupled two-trajectory computation on ContinuousODE,
+        # not the independent-cell pattern the GPU path implements), matching the schema's
+        # systemKinds=["discrete"] restriction on this analysis's `computeBackend` descriptor.
+        _grid_cached_lyapunov_field(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), backend=_workbench_compute_backend(run_config), log=log)
     end
     !isnothing(log) && log("Lyapunov field complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("lyapunov_field" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
@@ -1532,6 +1538,11 @@ function _run_codim2_analysis(sys::DynamicalSystem,
                               log::Union{Nothing, Function}=nothing)
     length(sys.param_names) >= 2 || error("Codim-2 curves require a system with at least two parameters.")
 
+    # `computeBackend` is not offered for codim2_curves (it applies only to `bifurcation_map` /
+    # `basins` / discrete `lyapunov_field`); `_run_workbench_analysis` already normalizes a leftover
+    # explicit vendor pick from a prior map/basins run on the same config back to "cpu" before
+    # dispatching here (see `_workbench_normalize_compute_backend`), so the shared map runner below
+    # never sees a value this analysis never offered.
     map_data, _ = _run_bifurcation_map_analysis(sys, system_key, system_options, import_source, base_params, run_config; log=log)
     map_result = map_data["bifurcation_map"]
 
@@ -1812,7 +1823,7 @@ function _run_basins_analysis(sys::DiscreteMap,
     !isnothing(log) && log("Basins analysis started: grid=$(cfg.x_steps + 1)x$(cfg.y_steps + 1), max_period=$(cfg.max_period)")
     started_ns = time_ns()
     cache_spec = _basins_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config)
-    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; log=log)
+    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; backend=_workbench_compute_backend(run_config), log=log)
     !isnothing(log) && log("Basins analysis complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("basins" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
 end
@@ -1855,7 +1866,7 @@ function _run_basins_analysis(sys::ContinuousODE,
     reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
     abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
     cache_spec = _basins_grid_cache_spec(sys, system_key, system_options, import_source, base_params, cfg; run_config=run_config, solver=solver, reltol=reltol, abstol=abstol)
-    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; solver=solver, reltol=reltol, abstol=abstol, log=log)
+    result, diagnostics = _grid_cached_basins(sys, cfg, cache_spec; solver=solver, reltol=reltol, abstol=abstol, backend=_workbench_compute_backend(run_config), log=log)
     !isnothing(log) && log("Basins analysis complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("basins" => result, "diagnostics" => Dict("gridCache" => diagnostics)), nothing
 end
@@ -1936,6 +1947,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
         adaptive_refinement_confidence_delta=_as_float(get(run_config, "mapAdaptiveConfidenceDelta", 0.0), 0.0)
     )
     start_neighbor_diag = _map_neighbor_seed_diagnostics(cfg; na=cfg.a_steps + 1, nb=cfg.b_steps + 1)
+    compute_backend = _workbench_compute_backend(run_config)
     started_ns = time_ns()
     result, diagnostics = if sys isa ContinuousODE
         solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
@@ -1954,6 +1966,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
             solver=solver,
             reltol=reltol,
             abstol=abstol,
+            backend=compute_backend,
             log=log
         )
     else
@@ -1965,7 +1978,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
             tile_size = (get(start_neighbor_diag, "tileSizeA", nothing), get(start_neighbor_diag, "tileSizeB", nothing))
             log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), adaptive_refinement=$(cfg.adaptive_refinement_enabled), adaptive_depth=$(cfg.adaptive_refinement_max_depth), adaptive_budget=$(cfg.adaptive_refinement_budget), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
         end
-        _grid_cached_bifurcation_map(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), log=log)
+        _grid_cached_bifurcation_map(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), backend=compute_backend, log=log)
     end
     neighbor_seed = get(diagnostics, "neighborSeed", _map_neighbor_seed_diagnostics(cfg; na=cfg.a_steps + 1, nb=cfg.b_steps + 1))
     if !isnothing(log)
@@ -2904,6 +2917,8 @@ function _run_workbench_analysis(payload::Dict{String, Any})
 
         default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
         merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
+        merged_run_config = _workbench_normalize_compute_backend(
+            analysis_type, sys isa ContinuousODE ? "continuous" : "discrete", merged_run_config)
         base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
         _apply_workbench_runtime_overrides!(sys, base_params, analysis_type, merged_run_config; log=log)
         log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")
@@ -3072,9 +3087,8 @@ end
 """
 Wrap a per-branch refinement-result computation so that a single branch's failure
 (typically a non-convergent PALC seed at one parameter) does not abort the entire
-preview. The failure is logged via `log` (so it lands in the per-session log file
-that the development guide calls out as the authoritative progress trail) and recorded as a
-failure summary so the UI can surface which periods went wrong. The caller's
+preview. The failure is logged in the per-session progress trail and recorded as
+a failure summary so the UI can surface which periods went wrong. The caller's
 `entry` is preserved unchanged in the returned tuple, so the resulting preview
 snapshot reflects the working refinements alongside the original branches for the
 ones that could not be refined.
