@@ -164,9 +164,16 @@ function _api_handler(req::HTTP.Request)
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "preview"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             session = _session_from_path(parts)
-            log = isnothing(session.log_file) ? nothing : _workbench_logger(session.log_file)
             preview_started_ns = time_ns()
-            preview = _create_preview_snapshot(session, payload; log=log)
+            local preview
+            try
+                preview = _create_preview_snapshot(session, payload)
+            catch err
+                # Clean abort: no preview is stored and the previous session
+                # state is left untouched on the client, matching POST /api/runs.
+                err isa WorkbenchAbortedError && return _api_response(Dict("aborted" => true))
+                rethrow()
+            end
             lock(_WORKBENCH_LOCK) do
                 session.preview_snapshot = preview
                 _record_preview_runtime!(session, (time_ns() - preview_started_ns) / 1.0e6)

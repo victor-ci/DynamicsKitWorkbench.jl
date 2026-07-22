@@ -542,6 +542,9 @@ function _discover_selection_branches(session::WorkbenchSession,
         end
     else
         for (period_idx, item) in enumerate(period_jobs)
+            # Sequential discovery: check between periods so Stop is honored
+            # without waiting for every remaining period to be searched.
+            _check_workbench_abort()
             threaded_branches = threaded && length(item.skeleton_params) <= 1
             for (skeleton_idx, skeleton_param) in enumerate(item.skeleton_params)
                 candidate_results[period_idx][skeleton_idx] = _selection_discovery_candidate_set(

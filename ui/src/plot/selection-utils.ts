@@ -47,6 +47,16 @@ export function rangeSelection(xRange: unknown[], yRange?: unknown[] | null): Se
   };
 }
 
+export interface PlotlySelectionEvent {
+  range?: { x?: unknown[]; y?: unknown[] };
+}
+
+/** Convert a native box-select event; Range mode intentionally discards y. */
+export function adoptPlotlySelection(event: PlotlySelectionEvent | undefined, xOnly: boolean): SelectionBoundsLike | null {
+  if (!event?.range?.x) return null;
+  return rangeSelection(event.range.x, xOnly ? null : event.range.y ?? null);
+}
+
 export function extentSelection(xs: unknown[], ys: unknown[] = []): SelectionBoundsLike {
   const xExtent = numericExtent(xs);
   const yExtent = numericExtent(ys, -Infinity, Infinity);
@@ -72,4 +82,3 @@ export function clickSelection(x: unknown, y: unknown, width: unknown): Selectio
     yMax: centerY !== null ? centerY + yHalfWidth : Infinity,
   };
 }
-

@@ -52,7 +52,7 @@ export const postSkeletonParamSuggestion = (request: RunRequest) =>
   })
 
 export const postRefinementPreview = (sessionId: string, payload: Record<string, unknown>) =>
-  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview`, {
+  api<import('./types').PreviewResponse>(`/api/runs/${sessionId}/preview`, {
     method: 'POST',
     body: JSON.stringify(payload),
   })

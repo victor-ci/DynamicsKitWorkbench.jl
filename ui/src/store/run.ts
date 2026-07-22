@@ -84,6 +84,41 @@ function deriveProgressLabel(phase: string, tail: string[]): string | null {
 
 const timestamp = () => new Date().toTimeString().slice(0, 8)
 
+/** Start the shared run/preview timer, progress polling, and visible phase. */
+export function beginRunPhase(): number {
+  stopTimers()
+  useRunStore.setState({ phase: 'running', runError: null, progressLabel: null, progressTail: [], elapsedMs: 0 })
+  const startedAt = Date.now()
+  elapsedTimer = setInterval(() => useRunStore.setState({ elapsedMs: Date.now() - startedAt }), 1000)
+
+  // Poll the phase-tagged log tail while the request is in flight.
+  let pollInFlight = false
+  const pollTick = async () => {
+    if (pollInFlight) return
+    pollInFlight = true
+    try {
+      const progress = await getActiveProgress()
+      const label = deriveProgressLabel(progress.phase ?? '', progress.tail ?? [])
+      useRunStore.setState((s) => ({
+        progressLabel: label ?? s.progressLabel,
+        progressTail: progress.tail ?? [],
+      }))
+    } catch {
+      /* transient poll failures are ignored */
+    } finally {
+      pollInFlight = false
+    }
+  }
+  pollTimer = setInterval(() => void pollTick(), 5000)
+  void pollTick()
+  return startedAt
+}
+
+export function endRunPhase(): void {
+  stopTimers()
+  useRunStore.setState({ phase: 'idle', progressLabel: null, progressTail: [], elapsedMs: 0 })
+}
+
 export const useRunStore = create<RunState>((set, get) => ({
   phase: 'idle',
   session: null,
@@ -112,32 +147,7 @@ export const useRunStore = create<RunState>((set, get) => ({
     if (get().phase !== 'idle') return
     const toast = useUiStore.getState().toast
     get().addLog(`Starting ${analysisLabel(request.analysisType)} run…`)
-    set({ phase: 'running', runError: null, progressLabel: null, progressTail: [], elapsedMs: 0 })
-
-    const startedAt = Date.now()
-    elapsedTimer = setInterval(() => set({ elapsedMs: Date.now() - startedAt }), 1000)
-
-    // Poll the phase-tagged log tail every 5s while the run POST is in flight,
-    // matching the legacy cadence.
-    let pollInFlight = false
-    const pollTick = async () => {
-      if (pollInFlight) return
-      pollInFlight = true
-      try {
-        const progress = await getActiveProgress()
-        const label = deriveProgressLabel(progress.phase ?? '', progress.tail ?? [])
-        set((s) => ({
-          progressLabel: label ?? s.progressLabel,
-          progressTail: progress.tail ?? [],
-        }))
-      } catch {
-        /* transient poll failures are ignored */
-      } finally {
-        pollInFlight = false
-      }
-    }
-    pollTimer = setInterval(() => void pollTick(), 5000)
-    void pollTick()
+    const startedAt = beginRunPhase()
 
     try {
       const data = await postRun(request)
@@ -178,8 +188,7 @@ export const useRunStore = create<RunState>((set, get) => ({
       })
       get().addLog(message, 'error')
     } finally {
-      stopTimers()
-      set({ phase: 'idle', progressLabel: null })
+      endRunPhase()
     }
   },
   abort: async () => {

@@ -10,6 +10,7 @@ import { WorkbenchPage } from './pages/WorkbenchPage'
 import { SystemsPage } from './pages/SystemsPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { isEditableTarget } from './keyboard-utils'
 import { useCatalogStore } from './store/catalog'
 import { useRefineStore } from './store/refine'
 import { startAnalysisRun } from './store/run-action'
@@ -46,8 +47,8 @@ export default function App() {
           ui.setExportOpen(false)
         } else if (ui.importOpen) {
           ui.setImportOpen(false)
-        } else if (useRefineStore.getState().selection) {
-          // Legacy affordance: Escape clears the staged refinement selection.
+        } else if (!isEditableTarget(e.target) && useRefineStore.getState().selection) {
+          // PlotSurface removes the corresponding Plotly overlay.
           useRefineStore.getState().setSelection(null)
         }
       }

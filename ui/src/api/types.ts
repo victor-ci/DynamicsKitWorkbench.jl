@@ -115,6 +115,11 @@ export interface SessionPayload {
 
 export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }
 
+/** POST /api/runs/:id/preview — the preview is registered with the same
+ * abort mechanism as a full run (src/server/runner.jl `_create_preview_snapshot`),
+ * so it can resolve `{aborted: true}` exactly like `RunResponse`. */
+export type PreviewResponse = { session: SessionPayload; aborted?: false } | { aborted: true }
+
 /** POST /api/suggestions/skeleton-params (src/server/skeleton_suggest.jl):
  * a coarse period scan over the run's parameter interval proposing skeleton
  * seed locations. `source` is "period-scan" when matching low-period windows

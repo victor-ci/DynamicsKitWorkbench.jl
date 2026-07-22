@@ -11,7 +11,7 @@ import {
 } from '../plot/cloud-lod'
 import { canOverlayReference } from '../plot/overlay-reference'
 import { nearestSamePeriodAnchor, type PeriodLabelCandidate } from '../plot/period-label-utils'
-import { clickSelection, rangeSelection } from '../plot/selection-utils'
+import { clickSelection, adoptPlotlySelection } from '../plot/selection-utils'
 import { useBranchViewStore } from '../store/branch-view'
 import { usePlotControlsStore } from '../store/plot-controls'
 import { analysisCapabilities } from '../store/catalog'
@@ -48,6 +48,7 @@ interface PlotlyEventHost extends HTMLDivElement {
     xaxis?: { range?: unknown[]; autorange?: boolean }
     yaxis?: { range?: unknown[]; autorange?: boolean }
   }
+  data?: unknown[]
   _fullLayout?: unknown
 }
 
@@ -60,6 +61,19 @@ function readPlotView(host: PlotlyEventHost): { x: [number, number] | null; y: [
     return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null
   }
   return { x: axisRange(host.layout?.xaxis), y: axisRange(host.layout?.yaxis) }
+}
+
+/** Remove Plotly's native selection state; the refine store owns the visible selection. */
+async function clearNativePlotlySelection(host: PlotlyEventHost) {
+  try {
+    const Plotly = await loadPlotly()
+    if (host.data?.length) {
+      await Plotly.restyle(host, { selectedpoints: null })
+    }
+    await Plotly.relayout(host, { selections: [] })
+  } catch {
+    /* best-effort: a purged/unmounted host is not an error here */
+  }
 }
 
 export interface PlotMeta {
@@ -193,21 +207,22 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         },
       })
       if (cancelled) return
+      // Keep the store-backed shape as the single visible selection.
+      await clearNativePlotlySelection(host)
+      if (cancelled) return
       setEngineReady(true)
       if (!handlersAttached.current && host.on) {
         handlersAttached.current = true
-        // Selection staging: read the refine store at event time so mode
-        // changes don't need handler reattachment (Plotly keeps handlers on
-        // the div across react() calls).
+        // Read the current mode at event time because Plotly preserves handlers across renders.
         host.on('plotly_selected', (payload) => {
           const refine = useRefineStore.getState()
           const runSession = useRunStore.getState().session
           if (!runSession?.supportsRefinement) return
-          if (refine.mode !== 'box' && refine.mode !== 'range') return
-          const event = payload as { range?: { x?: unknown[]; y?: unknown[] } } | undefined
-          if (!event?.range?.x) return
-          const selection = rangeSelection(event.range.x, refine.mode === 'box' ? event.range.y ?? null : null)
-          if (selection) refine.setSelection(selection)
+          // Choosing Plotly's box-select tool is refinement intent even when Zoom or Click was armed.
+          const selection = adoptPlotlySelection(payload as { range?: { x?: unknown[]; y?: unknown[] } }, refine.mode === 'range')
+          if (!selection) return
+          refine.setSelection(selection)
+          if (refine.mode !== 'box' && refine.mode !== 'range') refine.set({ mode: 'box' })
         })
         host.on('plotly_click', (payload) => {
           const event = payload as { points?: { x?: unknown; y?: unknown }[] } | undefined

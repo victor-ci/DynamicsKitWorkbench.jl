@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { postPreviewApply, postPreviewDiscard, postRefinementPreview } from '../api/client'
 import type { SessionPayload } from '../api/types'
 import type { SelectionBoundsLike } from '../plot/selection-utils'
-import { useRunStore } from './run'
+import { beginRunPhase, endRunPhase, useRunStore } from './run'
 import { useUiStore } from './ui'
 
 /** Refinement workflow: stage a selection on the plot (box/range/click or a
@@ -87,6 +87,8 @@ export const useRefineStore = create<RefineStore>((set, get) => ({
     const session = run.session
     const state = get()
     if (!session?.supportsRefinement || !state.selection || state.busy) return
+    // Runs and previews share one server-side and client-side single-flight guard.
+    if (run.phase !== 'idle') return
     const periods = state.periods ?? sessionPeriods(session)
     const payload: Record<string, unknown> = {
       selection: state.selection,
@@ -99,11 +101,23 @@ export const useRefineStore = create<RefineStore>((set, get) => ({
     if (state.newtonTol !== null) payload.newtonTol = state.newtonTol
     if (state.newtonMaxIter !== null) payload.newtonMaxIter = state.newtonMaxIter
     set({ busy: 'preview' })
+    beginRunPhase()
     run.addLog(
       `Started refinement preview over param ∈ [${state.selection.xMin.toPrecision(6)}, ${state.selection.xMax.toPrecision(6)}].`,
     )
     try {
       const data = await postRefinementPreview(session.id, payload)
+      if ('aborted' in data && data.aborted) {
+        // Clean abort: the server kept the previous preview state untouched.
+        run.addLog('Refinement preview stopped before completion.', 'muted')
+        toast('Preview stopped — previous results kept', 'warn')
+        return
+      }
+      if (useRunStore.getState().session?.id !== session.id) {
+        // Do not let a late response replace a newer active session.
+        run.addLog('Discarded a refinement preview response for a session that is no longer active.', 'muted')
+        return
+      }
       rehydrateOmittedCurrentSnapshot(data.session, session)
       run.setSession(data.session)
       const plot = data.session.plot as { previewSnapshot?: { branches?: unknown[] } | null } | undefined
@@ -121,6 +135,7 @@ export const useRefineStore = create<RefineStore>((set, get) => ({
       toast('Refinement preview failed — see the activity log', 'warn')
     } finally {
       set({ busy: null })
+      endRunPhase()
     }
   },
   applyPreview: async () => {

@@ -2904,7 +2904,7 @@ function _run_workbench_analysis(payload::Dict{String, Any})
     session_id = string(uuid4())
     log_file = _workbench_log_path(session_id, analysis_type, system_key)
     log = _workbench_logger(log_file)
-    _begin_workbench_active_log(log_file) || throw(WorkbenchBusyError("Another analysis is already running. Wait for it to finish before starting a new run."))
+    _begin_workbench_active_log(log_file) || throw(WorkbenchBusyError("Another run or preview is already running. Wait for it to finish before starting a new run."))
     log("[PHASE] Starting $(analysis_type)")
     log("Starting workbench analysis type='$(analysis_type)' for system='$(system_key)' with Threads.nthreads()=$(Threads.nthreads())")
     system_options = _plain(get(payload, "systemOptions", Dict{String, Any}()))
@@ -3115,9 +3115,39 @@ function _safe_branch_preview_result(entry::WorkbenchBranchEntry, work::Function
     end
 end
 
-function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{String, Any}; log::Union{Nothing, Function}=nothing)
+"""
+    _create_preview_snapshot(session, payload; on_active=nothing)
+
+Run a refinement preview through the shared progress and abort lifecycle.
+`on_active` is a test hook invoked after registration.
+"""
+function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{String, Any};
+                                  on_active::Union{Nothing, Function}=nothing)
+    log_file = session.log_file
+    isnothing(log_file) && error("Session is missing a log file; cannot start a refinement preview.")
+    log = _workbench_logger(log_file)
+    _begin_workbench_active_log(log_file) ||
+        throw(WorkbenchBusyError("Another run or preview is already running. Wait for it to finish before starting a refinement preview."))
+    try
+        !isnothing(on_active) && on_active()
+        log("[PHASE] Starting preview")
+        preview = _create_preview_snapshot_impl(session, payload; log=log)
+        _check_workbench_abort()
+        log("[PHASE] Finalising")
+        return preview
+    catch err
+        err isa WorkbenchAbortedError && log("[PHASE] Aborted")
+        rethrow()
+    finally
+        _clear_workbench_active_log(log_file)
+        _reset_workbench_abort()
+    end
+end
+
+function _create_preview_snapshot_impl(session::WorkbenchSession, payload::Dict{String, Any}; log::Union{Nothing, Function}=nothing)
     session.analysis_type == "atlas" || error("Manual refinement previews are available only for atlas sessions.")
     !isnothing(session.current_snapshot) || error("No continuation snapshot is available to refine.")
+    _check_workbench_abort()
 
     raw_selection = _plain(get(payload, "selection", Dict{String, Any}()))
     selection = _normalize_selection(raw_selection)
@@ -3189,6 +3219,9 @@ function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{Strin
         end
     else
         for idx in matched_indices
+            # Sequential path: check between branches so a Stop request lands
+            # promptly instead of waiting for every matched branch to finish.
+            _check_workbench_abort()
             entry = branch_entries[idx]
             factor = isnothing(factor_override) || auto_factor ? _suggest_refine_factor(entry.branch, selection, cont_config) : factor_override
             branch_results[idx] = _safe_branch_preview_result(entry, () -> _preview_refinement_result(
@@ -3234,6 +3267,7 @@ function _create_preview_snapshot(session::WorkbenchSession, payload::Dict{Strin
     discovery_periods = discover_missing_periods ? [period for period in selected_period_list if !(period in matched_periods)] : Int[]
     discovered_count = 0
     if !isempty(discovery_periods)
+        _check_workbench_abort()
         discovery_factor = isnothing(factor_override) ? 4.0 : factor_override
         discovered_branches, discovery_summary, discovery_config, discovery_search_min, discovery_search_max = _discover_selection_branches(
             session,
