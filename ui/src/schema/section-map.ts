@@ -23,6 +23,7 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'branch_reachability', title: 'Seed grid & knots' },
   { group: 'tolerance_map', title: 'Tolerance & sampling' },
   { group: 'phase', title: 'Trajectory & section' },
+  { group: 'chaos_design', title: 'Design target & search' },
   { group: 'robust_chaos', title: 'Certificate thresholds' },
   { group: 'solver', title: 'Solver & tolerances' },
 ]
@@ -63,7 +64,7 @@ export const HIDDEN_OPTION_KEYS = new Set([
 ])
 
 /** Selects whose options are the selected system's parameter names. */
-export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam'])
+export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam', 'cdDesignParam'])
 
 /** Multi-selects offering the system's parameter names minus the linked
  * primary parameter (a parameter cannot be linked to itself). */

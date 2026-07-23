@@ -315,6 +315,19 @@ function _workbench_analysis_specs()
             "viewToggles" => String[]
         )
     ))
+    push!(specs, Dict(
+        "id" => "chaos_design",
+        "label" => "Chaos source design",
+        "description" => "Searches one design parameter for values that satisfy a target operating-band robust-chaos specification with prescribed signal amplitude and spectral flatness. Runs a bounded deterministic coarse-to-fine grid, evaluating each candidate with a full certificate and representative signal before refining around the best survivors.",
+        "supportsRefinement" => false,
+        "capabilities" => Dict(
+            "plotKind" => "chaos_design",
+            "producesBranches" => false,
+            "supportsRefinement" => false,
+            "supportsSlice" => false,
+            "viewToggles" => String[]
+        )
+    ))
     return specs
 end
 
@@ -555,6 +568,24 @@ function _workbench_analysis_option_docs()
         "tmSeed" => "Random seed for the deterministic per-cell Monte-Carlo stream; the same seed reproduces the field bitwise regardless of thread count.",
         "tmAperiodicIsRegime" => "Count aperiodic/high-period cells as their own resolved regime (rather than unknown) when tallying probabilities.",
         "tmDivergedIsRegime" => "Count diverged cells as their own resolved regime (rather than unknown) when tallying probabilities.",
+        # Chaos-source inverse design
+        "cdDesignParam" => "System parameter searched for values that satisfy the target robust-chaos band. Must differ from the operating bifurcation parameter and all linked parameters.",
+        "cdDesignMin" => "Lower bound of the design parameter search space.",
+        "cdDesignMax" => "Upper bound of the design parameter search space. Must be strictly greater than the lower bound.",
+        "cdSamplesPerAxis" => "Number of evenly spaced samples on the coarse grid (minimum 2). The grid is repeated at each refinement level centred on surviving candidates.",
+        "cdRefinementLevels" => "Number of zoom-in passes after the coarse grid. Each level halves the local grid spacing around surviving candidates.",
+        "cdSurvivorsPerLevel" => "Candidates carried forward to each refinement level; the search focuses on the top-ranked ones.",
+        "cdMaxEvaluations" => "Hard cap on the total number of candidate evaluations. Each evaluation runs one full robust-chaos certificate plus a representative signal measurement.",
+        "cdMinAmplitude" => "Minimum required peak-to-peak signal amplitude. 0 disables this requirement.",
+        "cdMaxAmplitude" => "Maximum allowed peak-to-peak signal amplitude. Leave blank to set no upper limit.",
+        "cdMinSpectralFlatness" => "Minimum required Wiener spectral flatness of the representative signal (0–1). 0 disables this requirement.",
+        "cdMinRobustnessScore" => "Minimum required robust-chaos certificate robustness score (0–1). 0 accepts any certified operating point.",
+        "cdStateIndex" => "State coordinate measured for peak-to-peak amplitude and spectral-flatness checks.",
+        "cdDiscreteTransient" => "Discrete-map iterations discarded before the representative orbit is recorded.",
+        "cdDiscreteSamples" => "Number of points retained from the representative discrete-map orbit for spectral estimation (minimum 4).",
+        "cdDiscreteSampleInterval" => "Subsample interval applied to the recorded orbit before the FFT. 1 means every iteration; N means every N-th.",
+        "cdDiscreteWindow" => "Spectral window applied before the FFT of the discrete-map signal. Hann reduces leakage; None keeps the raw detrended signal.",
+        "cdDivergenceCutoff" => "Finite state-amplitude limit for the representative signal. A candidate that reaches this magnitude is reported as diverged and cannot be feasible.",
     )
 end
 
@@ -571,22 +602,22 @@ end
 
 function _workbench_analysis_option_schema()
     schema = [
-        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins", "robust_chaos"], "default" => ""),
-        Dict("key" => "linkedBifurcationParams", "label" => "Linked bifurcation parameters", "type" => "multi_select", "group" => "analysis", "fieldId" => "linkedBifurcationParamsField", "inputId" => "linkedBifurcationParams", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "robust_chaos"], "default" => String[]),
-        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 0.0),
-        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos"], "default" => 1.0),
+        Dict("key" => "bifurcationParam", "label" => "Bifurcation parameter", "type" => "select", "group" => "analysis", "fieldId" => "bifurcationParamField", "inputId" => "bifurcationParam", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "basins", "robust_chaos", "chaos_design"], "default" => ""),
+        Dict("key" => "linkedBifurcationParams", "label" => "Linked bifurcation parameters", "type" => "multi_select", "group" => "analysis", "fieldId" => "linkedBifurcationParamsField", "inputId" => "linkedBifurcationParams", "appliesTo" => ["atlas", "continuation", "brute_force", "lyapunov_diagram", "power_spectrum", "skeleton", "robust_chaos", "chaos_design"], "default" => String[]),
+        Dict("key" => "paramMin", "label" => "Parameter minimum", "type" => "number", "group" => "analysis", "fieldId" => "paramMinField", "inputId" => "paramMin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos", "chaos_design"], "default" => 0.0),
+        Dict("key" => "paramMax", "label" => "Parameter maximum", "type" => "number", "group" => "analysis", "fieldId" => "paramMaxField", "inputId" => "paramMax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "brute_force", "lyapunov_diagram", "skeleton", "robust_chaos", "chaos_design"], "default" => 1.0),
         Dict("key" => "periods", "label" => "Periods", "type" => "csv_int", "group" => "analysis", "fieldId" => "periodsField", "inputId" => "periodsInput", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => [1, 2]),
         Dict("key" => "skeletonParams", "label" => "Skeleton parameters", "type" => "csv_number", "group" => "analysis", "fieldId" => "skeletonParamsField", "inputId" => "skeletonParamsInput", "appliesTo" => ["continuation"], "default" => [0.5]),
         Dict("key" => "highPeriodSplitAt", "label" => "High-period split", "type" => "optional_nonnegative_int", "group" => "analysis", "fieldId" => "highPeriodSplitAtField", "inputId" => "highPeriodSplitAt", "appliesTo" => ["continuation"], "default" => 0),
         Dict("key" => "highPeriodSkeletons", "label" => "High-period skeleton parameters", "type" => "csv_number", "group" => "analysis", "fieldId" => "highPeriodSkeletonsField", "inputId" => "highPeriodSkeletons", "appliesTo" => ["continuation"], "default" => Float64[]),
         Dict("key" => "skeletonParam", "label" => "Skeleton parameter", "type" => "optional_number", "group" => "analysis", "fieldId" => "skeletonParamField", "inputId" => "skeletonParamInput", "appliesTo" => ["skeleton"], "default" => nothing),
-        Dict("key" => "bfSteps", "label" => "Steps", "type" => "int", "group" => "brute_force", "fieldId" => "bfStepsField", "inputId" => "bfSteps", "appliesTo" => ["atlas", "brute_force", "robust_chaos"], "default" => 120),
-        Dict("key" => "bfIterations", "label" => "Iterations", "type" => "int", "group" => "brute_force", "fieldId" => "bfIterationsField", "inputId" => "bfIterations", "appliesTo" => ["atlas", "brute_force", "robust_chaos"], "default" => 240),
-        Dict("key" => "bfTransient", "label" => "Transient", "type" => "int", "group" => "brute_force", "fieldId" => "bfTransientField", "inputId" => "bfTransient", "appliesTo" => ["atlas", "brute_force", "robust_chaos"], "default" => 180),
+        Dict("key" => "bfSteps", "label" => "Steps", "type" => "int", "group" => "brute_force", "fieldId" => "bfStepsField", "inputId" => "bfSteps", "appliesTo" => ["atlas", "brute_force", "robust_chaos", "chaos_design"], "default" => 120),
+        Dict("key" => "bfIterations", "label" => "Iterations", "type" => "int", "group" => "brute_force", "fieldId" => "bfIterationsField", "inputId" => "bfIterations", "appliesTo" => ["atlas", "brute_force", "robust_chaos", "chaos_design"], "default" => 240),
+        Dict("key" => "bfTransient", "label" => "Transient", "type" => "int", "group" => "brute_force", "fieldId" => "bfTransientField", "inputId" => "bfTransient", "appliesTo" => ["atlas", "brute_force", "robust_chaos", "chaos_design"], "default" => 180),
         Dict("key" => "bruteForceGridCache", "label" => "Reuse cached sweep grid", "type" => "bool", "group" => "brute_force", "fieldId" => "bruteForceGridCacheField", "inputId" => "bruteForceGridCache", "appliesTo" => ["brute_force"], "default" => true),
-        Dict("key" => "lyapunovSteps", "label" => "Steps", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovStepsField", "inputId" => "lyapunovSteps", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => 160),
-        Dict("key" => "lyapunovIterations", "label" => "Iterations", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovIterationsField", "inputId" => "lyapunovIterations", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => 240),
-        Dict("key" => "lyapunovTransient", "label" => "Transient", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovTransientField", "inputId" => "lyapunovTransient", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => 180),
+        Dict("key" => "lyapunovSteps", "label" => "Steps", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovStepsField", "inputId" => "lyapunovSteps", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 160),
+        Dict("key" => "lyapunovIterations", "label" => "Iterations", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovIterationsField", "inputId" => "lyapunovIterations", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 240),
+        Dict("key" => "lyapunovTransient", "label" => "Transient", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapunovTransientField", "inputId" => "lyapunovTransient", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 180),
         Dict("key" => "lyapSpectrumK", "label" => "Exponents", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumKField", "inputId" => "lyapSpectrumK", "appliesTo" => ["lyapunov_spectrum"], "default" => 0),
         Dict("key" => "lyapSpectrumSteps", "label" => "Steps", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumStepsField", "inputId" => "lyapSpectrumSteps", "appliesTo" => ["lyapunov_spectrum"], "default" => 2000),
         Dict("key" => "lyapSpectrumTransient", "label" => "Transient", "type" => "int", "group" => "lyapunov", "fieldId" => "lyapSpectrumTransientField", "inputId" => "lyapSpectrumTransient", "appliesTo" => ["lyapunov_spectrum"], "default" => 200),
@@ -599,12 +630,12 @@ function _workbench_analysis_option_schema()
         Dict("key" => "codim2TrackingMode", "label" => "Tracking mode", "type" => "select", "group" => "codim2", "fieldId" => "codim2TrackingModeField", "inputId" => "codim2TrackingMode", "appliesTo" => ["codim2_curves"], "default" => "nearest", "options" => [Dict("value" => "nearest", "label" => "Track nearest family"), Dict("value" => "minimum", "label" => "Minimum candidate per slice"), Dict("value" => "maximum", "label" => "Maximum candidate per slice")], "dependsOn" => Dict("key" => "codim2Engine", "equals" => "slice_tracking"), "advanced" => true),
         Dict("key" => "codim2CurveDiagnostics", "label" => "Record curve diagnostics", "type" => "bool", "group" => "codim2", "fieldId" => "codim2CurveDiagnosticsField", "inputId" => "codim2CurveDiagnostics", "appliesTo" => ["codim2_curves"], "default" => true, "dependsOn" => Dict("key" => "codim2Engine", "equals" => "defining_system"), "advanced" => true),
         Dict("key" => "spectrumParamValues", "label" => "Parameter values", "type" => "csv_number", "group" => "spectrum", "fieldId" => "spectrumParamValuesField", "inputId" => "spectrumParamValues", "appliesTo" => ["power_spectrum"], "default" => Float64[]),
-        Dict("key" => "spectrumTimeStart", "label" => "Time start", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStartField", "inputId" => "spectrumTimeStart", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.0),
-        Dict("key" => "spectrumTimeStop", "label" => "Time stop", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStopField", "inputId" => "spectrumTimeStop", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 20.0),
-        Dict("key" => "spectrumDt", "label" => "Sample dt", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumDtField", "inputId" => "spectrumDt", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.01),
-        Dict("key" => "spectrumTailFraction", "label" => "Tail fraction", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTailFractionField", "inputId" => "spectrumTailFraction", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 0.6),
+        Dict("key" => "spectrumTimeStart", "label" => "Time start", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStartField", "inputId" => "spectrumTimeStart", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => 0.0),
+        Dict("key" => "spectrumTimeStop", "label" => "Time stop", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTimeStopField", "inputId" => "spectrumTimeStop", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => 20.0),
+        Dict("key" => "spectrumDt", "label" => "Sample dt", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumDtField", "inputId" => "spectrumDt", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => 0.01),
+        Dict("key" => "spectrumTailFraction", "label" => "Tail fraction", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTailFractionField", "inputId" => "spectrumTailFraction", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => 0.6),
         Dict("key" => "spectrumStateIndex", "label" => "State index", "type" => "int", "group" => "spectrum", "fieldId" => "spectrumStateIndexField", "inputId" => "spectrumStateIndex", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 1),
-        Dict("key" => "spectrumWindow", "label" => "Window", "type" => "select", "group" => "spectrum", "fieldId" => "spectrumWindowField", "inputId" => "spectrumWindow", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None")]),
+        Dict("key" => "spectrumWindow", "label" => "Window", "type" => "select", "group" => "spectrum", "fieldId" => "spectrumWindowField", "inputId" => "spectrumWindow", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None")]),
         Dict("key" => "collocationPeriod", "label" => "Period", "type" => "int", "group" => "collocation", "fieldId" => "collocationPeriodField", "inputId" => "collocationPeriod", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "collocationStateIndex", "label" => "Amplitude state index", "type" => "int", "group" => "collocation", "fieldId" => "collocationStateIndexField", "inputId" => "collocationStateIndex", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "collocationNtst", "label" => "Mesh intervals", "type" => "int", "group" => "collocation", "fieldId" => "collocationNtstField", "inputId" => "collocationNtst", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 40),
@@ -635,25 +666,25 @@ function _workbench_analysis_option_schema()
         Dict("key" => "homoclinicMaxSavedOrbits", "label" => "Max saved orbits", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicMaxSavedOrbitsField", "inputId" => "homoclinicMaxSavedOrbits", "appliesTo" => ["homoclinic"], "default" => 25, "advanced" => true),
         Dict("key" => "homoclinicBothside", "label" => "Continue both directions", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicBothsideField", "inputId" => "homoclinicBothside", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
         Dict("key" => "homoclinicSourceSessionId", "label" => "Source session", "type" => "string", "group" => "homoclinic", "fieldId" => "homoclinicSourceSessionIdField", "inputId" => "homoclinicSourceSessionId", "appliesTo" => ["homoclinic"], "default" => ""),
-        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "homoclinic", "skeleton", "robust_chaos"], "systemKinds" => ["continuous"], "default" => "auto"),
+        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "homoclinic", "skeleton", "robust_chaos", "chaos_design"], "systemKinds" => ["continuous"], "default" => "auto"),
         Dict("key" => "nInitial", "label" => "Initial seeds", "type" => "int", "group" => "solver", "fieldId" => "nInitialField", "inputId" => "nInitial", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 8),
         Dict("key" => "maxBranchesPerPeriod", "label" => "Max branches per period", "type" => "int", "group" => "continuation", "fieldId" => "maxBranchesPerPeriodField", "inputId" => "maxBranchesPerPeriod", "appliesTo" => ["continuation"], "default" => 3),
-        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 0.01),
-        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 0.05),
-        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 1e-6),
-        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos"], "default" => 600),
-        Dict("key" => "palcAggressiveness", "label" => "PALC aggressiveness", "type" => "number", "group" => "continuation", "fieldId" => "palcAggressivenessField", "inputId" => "palcAggressiveness", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "default" => 0.5),
+        Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos", "chaos_design"], "default" => 0.01),
+        Dict("key" => "dsmax", "label" => "Max step size", "type" => "number", "group" => "continuation", "fieldId" => "dsmaxField", "inputId" => "dsmax", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos", "chaos_design"], "default" => 0.05),
+        Dict("key" => "dsmin", "label" => "Min step size", "type" => "number", "group" => "continuation", "fieldId" => "dsminField", "inputId" => "dsmin", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos", "chaos_design"], "default" => 1e-6),
+        Dict("key" => "maxSteps", "label" => "Max continuation steps", "type" => "int", "group" => "continuation", "fieldId" => "maxStepsField", "inputId" => "maxSteps", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos", "chaos_design"], "default" => 600),
+        Dict("key" => "palcAggressiveness", "label" => "PALC aggressiveness", "type" => "number", "group" => "continuation", "fieldId" => "palcAggressivenessField", "inputId" => "palcAggressiveness", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos", "chaos_design"], "default" => 0.5),
         Dict("key" => "reseedEnabled", "label" => "Enable reseeding", "type" => "bool", "group" => "continuation", "fieldId" => "reseedEnabledField", "inputId" => "reseedEnabled", "appliesTo" => ["atlas", "continuation"], "default" => true),
         Dict("key" => "reseedMaxAttempts", "label" => "Reseed attempts", "type" => "int", "group" => "continuation", "fieldId" => "reseedMaxAttemptsField", "inputId" => "reseedMaxAttempts", "appliesTo" => ["atlas", "continuation"], "default" => 3),
         Dict("key" => "reseedSkeletonInitial", "label" => "Reseed skeleton initials", "type" => "int", "group" => "continuation", "fieldId" => "reseedSkeletonInitialField", "inputId" => "reseedSkeletonInitial", "appliesTo" => ["atlas", "continuation"], "default" => 10),
-        Dict("key" => "newtonTol", "label" => "Newton tolerance", "type" => "number", "group" => "continuation", "fieldId" => "newtonTolField", "inputId" => "newtonTol", "appliesTo" => ["atlas", "continuation", "collocation", "robust_chaos"], "default" => 1e-8),
-        Dict("key" => "newtonMaxIter", "label" => "Newton max iterations", "type" => "int", "group" => "continuation", "fieldId" => "newtonMaxIterField", "inputId" => "newtonMaxIter", "appliesTo" => ["atlas", "continuation", "collocation", "robust_chaos"], "default" => 30),
+        Dict("key" => "newtonTol", "label" => "Newton tolerance", "type" => "number", "group" => "continuation", "fieldId" => "newtonTolField", "inputId" => "newtonTol", "appliesTo" => ["atlas", "continuation", "collocation", "robust_chaos", "chaos_design"], "default" => 1e-8),
+        Dict("key" => "newtonMaxIter", "label" => "Newton max iterations", "type" => "int", "group" => "continuation", "fieldId" => "newtonMaxIterField", "inputId" => "newtonMaxIter", "appliesTo" => ["atlas", "continuation", "collocation", "robust_chaos", "chaos_design"], "default" => 30),
         Dict("key" => "tol", "label" => "Skeleton Newton tolerance", "type" => "number", "group" => "solver", "fieldId" => "tolField", "inputId" => "tol", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 1e-8),
         Dict("key" => "maxIter", "label" => "Skeleton Newton max iterations", "type" => "int", "group" => "solver", "fieldId" => "maxIterField", "inputId" => "maxIter", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 40),
         Dict("key" => "fdStep", "label" => "Finite-difference step", "type" => "number", "group" => "solver", "fieldId" => "fdStepField", "inputId" => "fdStep", "appliesTo" => ["atlas", "continuation", "skeleton"], "systemKinds" => ["continuous"], "default" => 1e-6),
         Dict("key" => "signatureParamTol", "label" => "Signature parameter tolerance", "type" => "number", "group" => "continuation", "fieldId" => "signatureParamTolField", "inputId" => "signatureParamTol", "appliesTo" => ["continuation"], "default" => 1e-2),
         Dict("key" => "signatureStateTol", "label" => "Signature state tolerance", "type" => "number", "group" => "continuation", "fieldId" => "signatureStateTolField", "inputId" => "signatureStateTol", "appliesTo" => ["continuation"], "default" => 0.5),
-        Dict("key" => "atlasMaxPeriod", "label" => "Max period", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasMaxPeriodField", "inputId" => "atlasMaxPeriod", "appliesTo" => ["atlas", "robust_chaos"], "default" => 4),
+        Dict("key" => "atlasMaxPeriod", "label" => "Max period", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasMaxPeriodField", "inputId" => "atlasMaxPeriod", "appliesTo" => ["atlas", "robust_chaos", "chaos_design"], "default" => 4),
         Dict("key" => "atlasReconSteps", "label" => "Reconnaissance steps", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasReconStepsField", "inputId" => "atlasReconSteps", "appliesTo" => ["atlas"], "default" => 60),
         Dict("key" => "atlasReconPrecision", "label" => "Reconnaissance precision", "type" => "optional_positive_number", "group" => "atlas", "fieldId" => "atlasReconPrecisionField", "inputId" => "atlasReconPrecision", "appliesTo" => ["atlas"], "defaultByKind" => Dict("continuous" => 1e-3, "discrete" => 1e-4)),
         Dict("key" => "atlasWindowMinSupport", "label" => "Window min support", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasWindowMinSupportField", "inputId" => "atlasWindowMinSupport", "appliesTo" => ["atlas"], "default" => 3),
@@ -668,7 +699,7 @@ function _workbench_analysis_option_schema()
         Dict("key" => "atlasTimeBudget", "label" => "Time budget (s)", "type" => "optional_number", "group" => "atlas", "fieldId" => "atlasTimeBudgetField", "inputId" => "atlasTimeBudget", "appliesTo" => ["atlas"], "default" => nothing),
         # Machine-level concern: the default lives in the client's Settings →
         # Compute defaults; this per-run override sits behind Advanced.
-        Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves", "robust_chaos"], "default" => Threads.nthreads() > 1, "advanced" => true),
+        Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves", "robust_chaos", "chaos_design"], "default" => Threads.nthreads() > 1, "advanced" => true),
         # Compute backend: unlike `threaded` above, this per-run Advanced override is not
         # redundant with the Settings default — Settings picks CPU vs Auto globally, while a specific
         # run can still pin an explicit detected vendor (or force CPU) regardless of that default.
@@ -684,14 +715,14 @@ function _workbench_analysis_option_schema()
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
         Dict("key" => "detectMapSpecialPoints", "label" => "Map special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
         Dict("key" => "basinsBifParam", "label" => "Parameter value", "type" => "optional_number", "group" => "basins", "fieldId" => "basinsBifParamField", "inputId" => "basinsBifParam", "appliesTo" => ["basins"], "default" => nothing),
-        Dict("key" => "gridXMin", "label" => "Grid x minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMinField", "inputId" => "gridXMin", "appliesTo" => ["basins", "robust_chaos"], "default" => -2.0),
-        Dict("key" => "gridXMax", "label" => "Grid x maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMaxField", "inputId" => "gridXMax", "appliesTo" => ["basins", "robust_chaos"], "default" => 2.0),
-        Dict("key" => "gridXSteps", "label" => "Grid x steps", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "gridXStepsField", "inputId" => "gridXSteps", "appliesTo" => ["basins", "robust_chaos"], "default" => 40),
-        Dict("key" => "gridYMin", "label" => "Grid y minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridYMinField", "inputId" => "gridYMin", "appliesTo" => ["basins", "robust_chaos"], "default" => -2.0),
-        Dict("key" => "gridYMax", "label" => "Grid y maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridYMaxField", "inputId" => "gridYMax", "appliesTo" => ["basins", "robust_chaos"], "default" => 2.0),
-        Dict("key" => "gridYSteps", "label" => "Grid y steps", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "gridYStepsField", "inputId" => "gridYSteps", "appliesTo" => ["basins", "robust_chaos"], "default" => 40),
-        Dict("key" => "basinsMaxPeriod", "label" => "Max period", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "basinsMaxPeriodField", "inputId" => "basinsMaxPeriod", "appliesTo" => ["basins", "robust_chaos"], "default" => 8),
-        Dict("key" => "basinsPrecision", "label" => "Precision", "type" => "optional_positive_number", "group" => "basins", "fieldId" => "basinsPrecisionField", "inputId" => "basinsPrecision", "appliesTo" => ["basins", "robust_chaos"], "default" => 1e-4),
+        Dict("key" => "gridXMin", "label" => "Grid x minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMinField", "inputId" => "gridXMin", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => -2.0),
+        Dict("key" => "gridXMax", "label" => "Grid x maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridXMaxField", "inputId" => "gridXMax", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 2.0),
+        Dict("key" => "gridXSteps", "label" => "Grid x steps", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "gridXStepsField", "inputId" => "gridXSteps", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 40),
+        Dict("key" => "gridYMin", "label" => "Grid y minimum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridYMinField", "inputId" => "gridYMin", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => -2.0),
+        Dict("key" => "gridYMax", "label" => "Grid y maximum", "type" => "optional_number", "group" => "basins", "fieldId" => "gridYMaxField", "inputId" => "gridYMax", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 2.0),
+        Dict("key" => "gridYSteps", "label" => "Grid y steps", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "gridYStepsField", "inputId" => "gridYSteps", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 40),
+        Dict("key" => "basinsMaxPeriod", "label" => "Max period", "type" => "optional_positive_int", "group" => "basins", "fieldId" => "basinsMaxPeriodField", "inputId" => "basinsMaxPeriod", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 8),
+        Dict("key" => "basinsPrecision", "label" => "Precision", "type" => "optional_positive_number", "group" => "basins", "fieldId" => "basinsPrecisionField", "inputId" => "basinsPrecision", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 1e-4),
         Dict("key" => "basinsGridCache", "label" => "Reuse cached grid", "type" => "bool", "group" => "basins", "fieldId" => "basinsGridCacheField", "inputId" => "basinsGridCache", "appliesTo" => ["basins"], "default" => true),
         Dict("key" => "mapAParam", "label" => "Parameter A", "type" => "select", "group" => "map", "fieldId" => "mapAParamField", "inputId" => "mapAParam", "appliesTo" => ["bifurcation_map", "lyapunov_field", "codim2_curves"], "default" => ""),
         Dict("key" => "mapBParam", "label" => "Parameter B", "type" => "select", "group" => "map", "fieldId" => "mapBParamField", "inputId" => "mapBParam", "appliesTo" => ["bifurcation_map", "lyapunov_field", "codim2_curves"], "default" => ""),
@@ -721,12 +752,12 @@ function _workbench_analysis_option_schema()
         Dict("key" => "phaseTailFraction", "label" => "Tail fraction", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTailFractionField", "inputId" => "phaseTailFraction", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 0.35),
         Dict("key" => "phasePoincareCrossings", "label" => "Poincaré crossings", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phasePoincareCrossingsField", "inputId" => "phasePoincareCrossings", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 50),
         Dict("key" => "phaseMaxSavedPoints", "label" => "Max saved points", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phaseMaxSavedPointsField", "inputId" => "phaseMaxSavedPoints", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 5000),
-        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "default" => true, "advanced" => true),
-        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "default" => "", "advanced" => true),
-        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "collocation", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
-        Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
+        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "chaos_design"], "default" => true, "advanced" => true),
+        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "chaos_design"], "default" => "", "advanced" => true),
+        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "collocation", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
+        Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos", "chaos_design"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
         Dict("key" => "detectBifurcation", "label" => "Detect bifurcation points", "type" => "bool", "group" => "continuation", "fieldId" => "detectBifurcationField", "inputId" => "detectBifurcation", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => true, "advanced" => true),
         Dict("key" => "searchMin", "label" => "Search minimum", "type" => "vector", "group" => "skeleton", "fieldId" => "searchMinField", "inputId" => "searchMin", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => nothing, "advanced" => true),
         Dict("key" => "searchMax", "label" => "Search maximum", "type" => "vector", "group" => "skeleton", "fieldId" => "searchMaxField", "inputId" => "searchMax", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => nothing, "advanced" => true),
@@ -734,11 +765,11 @@ function _workbench_analysis_option_schema()
         Dict("key" => "suggestionSteps", "label" => "Suggestion steps", "type" => "optional_nonnegative_int", "group" => "skeleton", "fieldId" => "suggestionStepsField", "inputId" => "suggestionSteps", "appliesTo" => ["continuation", "skeleton"], "default" => nothing, "advanced" => true),
         Dict("key" => "suggestionPrecision", "label" => "Suggestion precision", "type" => "optional_positive_number", "group" => "skeleton", "fieldId" => "suggestionPrecisionField", "inputId" => "suggestionPrecision", "appliesTo" => ["continuation", "skeleton"], "defaultByKind" => Dict("continuous" => 1e-3, "discrete" => 1e-4), "advanced" => true),
         Dict("key" => "branchDiagnosticMaxPoints", "label" => "Branch diagnostic max points", "type" => "optional_positive_int", "group" => "continuation", "fieldId" => "branchDiagnosticMaxPointsField", "inputId" => "branchDiagnosticMaxPoints", "appliesTo" => ["atlas", "continuation"], "default" => nothing, "advanced" => true),
-        Dict("key" => "initialPoint", "label" => "Initial-point override", "type" => "vector", "group" => "analysis", "fieldId" => "initialPointField", "inputId" => "initialPoint", "appliesTo" => ["atlas", "continuation", "brute_force", "robust_chaos"], "default" => nothing, "advanced" => true),
+        Dict("key" => "initialPoint", "label" => "Initial-point override", "type" => "vector", "group" => "analysis", "fieldId" => "initialPointField", "inputId" => "initialPoint", "appliesTo" => ["atlas", "continuation", "brute_force", "robust_chaos", "chaos_design"], "default" => nothing, "advanced" => true),
         Dict("key" => "phaseMaxIters", "label" => "Max iterations", "type" => "optional_positive_int", "group" => "phase", "fieldId" => "phaseMaxItersField", "inputId" => "phaseMaxIters", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => nothing, "advanced" => true),
-        Dict("key" => "basinsXIndex", "label" => "X state index", "type" => "int", "group" => "basins", "fieldId" => "basinsXIndexField", "inputId" => "basinsXIndex", "appliesTo" => ["basins", "robust_chaos"], "default" => 1, "advanced" => true),
-        Dict("key" => "basinsYIndex", "label" => "Y state index", "type" => "int", "group" => "basins", "fieldId" => "basinsYIndexField", "inputId" => "basinsYIndex", "appliesTo" => ["basins", "robust_chaos"], "default" => 2, "advanced" => true),
-        Dict("key" => "basinsIcTemplate", "label" => "Initial-condition template", "type" => "vector", "group" => "basins", "fieldId" => "basinsIcTemplateField", "inputId" => "basinsIcTemplate", "appliesTo" => ["basins", "robust_chaos"], "default" => nothing, "advanced" => true),
+        Dict("key" => "basinsXIndex", "label" => "X state index", "type" => "int", "group" => "basins", "fieldId" => "basinsXIndexField", "inputId" => "basinsXIndex", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 1, "advanced" => true),
+        Dict("key" => "basinsYIndex", "label" => "Y state index", "type" => "int", "group" => "basins", "fieldId" => "basinsYIndexField", "inputId" => "basinsYIndex", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => 2, "advanced" => true),
+        Dict("key" => "basinsIcTemplate", "label" => "Initial-condition template", "type" => "vector", "group" => "basins", "fieldId" => "basinsIcTemplateField", "inputId" => "basinsIcTemplate", "appliesTo" => ["basins", "robust_chaos", "chaos_design"], "default" => nothing, "advanced" => true),
         Dict("key" => "mapPrecision", "label" => "Precision", "type" => "number", "group" => "map", "fieldId" => "mapPrecisionField", "inputId" => "mapPrecision", "appliesTo" => ["bifurcation_map", "codim2_curves"], "default" => 1e-4, "advanced" => true),
         Dict("key" => "mapIterations", "label" => "Iterations", "type" => "int", "group" => "map", "fieldId" => "mapIterationsField", "inputId" => "mapIterations", "appliesTo" => ["bifurcation_map", "codim2_curves"], "default" => 240, "advanced" => true),
         Dict("key" => "mapInitialPoint", "label" => "Initial-point override", "type" => "vector", "group" => "map", "fieldId" => "mapInitialPointField", "inputId" => "mapInitialPoint", "appliesTo" => ["bifurcation_map", "lyapunov_field"], "default" => nothing, "advanced" => true),
@@ -748,9 +779,9 @@ function _workbench_analysis_option_schema()
         Dict("key" => "mapLyapunovTransient", "label" => "Lyapunov transient", "type" => "optional_nonnegative_int", "group" => "map", "fieldId" => "mapLyapunovTransientField", "inputId" => "mapLyapunovTransient", "appliesTo" => ["bifurcation_map", "lyapunov_field", "codim2_curves"], "dependsOn" => Dict("key" => "mapLyapunovEnabled", "equals" => true), "default" => nothing, "advanced" => true),
         Dict("key" => "mapLyapunovPerturbation", "label" => "Lyapunov perturbation", "type" => "number", "group" => "map", "fieldId" => "mapLyapunovPerturbationField", "inputId" => "mapLyapunovPerturbation", "appliesTo" => ["bifurcation_map", "lyapunov_field", "codim2_curves"], "dependsOn" => Dict("key" => "mapLyapunovEnabled", "equals" => true), "default" => 1e-8, "advanced" => true),
         Dict("key" => "mapLyapunovNeutralTolerance", "label" => "Lyapunov neutral tolerance", "type" => "number", "group" => "map", "fieldId" => "mapLyapunovNeutralToleranceField", "inputId" => "mapLyapunovNeutralTolerance", "appliesTo" => ["bifurcation_map", "lyapunov_field", "codim2_curves"], "dependsOn" => Dict("key" => "mapLyapunovEnabled", "equals" => true), "default" => 1e-3, "advanced" => true),
-        Dict("key" => "lyapunovPerturbation", "label" => "Perturbation", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovPerturbationField", "inputId" => "lyapunovPerturbation", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "lyapunovNeutralTolerance", "label" => "Neutral tolerance", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovNeutralToleranceField", "inputId" => "lyapunovNeutralTolerance", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => 1e-3, "advanced" => true),
-        Dict("key" => "lyapunovDivergenceCutoff", "label" => "Divergence cutoff", "type" => "optional_positive_number", "group" => "lyapunov", "fieldId" => "lyapunovDivergenceCutoffField", "inputId" => "lyapunovDivergenceCutoff", "appliesTo" => ["lyapunov_diagram", "robust_chaos"], "default" => nothing, "advanced" => true),
+        Dict("key" => "lyapunovPerturbation", "label" => "Perturbation", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovPerturbationField", "inputId" => "lyapunovPerturbation", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "lyapunovNeutralTolerance", "label" => "Neutral tolerance", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovNeutralToleranceField", "inputId" => "lyapunovNeutralTolerance", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 1e-3, "advanced" => true),
+        Dict("key" => "lyapunovDivergenceCutoff", "label" => "Divergence cutoff", "type" => "optional_positive_number", "group" => "lyapunov", "fieldId" => "lyapunovDivergenceCutoffField", "inputId" => "lyapunovDivergenceCutoff", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2TrackingTolerance", "label" => "Tracking tolerance", "type" => "optional_positive_number", "group" => "codim2", "fieldId" => "codim2TrackingToleranceField", "inputId" => "codim2TrackingTolerance", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorSecond", "label" => "Anchor second value", "type" => "optional_number", "group" => "codim2", "fieldId" => "codim2AnchorSecondField", "inputId" => "codim2AnchorSecond", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorCandidateIndex", "label" => "Anchor candidate index", "type" => "int", "group" => "codim2", "fieldId" => "codim2AnchorCandidateIndexField", "inputId" => "codim2AnchorCandidateIndex", "appliesTo" => ["codim2_curves"], "default" => 1, "advanced" => true),
@@ -774,11 +805,11 @@ function _workbench_analysis_option_schema()
         Dict("key" => "atlasBranchSwitchingMaxSeedCandidates", "label" => "Branch-switching max seeds", "type" => "int", "group" => "atlas", "fieldId" => "atlasBranchSwitchingMaxSeedCandidatesField", "inputId" => "atlasBranchSwitchingMaxSeedCandidates", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasBranchSwitching", "equals" => true), "default" => 6, "advanced" => true),
         Dict("key" => "atlasBranchSwitchingMaxBranches", "label" => "Branch-switching max branches", "type" => "int", "group" => "atlas", "fieldId" => "atlasBranchSwitchingMaxBranchesField", "inputId" => "atlasBranchSwitchingMaxBranches", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasBranchSwitching", "equals" => true), "default" => 4, "advanced" => true),
         # Robust-chaos certificate — thresholds and basin evaluation parameter
-        Dict("key" => "rcBasinsBifParam", "label" => "Basin evaluation parameter", "type" => "optional_number", "group" => "robust_chaos", "fieldId" => "rcBasinsBifParamField", "inputId" => "rcBasinsBifParam", "appliesTo" => ["robust_chaos"], "default" => nothing),
-        Dict("key" => "rcMinLyapunovPositiveFraction", "label" => "Min Lyapunov positive fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinLyapunovPositiveFractionField", "inputId" => "rcMinLyapunovPositiveFraction", "appliesTo" => ["robust_chaos"], "default" => 0.9),
-        Dict("key" => "rcMinLyapunovResolvedFraction", "label" => "Min Lyapunov resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinLyapunovResolvedFractionField", "inputId" => "rcMinLyapunovResolvedFraction", "appliesTo" => ["robust_chaos"], "default" => 0.9),
-        Dict("key" => "rcMinChaoticBasinFraction", "label" => "Min chaotic basin fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinChaoticBasinFractionField", "inputId" => "rcMinChaoticBasinFraction", "appliesTo" => ["robust_chaos"], "default" => 0.8),
-        Dict("key" => "rcMinBasinResolvedFraction", "label" => "Min basin resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinBasinResolvedFractionField", "inputId" => "rcMinBasinResolvedFraction", "appliesTo" => ["robust_chaos"], "default" => 0.8),
+        Dict("key" => "rcBasinsBifParam", "label" => "Basin evaluation parameter", "type" => "optional_number", "group" => "robust_chaos", "fieldId" => "rcBasinsBifParamField", "inputId" => "rcBasinsBifParam", "appliesTo" => ["robust_chaos", "chaos_design"], "default" => nothing),
+        Dict("key" => "rcMinLyapunovPositiveFraction", "label" => "Min Lyapunov positive fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinLyapunovPositiveFractionField", "inputId" => "rcMinLyapunovPositiveFraction", "appliesTo" => ["robust_chaos", "chaos_design"], "default" => 0.9),
+        Dict("key" => "rcMinLyapunovResolvedFraction", "label" => "Min Lyapunov resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinLyapunovResolvedFractionField", "inputId" => "rcMinLyapunovResolvedFraction", "appliesTo" => ["robust_chaos", "chaos_design"], "default" => 0.9),
+        Dict("key" => "rcMinChaoticBasinFraction", "label" => "Min chaotic basin fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinChaoticBasinFractionField", "inputId" => "rcMinChaoticBasinFraction", "appliesTo" => ["robust_chaos", "chaos_design"], "default" => 0.8),
+        Dict("key" => "rcMinBasinResolvedFraction", "label" => "Min basin resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinBasinResolvedFractionField", "inputId" => "rcMinBasinResolvedFraction", "appliesTo" => ["robust_chaos", "chaos_design"], "default" => 0.8),
         Dict("key" => "rcSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "robust_chaos", "fieldId" => "rcSourceSessionIdField", "inputId" => "rcSourceSessionId", "appliesTo" => ["robust_chaos"], "default" => nothing, "advanced" => true),
         # Basin reachability (derived from a completed continuation/atlas source)
         Dict("key" => "brSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "branch_reachability", "fieldId" => "brSourceSessionIdField", "inputId" => "brSourceSessionId", "appliesTo" => ["branch_reachability"], "default" => nothing, "advanced" => true),
@@ -808,6 +839,26 @@ function _workbench_analysis_option_schema()
         Dict("key" => "tmSeed", "label" => "Random seed", "type" => "string", "group" => "tolerance_map", "fieldId" => "tmSeedField", "inputId" => "tmSeed", "appliesTo" => ["tolerance_map"], "default" => "4483551", "advanced" => true),
         Dict("key" => "tmAperiodicIsRegime", "label" => "Aperiodic is a regime", "type" => "bool", "group" => "tolerance_map", "fieldId" => "tmAperiodicIsRegimeField", "inputId" => "tmAperiodicIsRegime", "appliesTo" => ["tolerance_map"], "default" => true, "advanced" => true),
         Dict("key" => "tmDivergedIsRegime", "label" => "Diverged is a regime", "type" => "bool", "group" => "tolerance_map", "fieldId" => "tmDivergedIsRegimeField", "inputId" => "tmDivergedIsRegime", "appliesTo" => ["tolerance_map"], "default" => true, "advanced" => true),
+        # Chaos-source inverse design: operating band reuses bifurcationParam/paramMin/paramMax and
+        # the robust_chaos/atlas/lyapunov/basins/continuation fields.  New keys cover the design
+        # search axis, signal measurement, and target requirements.
+        Dict("key" => "cdDesignParam", "label" => "Design parameter", "type" => "select", "group" => "chaos_design", "fieldId" => "cdDesignParamField", "inputId" => "cdDesignParam", "appliesTo" => ["chaos_design"], "default" => ""),
+        Dict("key" => "cdDesignMin", "label" => "Search minimum", "type" => "number", "group" => "chaos_design", "fieldId" => "cdDesignMinField", "inputId" => "cdDesignMin", "appliesTo" => ["chaos_design"], "default" => 0.0),
+        Dict("key" => "cdDesignMax", "label" => "Search maximum", "type" => "number", "group" => "chaos_design", "fieldId" => "cdDesignMaxField", "inputId" => "cdDesignMax", "appliesTo" => ["chaos_design"], "default" => 1.0),
+        Dict("key" => "cdSamplesPerAxis", "label" => "Coarse samples", "type" => "int", "group" => "chaos_design", "fieldId" => "cdSamplesPerAxisField", "inputId" => "cdSamplesPerAxis", "appliesTo" => ["chaos_design"], "default" => 5),
+        Dict("key" => "cdRefinementLevels", "label" => "Refinement levels", "type" => "int", "group" => "chaos_design", "fieldId" => "cdRefinementLevelsField", "inputId" => "cdRefinementLevels", "appliesTo" => ["chaos_design"], "default" => 2),
+        Dict("key" => "cdSurvivorsPerLevel", "label" => "Survivors per level", "type" => "int", "group" => "chaos_design", "fieldId" => "cdSurvivorsPerLevelField", "inputId" => "cdSurvivorsPerLevel", "appliesTo" => ["chaos_design"], "default" => 5),
+        Dict("key" => "cdMaxEvaluations", "label" => "Max evaluations", "type" => "int", "group" => "chaos_design", "fieldId" => "cdMaxEvaluationsField", "inputId" => "cdMaxEvaluations", "appliesTo" => ["chaos_design"], "default" => 200),
+        Dict("key" => "cdMinAmplitude", "label" => "Min amplitude", "type" => "number", "group" => "chaos_design", "fieldId" => "cdMinAmplitudeField", "inputId" => "cdMinAmplitude", "appliesTo" => ["chaos_design"], "default" => 0.0),
+        Dict("key" => "cdMaxAmplitude", "label" => "Max amplitude", "type" => "optional_positive_number", "group" => "chaos_design", "fieldId" => "cdMaxAmplitudeField", "inputId" => "cdMaxAmplitude", "appliesTo" => ["chaos_design"], "default" => nothing),
+        Dict("key" => "cdMinSpectralFlatness", "label" => "Min spectral flatness", "type" => "number", "group" => "chaos_design", "fieldId" => "cdMinSpectralFlatnessField", "inputId" => "cdMinSpectralFlatness", "appliesTo" => ["chaos_design"], "default" => 0.0),
+        Dict("key" => "cdMinRobustnessScore", "label" => "Min robustness score", "type" => "number", "group" => "chaos_design", "fieldId" => "cdMinRobustnessScoreField", "inputId" => "cdMinRobustnessScore", "appliesTo" => ["chaos_design"], "default" => 0.0),
+        Dict("key" => "cdStateIndex", "label" => "Signal state index", "type" => "int", "group" => "chaos_design", "fieldId" => "cdStateIndexField", "inputId" => "cdStateIndex", "appliesTo" => ["chaos_design"], "default" => 1),
+        Dict("key" => "cdDiscreteTransient", "label" => "Discrete transient", "type" => "int", "group" => "chaos_design", "fieldId" => "cdDiscreteTransientField", "inputId" => "cdDiscreteTransient", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => 500),
+        Dict("key" => "cdDiscreteSamples", "label" => "Discrete samples", "type" => "int", "group" => "chaos_design", "fieldId" => "cdDiscreteSamplesField", "inputId" => "cdDiscreteSamples", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => 2048),
+        Dict("key" => "cdDiscreteSampleInterval", "label" => "Sample interval", "type" => "int", "group" => "chaos_design", "fieldId" => "cdDiscreteSampleIntervalField", "inputId" => "cdDiscreteSampleInterval", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => 1),
+        Dict("key" => "cdDiscreteWindow", "label" => "Spectral window", "type" => "select", "group" => "chaos_design", "fieldId" => "cdDiscreteWindowField", "inputId" => "cdDiscreteWindow", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None (rectangular)")]),
+        Dict("key" => "cdDivergenceCutoff", "label" => "Signal divergence cutoff", "type" => "number", "group" => "chaos_design", "fieldId" => "cdDivergenceCutoffField", "inputId" => "cdDivergenceCutoff", "appliesTo" => ["chaos_design"], "default" => 1e6, "advanced" => true),
     ]
     return _attach_workbench_analysis_option_docs!(schema)
 end
@@ -979,6 +1030,32 @@ function _default_collocation_preset(spec::AbstractDict{<:AbstractString, <:Any}
     )
 end
 
+function _default_chaos_design_preset(spec::AbstractDict{<:AbstractString, <:Any})
+    defaults = _plain(get(spec, "analysisDefaults", Dict{String, Any}()))
+    label = _as_string(get(spec, "label", "system"), "system")
+    sys_id = _as_string(get(spec, "id", "system"), "system")
+    run_config = Dict{String, Any}()
+    _preset_sweep_window!(run_config, defaults)
+    design_param = _as_string(get(defaults, "cdDesignParam", ""), "")
+    isempty(design_param) || (run_config["cdDesignParam"] = design_param)
+    for key in ("cdDesignMin", "cdDesignMax", "cdSamplesPerAxis", "cdMaxEvaluations",
+                "cdMinAmplitude", "cdMinSpectralFlatness", "cdMinRobustnessScore")
+        haskey(defaults, key) && (run_config[key] = defaults[key])
+    end
+    bif_note = _preset_interval_note(
+        _as_string(get(defaults, "bifurcationParam", ""), ""),
+        get(defaults, "paramMin", nothing), get(defaults, "paramMax", nothing)
+    )
+    design_note = isempty(design_param) ? "" : " with $(design_param) as the design variable"
+    return Dict(
+        "id" => "$(sys_id)-chaos-design-default",
+        "label" => "Chaos source design: parameter search",
+        "description" => "Search for $(label) parameters that meet amplitude and spectral-flatness targets while remaining robustly chaotic$(bif_note)$(design_note).",
+        "analysisType" => "chaos_design",
+        "runConfig" => run_config
+    )
+end
+
 function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDict{<:AbstractString, <:Any}})
     for spec in specs
         supported = unique!(filter(!isempty, [lowercase(strip(_as_string(item, ""))) for item in get(spec, "supportedAnalyses", String[])]))
@@ -1006,6 +1083,10 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         # Discrete maps (and those that already support basins explicitly) get robust_chaos auto-added.
         if "basins" in supported && "lyapunov_diagram" in supported && "robust_chaos" ∉ supported
             push!(supported, "robust_chaos")
+        end
+        # chaos_design is available for systems that already support robust_chaos and have >= 2 params.
+        if "robust_chaos" in supported && has_two_params && "chaos_design" ∉ supported
+            push!(supported, "chaos_design")
         end
         # Basin reachability is derived from a completed continuation/atlas run, so a system is eligible
         # only when it can produce branches. Staged contextually; hidden from the cold picker.
@@ -1065,6 +1146,36 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["rcMinLyapunovResolvedFraction"] = get(defaults, "rcMinLyapunovResolvedFraction", 0.9)
         defaults["rcMinChaoticBasinFraction"] = get(defaults, "rcMinChaoticBasinFraction", 0.8)
         defaults["rcMinBasinResolvedFraction"] = get(defaults, "rcMinBasinResolvedFraction", 0.8)
+        bif_param_name = _as_string(get(defaults, "bifurcationParam", ""), "")
+        second_param_name = let names = sort(collect(keys(param_defaults)); by=String)
+            alt = filter(n -> n != bif_param_name, names)
+            isempty(alt) ? "" : String(first(alt))
+        end
+        design_nominal = get(param_defaults, second_param_name, nothing)
+        default_design_bounds = if design_nominal isa Real && isfinite(design_nominal)
+            nominal = Float64(design_nominal)
+            radius = iszero(nominal) ? 1.0 : abs(nominal) * 0.25
+            (nominal - radius, nominal + radius)
+        else
+            (0.0, 1.0)
+        end
+        defaults["cdDesignParam"] = get(defaults, "cdDesignParam", second_param_name)
+        defaults["cdDesignMin"] = get(defaults, "cdDesignMin", default_design_bounds[1])
+        defaults["cdDesignMax"] = get(defaults, "cdDesignMax", default_design_bounds[2])
+        defaults["cdSamplesPerAxis"] = get(defaults, "cdSamplesPerAxis", 5)
+        defaults["cdRefinementLevels"] = get(defaults, "cdRefinementLevels", 2)
+        defaults["cdSurvivorsPerLevel"] = get(defaults, "cdSurvivorsPerLevel", 5)
+        defaults["cdMaxEvaluations"] = get(defaults, "cdMaxEvaluations", 50)
+        defaults["cdMinAmplitude"] = get(defaults, "cdMinAmplitude", 0.0)
+        defaults["cdMaxAmplitude"] = get(defaults, "cdMaxAmplitude", nothing)
+        defaults["cdMinSpectralFlatness"] = get(defaults, "cdMinSpectralFlatness", 0.0)
+        defaults["cdMinRobustnessScore"] = get(defaults, "cdMinRobustnessScore", 0.0)
+        defaults["cdStateIndex"] = get(defaults, "cdStateIndex", 1)
+        defaults["cdDiscreteTransient"] = get(defaults, "cdDiscreteTransient", 500)
+        defaults["cdDiscreteSamples"] = get(defaults, "cdDiscreteSamples", 2048)
+        defaults["cdDiscreteSampleInterval"] = get(defaults, "cdDiscreteSampleInterval", 1)
+        defaults["cdDiscreteWindow"] = get(defaults, "cdDiscreteWindow", "hann")
+        defaults["cdDivergenceCutoff"] = get(defaults, "cdDivergenceCutoff", 1e6)
         spec["analysisDefaults"] = defaults
 
         presets = Dict{String, Any}[Dict{String, Any}(String(k) => deepcopy(v) for (k, v) in pairs(item)) for item in get(spec, "analysisPresets", Any[])]
@@ -1085,6 +1196,9 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         end
         if "power_spectrum" in supported && !any(_as_string(get(item, "analysisType", ""), "") == "power_spectrum" for item in presets)
             push!(presets, _default_power_spectrum_preset(spec))
+        end
+        if "chaos_design" in supported && !any(_as_string(get(item, "analysisType", ""), "") == "chaos_design" for item in presets)
+            push!(presets, _default_chaos_design_preset(spec))
         end
         # robust_chaos is derived-only and staged contextually; no auto-generated preset.
         spec["analysisPresets"] = presets

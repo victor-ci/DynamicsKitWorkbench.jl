@@ -46,6 +46,7 @@ import {
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
 import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
+import { ChaosDesignSurface } from '../components/ChaosDesignSurface'
 import { ModeAssimilationModal } from '../components/ModeAssimilationModal'
 import { ModeAssimilationReport } from '../components/ModeAssimilationReport'
 import { ViewTab } from '../components/inspect/ViewTab'
@@ -57,6 +58,7 @@ import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../comp
 import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
+  ChaosDesignPlotPayload,
   ModeAssimilationView,
   ReachabilityPlotPayload,
   SessionPayload,
@@ -279,6 +281,9 @@ export function WorkbenchPage() {
   const certPlot = session?.plot != null && (session.plot as CertificatePlotPayload).kind === 'certificate'
     ? (session.plot as CertificatePlotPayload)
     : null
+  const chaosDesignPlot = session?.plot != null && (session.plot as ChaosDesignPlotPayload).kind === 'chaos_design'
+    ? (session.plot as ChaosDesignPlotPayload)
+    : null
   const certificateEvidenceViews = useMemo(
     () => certPlot?.evidenceViews ?? [],
     [certPlot],
@@ -323,7 +328,9 @@ export function WorkbenchPage() {
     [showModeComparison, inspectTabs],
   )
   const displayTab = fallbackInspectTab(tab, visibleInspectTabs)
-  const toolbarSubtitle = certPlot != null && certificateView === 'certificate'
+  const toolbarSubtitle = chaosDesignPlot != null
+    ? `Bounded search · ${chaosDesignPlot.nEvaluated} candidate${chaosDesignPlot.nEvaluated === 1 ? '' : 's'}`
+    : certPlot != null && certificateView === 'certificate'
     ? `Bounded evidence · [${certPlot.certificate.paramMin.toFixed(4)}, ${certPlot.certificate.paramMax.toFixed(4)}]`
     : plotMeta.subtitle
 
@@ -516,7 +523,9 @@ export function WorkbenchPage() {
             </span>
           ) : (
             analysis?.capabilities?.plotKind && (
-              <span className="plot-sub">{analysis.capabilities.plotKind}</span>
+              <span className="plot-sub">
+                {analysis.id === 'chaos_design' ? 'bounded parameter search' : analysis.capabilities.plotKind}
+              </span>
             )
           )}
           <div className="grow" />
@@ -721,7 +730,7 @@ export function WorkbenchPage() {
           )}
           <button
             className="icon-btn"
-            title={certPlot != null ? 'Fullscreen result' : 'Fullscreen plot'}
+            title={certPlot != null || chaosDesignPlot != null ? 'Fullscreen result' : 'Fullscreen plot'}
             onClick={() => {
               const el = document.getElementById('plotSection')
               if (document.fullscreenElement) void document.exitFullscreen()
@@ -736,7 +745,9 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            certPlot != null ? (
+            chaosDesignPlot != null ? (
+              <ChaosDesignSurface payload={chaosDesignPlot} />
+            ) : certPlot != null ? (
               certificateView === 'certificate' ? (
                 <CertificateSurface
                   certificate={certPlot.certificate}

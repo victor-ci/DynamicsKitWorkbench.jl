@@ -2468,6 +2468,69 @@ function _regime_boundary_route_payload(session::WorkbenchSession, query::Abstra
     return _regime_boundary_view_payload(session, result, mode)
 end
 
+const _CHAOS_DESIGN_CANDIDATE_PAYLOAD_CAP = 100
+
+function _chaos_design_candidate_payload(c)
+    Dict{String, Any}(
+        "designValues" => collect(Float64, c.design_values),
+        "certificate" => Dict{String, Any}(
+            "overallVerdict" => String(c.certificate.overall_verdict),
+            "robustnessScore" => _plain(c.certificate.robustness_score),
+            "paramMin" => _plain(c.certificate.param_min),
+            "paramMax" => _plain(c.certificate.param_max),
+        ),
+        "signalStatus" => String(c.signal_status),
+        "amplitude" => isnothing(c.amplitude) ? nothing : _plain(c.amplitude),
+        "spectralFlatness" => isnothing(c.spectral_flatness_value) ? nothing : _plain(c.spectral_flatness_value),
+        "feasible" => c.feasible,
+        "amplitudeScore" => _plain(c.amplitude_score),
+        "flatnessScore" => _plain(c.flatness_score),
+        "objective" => _plain(c.objective),
+    )
+end
+
+function _chaos_design_plot_payload(session::WorkbenchSession, result)
+    variables = result.variables
+    operating_band = collect(result.operating_band)
+
+    op_param_name = _as_string(get(session.run_config, "bifurcationParam", ""), "")
+
+    design_param_name = isempty(variables) ? "" : String(variables[1].name)
+    design_param_bounds = isempty(variables) ? [0.0, 1.0] :
+        [variables[1].lower, variables[1].upper]
+
+    target = result.target
+    target_payload = Dict{String, Any}(
+        "minAmplitude" => _plain(target.min_amplitude),
+        "maxAmplitude" => isinf(target.max_amplitude) ? nothing : _plain(target.max_amplitude),
+        "minSpectralFlatness" => _plain(target.min_spectral_flatness),
+        "minRobustnessScore" => _plain(target.min_robustness_score),
+    )
+
+    ranked = result.ranked_candidates
+    total_candidates = length(ranked)
+    capped = ranked[1:min(_CHAOS_DESIGN_CANDIDATE_PAYLOAD_CAP, total_candidates)]
+
+    Dict{String, Any}(
+        "kind" => "chaos_design",
+        "layout" => _plot_layout_payload(session),
+        "systemName" => result.system_name,
+        "operatingBand" => operating_band,
+        "operatingParamName" => op_param_name,
+        "designParamName" => design_param_name,
+        "designParamBounds" => design_param_bounds,
+        "target" => target_payload,
+        "nEvaluated" => result.n_evaluated,
+        "nFeasible" => result.n_feasible,
+        "budgetReached" => result.budget_reached,
+        "refinementLevelsCompleted" => result.refinement_levels_completed,
+        "bestCandidate" => isnothing(result.best_candidate) ? nothing :
+            _chaos_design_candidate_payload(result.best_candidate),
+        "rankedCandidates" => [_chaos_design_candidate_payload(c) for c in capped],
+        "totalCandidates" => total_candidates,
+    )
+end
+
 function _plot_payload(session::WorkbenchSession;
                        omit_current_snapshot::Bool=false,
                        current_family_metadata::Union{Nothing, AbstractDict}=nothing,
@@ -2711,6 +2774,12 @@ function _plot_payload(session::WorkbenchSession;
             "evidenceViews" => get(session.data, "robust_chaos_evidence", nothing) isa RobustChaosEvidence ?
                 ["lyapunov", "atlas", "basins"] : String[],
         )
+    end
+
+    if analysis_type == "chaos_design"
+        result = get(session.data, "chaos_design_result", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return _chaos_design_plot_payload(session, result)
     end
 
     if analysis_type == "branch_reachability"

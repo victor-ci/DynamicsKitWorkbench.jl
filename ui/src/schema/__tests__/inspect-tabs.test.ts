@@ -34,6 +34,7 @@ describe('resolveInspectTabs', () => {
     ['branch_reachability', branchInspector, ['View', 'Branches', 'History']],
     ['tolerance_map', renderOnly, ['View', 'History']],
     ['robust_chaos', renderOnly, ['History']],
+    ['chaos_design', renderOnly, ['History']],
   ])('%s exposes only meaningful tabs', (analysisType, capabilities, expected) => {
     expect(resolveInspectTabs({ analysisType, capabilities })).toEqual(expected)
   })

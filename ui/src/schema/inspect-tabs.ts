@@ -39,6 +39,9 @@ export function resolveInspectTabs({
   if (analysisType === 'robust_chaos') {
     return ['History']
   }
+  if (analysisType === 'chaos_design') {
+    return ['History']
+  }
 
   const tabs: InspectTab[] = ['View']
   if (capabilities?.producesBranches || capabilities?.hasBranchInspector) {

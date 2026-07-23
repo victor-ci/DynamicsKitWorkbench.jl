@@ -304,14 +304,56 @@ function _henon_bif_map_preset()
     )
 end
 
+function _henon_chaos_design_preset()
+    return Dict(
+        "id" => "henon-chaos-design-b",
+        "label" => "Design b for robust chaos in a ∈ [1.0, 1.4]",
+        "description" => "Quick coarse search of the dissipation parameter b ∈ [0.05, 0.45] for a Hénon map configuration with robust chaos across a ∈ [1.0, 1.4].",
+        "analysisType" => "chaos_design",
+        "analysisParams" => Dict("a" => 1.0, "b" => 0.3),
+        "runConfig" => Dict(
+            "bifurcationParam" => "a",
+            "paramMin" => 1.0,
+            "paramMax" => 1.4,
+            "cdDesignParam" => "b",
+            "cdDesignMin" => 0.05,
+            "cdDesignMax" => 0.45,
+            "cdSamplesPerAxis" => 3,
+            "cdRefinementLevels" => 0,
+            "cdSurvivorsPerLevel" => 1,
+            "cdMaxEvaluations" => 3,
+            "cdMinAmplitude" => 0.0,
+            "cdMinSpectralFlatness" => 0.0,
+            "cdMinRobustnessScore" => 0.0,
+            "cdStateIndex" => 1,
+            "cdDiscreteTransient" => 50,
+            "cdDiscreteSamples" => 128,
+            "cdDiscreteSampleInterval" => 1,
+            "cdDiscreteWindow" => "hann",
+            "lyapunovSteps" => 8,
+            "lyapunovIterations" => 40,
+            "lyapunovTransient" => 20,
+            "bfSteps" => 8,
+            "bfIterations" => 40,
+            "bfTransient" => 20,
+            "atlasMaxPeriod" => 2,
+            "maxSteps" => 50,
+            "gridXSteps" => 4,
+            "gridYSteps" => 4,
+            "basinsMaxPeriod" => 2,
+        )
+    )
+end
+
 function _henon_presets()
-    [
+    return [
         _henon_atlas_preset(),
         _henon_continuation_preset(),
         _henon_brute_force_preset(),
         _henon_skeleton_preset(),
         _henon_basins_preset(),
-        _henon_bif_map_preset()
+        _henon_bif_map_preset(),
+        _henon_chaos_design_preset()
     ]
 end
 
@@ -727,6 +769,98 @@ function _vilnius_bif_map_preset()
     )
 end
 
+function _vilnius_chaos_design_preset()
+    Dict(
+        "id" => "vilnius-chaos-design-epsilon",
+        "label" => "Design ε for the chaotic a-band",
+        "description" => "Search ε ∈ [0.05, 0.25] for the Vilnius oscillator configuration that certifies the bounded chaotic band a ∈ [0.3075, 0.3675] while meeting its signal targets.",
+        "analysisType" => "chaos_design",
+        "analysisParams" => Dict("a" => 0.3375, "b" => 30.0, "ε" => 0.2),
+        "runConfig" => Dict(
+            "bifurcationParam" => "a",
+            "paramMin" => 0.3075,
+            "paramMax" => 0.3675,
+            "cdDesignParam" => "ε",
+            "cdDesignMin" => 0.05,
+            "cdDesignMax" => 0.25,
+            "cdSamplesPerAxis" => 5,
+            "cdRefinementLevels" => 0,
+            "cdSurvivorsPerLevel" => 1,
+            "cdMaxEvaluations" => 5,
+            "cdMinAmplitude" => 25.0,
+            "cdMaxAmplitude" => 260.0,
+            "cdMinSpectralFlatness" => 1e-10,
+            "cdMinRobustnessScore" => 0.2,
+            "cdStateIndex" => 1,
+            "cdDivergenceCutoff" => 1e6,
+            "spectrumTimeStart" => 0.0,
+            "spectrumTimeStop" => 100.0,
+            "spectrumDt" => 0.05,
+            "spectrumTailFraction" => 0.5,
+            "spectrumWindow" => "hann",
+            "solver" => "rosenbrock23",
+            "reltol" => 1e-7,
+            "abstol" => 1e-8,
+            "lyapunovSteps" => 5,
+            "lyapunovIterations" => 40,
+            "lyapunovTransient" => 20,
+            "lyapunovNeutralTolerance" => 0.03,
+            "bfSteps" => 4,
+            "bfIterations" => 80,
+            "bfTransient" => 40,
+            "atlasMaxPeriod" => 2,
+            "ds" => 0.005,
+            "dsmax" => 0.01,
+            "maxSteps" => 30,
+            "gridXMin" => -0.5,
+            "gridXMax" => 0.5,
+            "gridXSteps" => 3,
+            "gridYMin" => 18.0,
+            "gridYMax" => 27.0,
+            "gridYSteps" => 3,
+            "basinsXIndex" => 1,
+            "basinsYIndex" => 3,
+            "basinsIcTemplate" => [0.0, 0.1, 0.0],
+            "basinsMaxPeriod" => 2,
+            "basinsPrecision" => 1e-3,
+            "rcBasinsBifParam" => 0.3375,
+            "rcMinLyapunovPositiveFraction" => 0.75,
+            "rcMinLyapunovResolvedFraction" => 0.5,
+            "rcMinChaoticBasinFraction" => 0.65,
+            "rcMinBasinResolvedFraction" => 0.4,
+        )
+    )
+end
+
+function _vilnius_basins_preset()
+    Dict(
+        "id" => "vilnius-basins-chaotic-band",
+        "label" => "Basins: chaotic-band midpoint",
+        "description" => "Initial-condition census on the (x, z) plane at a = 0.3375, b = 30 and ε = 0.2, the representative midpoint used by the validated chaos-source design.",
+        "analysisType" => "basins",
+        "analysisParams" => Dict("a" => 0.3375, "b" => 30.0, "ε" => 0.2),
+        "runConfig" => Dict(
+            "bifurcationParam" => "a",
+            "basinsBifParam" => 0.3375,
+            "gridXMin" => -0.5,
+            "gridXMax" => 0.5,
+            "gridXSteps" => 20,
+            "gridYMin" => 18.0,
+            "gridYMax" => 27.0,
+            "gridYSteps" => 20,
+            "basinsXIndex" => 1,
+            "basinsYIndex" => 3,
+            "basinsIcTemplate" => [0.0, 0.1, 0.0],
+            "basinsMaxPeriod" => 4,
+            "basinsPrecision" => 1e-3,
+            "bfIterations" => 120,
+            "solver" => "rosenbrock23",
+            "reltol" => 1e-7,
+            "abstol" => 1e-8,
+        )
+    )
+end
+
 function _vilnius_presets()
     [
         _vilnius_atlas_preset(),
@@ -734,7 +868,9 @@ function _vilnius_presets()
         _vilnius_brute_force_preset(),
         _vilnius_skeleton_preset(),
         _vilnius_phase_portrait_preset(),
-        _vilnius_bif_map_preset()
+        _vilnius_bif_map_preset(),
+        _vilnius_basins_preset(),
+        _vilnius_chaos_design_preset()
     ]
 end
 
@@ -2090,7 +2226,7 @@ function _workbench_builtin_system_specs()
             "label" => "Vilnius oscillator",
             "kind" => "continuous",
             "description" => "Three-parameter Vilnius oscillator from the paper.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map"],
             "constructorOptions" => [
                 Dict("name" => "b", "label" => "b", "type" => "float", "default" => 30.0, "min" => 5.0, "max" => 80.0, "step" => 0.5, "description" => "Slow subsystem forcing / bias parameter in the Vilnius oscillator."),
                 Dict("name" => "ε", "label" => "ε", "type" => "float", "default" => 0.2, "min" => 0.01, "max" => 0.5, "step" => 0.01, "description" => "Timescale-separation parameter in ε·dz/dt = ... ; smaller values stiffen the dynamics.")
@@ -2137,6 +2273,18 @@ function _workbench_builtin_system_specs()
                 "phaseTailFraction" => 0.5,
                 "phasePoincareCrossings" => 30,
                 "phaseMaxSavedPoints" => 0,
+                "basinsBifParam" => 0.3375,
+                "basinsXIndex" => 1,
+                "basinsYIndex" => 3,
+                "basinsIcTemplate" => [0.0, 0.1, 0.0],
+                "basinsMaxPeriod" => 4,
+                "basinsPrecision" => 1e-3,
+                "gridXMin" => -0.5,
+                "gridXMax" => 0.5,
+                "gridXSteps" => 20,
+                "gridYMin" => 18.0,
+                "gridYMax" => 27.0,
+                "gridYSteps" => 20,
                 "mapAParam" => "a",
                 "mapBParam" => "b",
                 "mapAMin" => 0.05,
@@ -2382,4 +2530,3 @@ _json_safe(value::AbstractVector) = [_json_safe(v) for v in value]
 _json_safe(value::Tuple) = [_json_safe(v) for v in value]
 _json_safe(value::Real) = isfinite(value) ? value : nothing
 _json_safe(value) = _plain(value)
-

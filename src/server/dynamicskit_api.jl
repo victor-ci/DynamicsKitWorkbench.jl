@@ -149,3 +149,15 @@ const _deserialize_codim2_special_point = deserialize_codim2_special_point
 const _connecting_orbit_config = ConnectingOrbitConfig
 const _homoclinic_orbit_continuation = homoclinic_orbit_continuation
 const _serialize_homoclinic_branch_result = serialize_homoclinic_branch_result
+
+# Chaos-source inverse design: coarse-to-fine parameter-space search that finds design
+# parameter values satisfying a target operating-band robust-chaos specification with
+# prescribed signal amplitude and spectral properties.
+const _chaos_design_variable = ChaosDesignVariable
+const _chaos_design_target = ChaosDesignTarget
+const _chaos_design_signal_config = ChaosDesignSignalConfig
+const _chaos_design_config = ChaosDesignConfig
+const _design_chaos_source = design_chaos_source
+const _chaos_design_summary = chaos_design_summary
+const _serialize_chaos_design_result = serialize_chaos_design_result
+const _deserialize_chaos_design_result = deserialize_chaos_design_result

@@ -95,3 +95,144 @@ describe('validateRunConfig composition', () => {
     expect(issues.some((m) => m.includes('Parameter'))).toBe(false)
   })
 })
+
+describe('chaos_design cross-field validation', () => {
+  const chaosSchema: AnalysisOptionDescriptor[] = [
+    { key: 'bifurcationParam', type: 'select', label: 'Bifurcation parameter', appliesTo: ['chaos_design'] },
+    { key: 'paramMin', type: 'number', label: 'Parameter minimum', appliesTo: ['chaos_design'] },
+    { key: 'paramMax', type: 'number', label: 'Parameter maximum', appliesTo: ['chaos_design'] },
+    { key: 'cdDesignParam', type: 'select', label: 'Design parameter', appliesTo: ['chaos_design'] },
+    { key: 'cdDesignMin', type: 'number', label: 'Search minimum', appliesTo: ['chaos_design'] },
+    { key: 'cdDesignMax', type: 'number', label: 'Search maximum', appliesTo: ['chaos_design'] },
+    { key: 'cdMinAmplitude', type: 'number', label: 'Min amplitude', appliesTo: ['chaos_design'] },
+    { key: 'cdMaxAmplitude', type: 'optional_positive_number', label: 'Max amplitude', appliesTo: ['chaos_design'] },
+    { key: 'cdMinSpectralFlatness', type: 'number', label: 'Min spectral flatness', appliesTo: ['chaos_design'] },
+    { key: 'cdMinRobustnessScore', type: 'number', label: 'Min robustness score', appliesTo: ['chaos_design'] },
+    { key: 'cdSamplesPerAxis', type: 'int', label: 'Coarse samples', appliesTo: ['chaos_design'] },
+    { key: 'cdRefinementLevels', type: 'int', label: 'Refinement levels', appliesTo: ['chaos_design'] },
+    { key: 'cdSurvivorsPerLevel', type: 'int', label: 'Survivors per level', appliesTo: ['chaos_design'] },
+    { key: 'cdMaxEvaluations', type: 'int', label: 'Max evaluations', appliesTo: ['chaos_design'] },
+    { key: 'cdStateIndex', type: 'int', label: 'Signal state index', appliesTo: ['chaos_design'] },
+    { key: 'cdDiscreteTransient', type: 'int', label: 'Discrete transient', appliesTo: ['chaos_design'], systemKinds: ['discrete'] },
+    { key: 'cdDiscreteSamples', type: 'int', label: 'Discrete samples', appliesTo: ['chaos_design'], systemKinds: ['discrete'] },
+    { key: 'cdDiscreteSampleInterval', type: 'int', label: 'Sample interval', appliesTo: ['chaos_design'], systemKinds: ['discrete'] },
+    { key: 'cdDivergenceCutoff', type: 'number', label: 'Signal divergence cutoff', appliesTo: ['chaos_design'] },
+  ]
+
+  it('passes a valid chaos_design config', () => {
+    expect(
+      validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+        bifurcationParam: 'a',
+        paramMin: 1.0,
+        paramMax: 1.4,
+        cdDesignParam: 'b',
+        cdDesignMin: 0.1,
+        cdDesignMax: 0.5,
+        cdMinAmplitude: 0,
+        cdMinSpectralFlatness: 0,
+        cdMinRobustnessScore: 0,
+        cdSamplesPerAxis: 5,
+        cdRefinementLevels: 1,
+        cdSurvivorsPerLevel: 2,
+        cdMaxEvaluations: 50,
+        cdStateIndex: 1,
+        cdDiscreteTransient: 10,
+        cdDiscreteSamples: 64,
+        cdDiscreteSampleInterval: 1,
+        cdDivergenceCutoff: 1e6,
+      }),
+    ).toEqual([])
+  })
+
+  it('rejects a design parameter that is the same as the operating parameter', () => {
+    const issues = validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+      bifurcationParam: 'a',
+      paramMin: 1.0,
+      paramMax: 1.4,
+      cdDesignParam: 'a',
+      cdDesignMin: 0.1,
+      cdDesignMax: 0.5,
+      cdMinAmplitude: 0,
+      cdSamplesPerAxis: 5,
+      cdMaxEvaluations: 50,
+    })
+    expect(issues).toContain('Design parameter must differ from the operating bifurcation parameter.')
+  })
+
+  it('rejects inverted design parameter range', () => {
+    const issues = validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+      bifurcationParam: 'a',
+      paramMin: 1.0,
+      paramMax: 1.4,
+      cdDesignParam: 'b',
+      cdDesignMin: 0.5,
+      cdDesignMax: 0.1,
+      cdMinAmplitude: 0,
+      cdSamplesPerAxis: 5,
+      cdMaxEvaluations: 50,
+    })
+    expect(issues).toContain('Design parameter range maximum must be greater than minimum.')
+  })
+
+  it('rejects inverted operating parameter range', () => {
+    const issues = validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+      bifurcationParam: 'a',
+      paramMin: 1.4,
+      paramMax: 1.0,
+      cdDesignParam: 'b',
+      cdDesignMin: 0.1,
+      cdDesignMax: 0.5,
+      cdMinAmplitude: 0,
+      cdSamplesPerAxis: 5,
+      cdMaxEvaluations: 50,
+    })
+    expect(issues).toContain('Parameter range maximum must be greater than minimum.')
+  })
+
+  it('rejects max amplitude <= min amplitude when both are set', () => {
+    const issues = validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+      bifurcationParam: 'a',
+      paramMin: 1.0,
+      paramMax: 1.4,
+      cdDesignParam: 'b',
+      cdDesignMin: 0.1,
+      cdDesignMax: 0.5,
+      cdMinAmplitude: 1.0,
+      cdMaxAmplitude: 0.5,
+      cdSamplesPerAxis: 5,
+      cdMaxEvaluations: 50,
+    })
+    expect(issues).toContain('Design target: max amplitude must be greater than min amplitude.')
+  })
+
+  it('rejects linked design parameters and invalid search limits', () => {
+    const issues = validateRunConfig(chaosSchema, 'chaos_design', 'discrete', {
+      bifurcationParam: 'a',
+      linkedBifurcationParams: ['b'],
+      paramMin: 1.0,
+      paramMax: 1.4,
+      cdDesignParam: 'b',
+      cdDesignMin: 0.1,
+      cdDesignMax: 0.5,
+      cdMinAmplitude: -1,
+      cdMinSpectralFlatness: 1.1,
+      cdMinRobustnessScore: -0.1,
+      cdSamplesPerAxis: 1,
+      cdRefinementLevels: -1,
+      cdSurvivorsPerLevel: 0,
+      cdMaxEvaluations: 0,
+      cdStateIndex: 0,
+      cdDiscreteTransient: -1,
+      cdDiscreteSamples: 3,
+      cdDiscreteSampleInterval: 0,
+      cdDivergenceCutoff: 0,
+    })
+    expect(issues).toContain('Design parameter must differ from every linked bifurcation parameter.')
+    expect(issues).toContain('Design target: min amplitude must be at least 0.')
+    expect(issues).toContain('Min spectral flatness must be between 0 and 1.')
+    expect(issues).toContain('Min robustness score must be between 0 and 1.')
+    expect(issues).toContain('Coarse samples must be at least 2.')
+    expect(issues).toContain('Discrete samples must be at least 4.')
+    expect(issues).toContain('Signal divergence cutoff must be greater than 0.')
+  })
+})

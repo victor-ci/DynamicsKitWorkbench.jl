@@ -344,6 +344,53 @@ export interface RobustChaosCertificatePayload {
   timestamp?: string
 }
 
+// --- Chaos source design payload types ---
+
+export interface ChaosDesignCertificateSummary {
+  overallVerdict: string
+  /** Conservative certificate metric used as the robustness objective component. */
+  robustnessScore: number | null
+  paramMin: number
+  paramMax: number
+}
+
+export interface ChaosDesignCandidatePayload {
+  designValues: number[]
+  certificate: ChaosDesignCertificateSummary
+  signalStatus: string
+  amplitude: number | null
+  spectralFlatness: number | null
+  feasible: boolean
+  amplitudeScore: number
+  flatnessScore: number
+  objective: number
+}
+
+export interface ChaosDesignTargetPayload {
+  minAmplitude: number
+  maxAmplitude: number | null
+  minSpectralFlatness: number
+  minRobustnessScore: number
+}
+
+export interface ChaosDesignPlotPayload {
+  kind: 'chaos_design'
+  layout: unknown
+  systemName: string
+  operatingBand: [number, number]
+  operatingParamName: string
+  designParamName: string
+  designParamBounds: [number, number]
+  target: ChaosDesignTargetPayload
+  nEvaluated: number
+  nFeasible: number
+  budgetReached: boolean
+  refinementLevelsCompleted: number
+  bestCandidate: ChaosDesignCandidatePayload | null
+  rankedCandidates: ChaosDesignCandidatePayload[]
+  totalCandidates: number
+}
+
 // ─── Derived analyses: reachability, tolerance map, regime-boundary margins ──
 // Wire contracts served by src/server/payload.jl. All matrices are row-arrays
 // (rows == y), already transposed server-side. NaN/Inf in ordinary float

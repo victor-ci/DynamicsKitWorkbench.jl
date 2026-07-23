@@ -517,6 +517,15 @@ function _serialize_session_data(session::WorkbenchSession)
             "robust_chaos_cont_config" => _serialize_continuation_config(cont_config),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
+    elseif session.analysis_type == "chaos_design"
+        result = get(session.data, "chaos_design_result", nothing)
+        result isa ChaosDesignResult || error(
+            "Chaos-design session '$(session.id)' (analysis_type=$(session.analysis_type)) " *
+            "is missing its result.")
+        return Dict{String, Any}(
+            "chaos_design_result" => _serialize_chaos_design_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
     end
     error("Unsupported workbench analysis type '$(session.analysis_type)'.")
 end
@@ -656,6 +665,12 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "robust_chaos_cont_config" => _deserialize_continuation_config(
                 _jsonish_dict(data["robust_chaos_cont_config"])),
             "diagnostics" => _jsonish_dict(data["diagnostics"]),
+        )
+    elseif analysis_type == "chaos_design"
+        return Dict{String, Any}(
+            "chaos_design_result" => _deserialize_chaos_design_result(
+                _jsonish_dict(data["chaos_design_result"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
         )
     end
     error("Unsupported serialized workbench analysis type '$analysis_type'.")

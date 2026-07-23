@@ -2206,25 +2206,18 @@ function _robust_chaos_string_list(config::AbstractDict, key::AbstractString)
     return sort(String.(raw))
 end
 
-function _run_robust_chaos_analysis(sys::DynamicalSystem,
-                                    base_params::Vector{Float64},
-                                    run_config::Dict{String, Any};
-                                    log::Union{Nothing, Function}=nothing,
-                                    system_key::Union{Nothing, AbstractString}=nothing,
-                                    system_options::Union{Nothing, AbstractDict}=nothing,
-                                    import_source::Union{Nothing, AbstractDict}=nothing,
-                                    _source_sessions_override::Union{Nothing, Dict{String, Any}}=nothing)
-    param_index = _resolve_param_index(sys, run_config)
-    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
-    initial_point = _workbench_initial_point_override(sys, run_config)
-
-    param_min = _as_float(get(run_config, "paramMin", 0.0), 0.0)
-    param_max = _as_float(get(run_config, "paramMax", 1.0), 1.0)
-    isfinite(param_min) && isfinite(param_max) && param_max > param_min || throw(ArgumentError(
-        "Robust-chaos certificate requires finite parameter bounds with paramMax > paramMin; " *
-        "got paramMin=$param_min and paramMax=$param_max."
-    ))
-
+# Builds a RobustChaosConfig from merged run_config and base_params. Used by both
+# _run_robust_chaos_analysis and _run_chaos_design_analysis so the operating-band
+# certificate settings stay consistent.
+function _build_robust_chaos_config(
+    sys::DynamicalSystem,
+    base_params::Vector{Float64},
+    run_config::Dict{String, Any},
+    param_index::Int,
+    linked_param_indices::Vector{Int},
+    param_min::Float64,
+    param_max::Float64,
+)
     lyap_cfg = LyapunovConfig(
         param_min=param_min,
         param_max=param_max,
@@ -2292,7 +2285,6 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
         reseed=ReseedConfig(enabled=false, max_attempts=0, n_skeleton_initial=1)
     )
 
-    # Basins bif_param must lie in [param_min, param_max]; default to midpoint.
     rc_basins_bif_param_raw = get(run_config, "rcBasinsBifParam", nothing)
     basins_bif_param = if isnothing(rc_basins_bif_param_raw)
         (param_min + param_max) / 2.0
@@ -2312,7 +2304,6 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
         _as_float_vector(get(run_config, "basinsIcTemplate", Float64[]), Float64[])
     end
 
-    # fixed_params for basins: base_params with linked param positions set to basins_bif_param.
     basins_fixed_params = copy(base_params)
     for idx in vcat([param_index], linked_param_indices)
         basins_fixed_params[idx] = basins_bif_param
@@ -2337,7 +2328,7 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
         ic_template=ic_template
     )
 
-    rc_cfg = RobustChaosConfig(
+    return RobustChaosConfig(
         lyapunov=lyap_cfg,
         atlas=atlas_cfg,
         basins=basins_cfg,
@@ -2346,6 +2337,33 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
         min_chaotic_basin_fraction=_as_float(get(run_config, "rcMinChaoticBasinFraction", 0.8), 0.8),
         min_basin_resolved_fraction=_as_float(get(run_config, "rcMinBasinResolvedFraction", 0.8), 0.8)
     )
+end
+
+function _run_robust_chaos_analysis(sys::DynamicalSystem,
+                                    base_params::Vector{Float64},
+                                    run_config::Dict{String, Any};
+                                    log::Union{Nothing, Function}=nothing,
+                                    system_key::Union{Nothing, AbstractString}=nothing,
+                                    system_options::Union{Nothing, AbstractDict}=nothing,
+                                    import_source::Union{Nothing, AbstractDict}=nothing,
+                                    _source_sessions_override::Union{Nothing, Dict{String, Any}}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+
+    param_min = _as_float(get(run_config, "paramMin", 0.0), 0.0)
+    param_max = _as_float(get(run_config, "paramMax", 1.0), 1.0)
+    isfinite(param_min) && isfinite(param_max) && param_max > param_min || throw(ArgumentError(
+        "Robust-chaos certificate requires finite parameter bounds with paramMax > paramMin; " *
+        "got paramMin=$param_min and paramMax=$param_max."
+    ))
+
+    rc_cfg = _build_robust_chaos_config(sys, base_params, run_config, param_index, linked_param_indices, param_min, param_max)
+    lyap_cfg = rc_cfg.lyapunov
+    cont_config = rc_cfg.atlas.continuation
+    atlas_cfg = rc_cfg.atlas
+    basins_cfg = rc_cfg.basins
+    basins_bif_param = basins_cfg.bif_param
 
     # --- Source-result reuse ---
     # Attempt to reuse a completed atlas or lyapunov_diagram session result as
@@ -2562,6 +2580,193 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
         result_data["diagnostics"] = Dict{String, Any}("sourceReuse" => source_reuse_info)
     end
     return result_data, nothing
+end
+
+function _run_chaos_design_analysis(sys::DynamicalSystem,
+                                    base_params::Vector{Float64},
+                                    run_config::Dict{String, Any};
+                                    log::Union{Nothing, Function}=nothing)
+    param_index = _resolve_param_index(sys, run_config)
+    linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+
+    param_min = _as_float(get(run_config, "paramMin", 0.0), 0.0)
+    param_max = _as_float(get(run_config, "paramMax", 1.0), 1.0)
+    isfinite(param_min) && isfinite(param_max) && param_max > param_min || throw(ArgumentError(
+        "Chaos-source design requires finite parameter bounds with paramMax > paramMin; " *
+        "got paramMin=$param_min and paramMax=$param_max."
+    ))
+
+    design_param_name_raw = _as_string(get(run_config, "cdDesignParam", ""), "")
+    isempty(design_param_name_raw) && throw(ArgumentError(
+        "Chaos-source design requires a design parameter (cdDesignParam); none was specified."
+    ))
+    design_param_sym = Symbol(design_param_name_raw)
+    design_param_index = something(findfirst(==(design_param_sym), sys.param_names), 0)
+    design_param_index >= 1 || throw(ArgumentError(
+        "Chaos-source design: cdDesignParam '$design_param_name_raw' is not a declared " *
+        "parameter of system '$(sys.name)'. Declared: $(join(String.(sys.param_names), ", "))."
+    ))
+
+    all_op_indices = Set(vcat([param_index], linked_param_indices))
+    design_param_index ∈ all_op_indices && throw(ArgumentError(
+        "Chaos-source design: cdDesignParam '$design_param_name_raw' (index $design_param_index) " *
+        "cannot be the same as the operating bifurcation parameter or any of its linked slots."
+    ))
+
+    design_min = _as_float(get(run_config, "cdDesignMin", 0.0), 0.0)
+    design_max = _as_float(get(run_config, "cdDesignMax", 1.0), 1.0)
+    isfinite(design_min) && isfinite(design_max) && design_max > design_min || throw(ArgumentError(
+        "Chaos-source design requires finite design bounds with cdDesignMax > cdDesignMin; " *
+        "got [$design_min, $design_max]."
+    ))
+
+    design_variable = _chaos_design_variable(design_param_sym, design_param_index, design_min, design_max)
+
+    max_amplitude_raw = get(run_config, "cdMaxAmplitude", nothing)
+    max_amplitude = isnothing(max_amplitude_raw) ? Inf : _as_float(max_amplitude_raw, Inf)
+    target = _chaos_design_target(
+        min_amplitude=_as_float(get(run_config, "cdMinAmplitude", 0.0), 0.0),
+        max_amplitude=max_amplitude,
+        min_spectral_flatness=_as_float(get(run_config, "cdMinSpectralFlatness", 0.0), 0.0),
+        min_robustness_score=_as_float(get(run_config, "cdMinRobustnessScore", 0.0), 0.0),
+    )
+
+    state_index = _as_int(get(run_config, "cdStateIndex", 1), 1)
+    1 <= state_index <= sys.dim || throw(ArgumentError(
+        "Signal state index must lie in 1:$(sys.dim); got $state_index."))
+    discrete_transient = _as_int(get(run_config, "cdDiscreteTransient", 500), 500)
+    discrete_transient >= 0 || throw(ArgumentError(
+        "Discrete signal transient must be at least 0; got $discrete_transient."))
+    discrete_samples = _as_int(get(run_config, "cdDiscreteSamples", 2048), 2048)
+    discrete_samples >= 4 || throw(ArgumentError(
+        "Discrete signal samples must be at least 4; got $discrete_samples."))
+    discrete_sample_interval = _as_int(get(run_config, "cdDiscreteSampleInterval", 1), 1)
+    discrete_sample_interval >= 1 || throw(ArgumentError(
+        "Discrete signal sample interval must be at least 1; got $discrete_sample_interval."))
+    discrete_window_str = lowercase(_as_string(
+        get(run_config, "cdDiscreteWindow", "hann"), "hann"))
+    discrete_window_str in ("hann", "none") || throw(ArgumentError(
+        "Unknown discrete signal window '$discrete_window_str'; choose hann or none."))
+    discrete_window = Symbol(discrete_window_str)
+    divergence_cutoff = _as_float(get(run_config, "cdDivergenceCutoff", 1e6), 1e6)
+    isfinite(divergence_cutoff) && divergence_cutoff > 0.0 || throw(ArgumentError(
+        "Signal divergence cutoff must be finite and greater than 0; got $divergence_cutoff."))
+
+    continuous_signal = if sys isa ContinuousODE
+        default_spectrum_stop = isfinite(sys.tspan_hint) && sys.tspan_hint > 0.0 ?
+            max(sys.tspan_hint, 20.0) : 20.0
+        spectrum_time_start = _as_float(get(run_config, "spectrumTimeStart", 0.0), 0.0)
+        spectrum_time_stop = _as_float(
+            get(run_config, "spectrumTimeStop", default_spectrum_stop),
+            default_spectrum_stop,
+        )
+        spectrum_dt = _as_float(get(run_config, "spectrumDt", 0.01), 0.01)
+        spectrum_tail_fraction = _as_float(
+            get(run_config, "spectrumTailFraction", 0.6), 0.6)
+        spectrum_window_name = lowercase(_as_string(
+            get(run_config, "spectrumWindow", "hann"), "hann"))
+        spectrum_window_name in ("hann", "none") || throw(ArgumentError(
+            "Unknown signal spectrum window '$spectrum_window_name'; choose hann or none."))
+        isfinite(spectrum_time_start) && isfinite(spectrum_time_stop) &&
+            spectrum_time_stop > spectrum_time_start || throw(ArgumentError(
+                "Signal spectrum requires finite time bounds with stop greater than start."))
+        isfinite(spectrum_dt) && 0.0 < spectrum_dt < spectrum_time_stop - spectrum_time_start ||
+            throw(ArgumentError("Signal spectrum sample dt must be positive and smaller than the time span."))
+        isfinite(spectrum_tail_fraction) && 0.0 < spectrum_tail_fraction <= 1.0 ||
+            throw(ArgumentError("Signal spectrum tail fraction must lie in (0, 1]."))
+        PowerSpectrumConfig(
+            time_start=spectrum_time_start,
+            time_stop=spectrum_time_stop,
+            dt=spectrum_dt,
+            tail_fraction=spectrum_tail_fraction,
+            window=Symbol(spectrum_window_name),
+            state_index=state_index,
+            maxiters=_as_int(get(run_config, "spectrumMaxIters", 10_000_000), 10_000_000),
+        )
+    else
+        nothing
+    end
+
+    signal = _chaos_design_signal_config(
+        state_index=state_index,
+        discrete_transient=discrete_transient,
+        discrete_samples=discrete_samples,
+        discrete_sample_interval=discrete_sample_interval,
+        discrete_window=discrete_window,
+        continuous=continuous_signal,
+        divergence_cutoff=divergence_cutoff,
+    )
+
+    operating_config = _build_robust_chaos_config(
+        sys, base_params, run_config, param_index, linked_param_indices, param_min, param_max
+    )
+
+    samples_per_axis = _as_int(get(run_config, "cdSamplesPerAxis", 5), 5)
+    samples_per_axis >= 2 || throw(ArgumentError(
+        "Coarse design samples must be at least 2; got $samples_per_axis."))
+    refinement_levels = _as_int(get(run_config, "cdRefinementLevels", 2), 2)
+    refinement_levels >= 0 || throw(ArgumentError(
+        "Design refinement levels must be at least 0; got $refinement_levels."))
+    survivors_per_level = _as_int(get(run_config, "cdSurvivorsPerLevel", 5), 5)
+    survivors_per_level >= 1 || throw(ArgumentError(
+        "Design survivors per level must be at least 1; got $survivors_per_level."))
+    max_evaluations = _as_int(get(run_config, "cdMaxEvaluations", 50), 50)
+    max_evaluations >= 1 || throw(ArgumentError(
+        "Design max evaluations must be at least 1; got $max_evaluations."))
+
+    cd_cfg = _chaos_design_config(
+        operating_config=operating_config,
+        variables=[design_variable],
+        target=target,
+        signal=signal,
+        samples_per_axis=samples_per_axis,
+        refinement_levels=refinement_levels,
+        survivors_per_level=survivors_per_level,
+        max_evaluations=max_evaluations,
+    )
+
+    !isnothing(log) && log("[PHASE] Chaos design search started: operating=[$(param_min), $(param_max)], design=$(design_param_name_raw) ∈ [$(design_min), $(design_max)], budget=$(cd_cfg.max_evaluations)")
+    design_log = message -> begin
+        _check_workbench_abort()
+        !isnothing(log) && log(message)
+        nothing
+    end
+
+    solver_params = copy(base_params)
+    while length(solver_params) < design_param_index
+        push!(solver_params, 0.0)
+    end
+    solver_params[design_param_index] = design_min
+    solver_obj = sys isa ContinuousODE ?
+        _workbench_solver(
+            sys,
+            _as_string(get(run_config, "solver", "auto"), "auto"),
+            solver_params,
+        ) :
+        nothing
+
+    result = if sys isa ContinuousODE
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        _design_chaos_source(sys, cd_cfg;
+            solver=solver_obj,
+            reltol=reltol,
+            abstol=abstol,
+            initial_point=isnothing(initial_point) ? nothing : copy(initial_point),
+            log=design_log,
+        )
+    else
+        _design_chaos_source(sys, cd_cfg;
+            initial_point=isnothing(initial_point) ? nothing : copy(initial_point),
+            log=design_log,
+        )
+    end
+
+    _check_workbench_abort()
+    !isnothing(log) && log("Chaos design search complete: evaluated=$(result.n_evaluated), feasible=$(result.n_feasible), budget_reached=$(result.budget_reached)")
+
+    return Dict{String, Any}("chaos_design_result" => result), nothing
 end
 
 function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
@@ -3193,6 +3398,8 @@ function _run_workbench_analysis(payload::Dict{String, Any})
                 system_options=resolved_options,
                 import_source=import_source,
             )
+        elseif analysis_type == "chaos_design"
+            _run_chaos_design_analysis(sys, base_params, merged_run_config; log=log)
         else
             error("Unsupported analysis type '$analysis_type'.")
         end
