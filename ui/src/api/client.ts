@@ -157,6 +157,15 @@ export const getRegimeBoundary = (
   )
 }
 
+export const postModeAssimilation = (
+  sessionId: string,
+  request: import('./types').ModeAssimilationRequest,
+) =>
+  api<{ view: import('./types').ModeAssimilationView }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/mode-assimilation`,
+    { method: 'POST', body: JSON.stringify(request) },
+  )
+
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (
   sessionId: string,

@@ -132,6 +132,14 @@ function _api_handler(req::HTTP.Request)
             session = _session_from_path(parts)
             query = HTTP.queryparams(HTTP.URIs.URI(req.target))
             return _api_response(Dict("view" => _regime_boundary_route_payload(session, query)))
+        elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "mode-assimilation"
+            session = _session_from_path(parts)
+            payload = isempty(req.body) ? Dict{String, Any}() :
+                _plain(JSON3.read(String(req.body)))
+            return _api_response(Dict(
+                "view" => _mode_assimilation_route_payload(session, payload),
+            ))
         elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "cache-status"
             session = _session_from_path(parts)
             rf = session.result_file

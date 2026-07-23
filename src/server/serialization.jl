@@ -479,6 +479,11 @@ function _serialize_session_data(session::WorkbenchSession)
         if haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult
             d["adaptive_map"] = _serialize_adaptive_map_result(session.data["adaptive_map"])
         end
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
         return d
     elseif session.analysis_type == "branch_reachability"
         return Dict(
@@ -622,6 +627,10 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
         )
         if haskey(data, "adaptive_map") && data["adaptive_map"] isa AbstractDict
             d["adaptive_map"] = _deserialize_adaptive_map_result(_jsonish_dict(data["adaptive_map"]))
+        end
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
         end
         return d
     elseif analysis_type == "branch_reachability"

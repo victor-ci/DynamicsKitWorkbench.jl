@@ -128,6 +128,16 @@ const _deserialize_regime_boundary_result = deserialize_regime_boundary_result
 const _serialize_tolerance_map_result = serialize_tolerance_map_result
 const _deserialize_tolerance_map_result = deserialize_tolerance_map_result
 
+# Experimental mode-sequence assimilation is derived from a retained bifurcation map and an uploaded
+# CSV route. The library owns input validation, matching semantics, scores, and persistence.
+const _mode_assimilation_config = ModeAssimilationConfig
+const _load_mode_sequence_csv = load_mode_sequence_csv
+const _operating_map_cross_section = operating_map_cross_section
+const _assimilate_mode_sequence = assimilate_mode_sequence
+const _mode_assimilation_summary = mode_assimilation_summary
+const _serialize_mode_sequence_alignment = serialize_mode_sequence_alignment
+const _deserialize_mode_sequence_alignment = deserialize_mode_sequence_alignment
+
 # Codim-2 organising points: test-function pass over Codim2ContinuationResult loci from
 # engine=:defining_system to locate cusp, generalized-flip, fold-flip, 1:1/1:2 resonance, and
 # Bautin points.  The workbench owns the session-storage layer; the library owns the detector and

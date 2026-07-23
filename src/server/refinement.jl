@@ -37,6 +37,11 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         end,
         "runConfig" => copy(session.run_config),
         "diagnostics" => diagnostics,
+        "modeAssimilationView" => let alignment = get(session.data, "mode_assimilation", nothing)
+            alignment isa ModeSequenceAlignment ?
+                _mode_assimilation_view_payload(session, alignment) :
+                nothing
+        end,
         "uiState" => _plain(session.ui_state),
         "atlasCoverageSummary" => atlas_summary,
         "atlasGapCount" => session.analysis_type == "atlas" ? length(session.data["atlas_result"].gaps) : nothing,

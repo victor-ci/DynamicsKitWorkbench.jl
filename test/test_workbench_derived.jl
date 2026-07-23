@@ -196,6 +196,59 @@ _henon_map_payload(; run_config=Dict{String, Any}()) = Dict{String, Any}(
             @test_throws ArgumentError M._regime_boundary_route_payload(
                 atlas_session, Dict{String, Any}("mode" => "euclidean"))
         end
+
+        @testset "Measured mode CSV aligns with and persists on a map session" begin
+            with_temp_workbench_dirs() do paths
+                map_session = M._run_workbench_analysis(_henon_map_payload(;
+                    run_config=Dict{String, Any}("cacheSalt" => string(time_ns()))))
+                view = M._mode_assimilation_route_payload(map_session, Dict{String, Any}(
+                    "csv" => "parameter,mode,weight\n0.10,P1,1\n0.20,P1,1\n0.35,P2,2\n",
+                    "varyingParameter" => "a",
+                    "fixedValue" => 0.25,
+                    "source" => "Bench capture",
+                    "experimentalScale" => 1.0,
+                    "transitionTolerance" => 0.02,
+                ))
+                @test view["kind"] == "modeAlignment"
+                @test view["parameterName"] == "a"
+                @test view["fixedParameterName"] == "b"
+                @test view["experiment"]["source"] == "Bench capture"
+                @test length(view["experiment"]["statuses"]) == 3
+                @test view["summary"]["observationCount"] == 3
+                @test view["statusEvidence"] == false
+                @test map_session.data["mode_assimilation"] isa ModeSequenceAlignment
+
+                session_payload = M._session_payload(map_session)
+                @test session_payload["modeAssimilationView"]["kind"] == "modeAlignment"
+
+                file = joinpath(paths.results, "map-with-modes.jld2")
+                M._save_workbench_session(map_session, file)
+                restored = M._load_workbench_session(file)
+                @test restored.data["mode_assimilation"] isa ModeSequenceAlignment
+                @test M._session_payload(restored)["modeAssimilationView"]["experiment"]["source"] ==
+                    "Bench capture"
+            end
+        end
+
+        @testset "Measured mode route validation is explicit" begin
+            with_temp_workbench_dirs() do _
+                map_session = M._run_workbench_analysis(_henon_map_payload(;
+                    run_config=Dict{String, Any}("cacheSalt" => string(time_ns()))))
+                base = Dict{String, Any}(
+                    "csv" => "parameter,mode\n0.1,P1\n0.2,P2\n",
+                    "varyingParameter" => "a",
+                    "fixedValue" => 0.25,
+                )
+                @test_throws ArgumentError M._mode_assimilation_route_payload(
+                    map_session, merge(copy(base), Dict("fixedValue" => 9.0)))
+                @test_throws ArgumentError M._mode_assimilation_route_payload(
+                    map_session, merge(copy(base), Dict("csv" => "parameter,mode\n0.2,P1\n0.1,P2\n")))
+                @test_throws ArgumentError M._mode_assimilation_route_payload(
+                    map_session, merge(copy(base), Dict("varyingParameter" => "missing")))
+                @test_throws ArgumentError M._mode_assimilation_route_payload(
+                    map_session, merge(copy(base), Dict("csv" => repeat("x", M._MODE_SEQUENCE_CSV_MAX_BYTES + 1))))
+            end
+        end
     end
 
     @testset "Basin reachability derives from an atlas source" begin

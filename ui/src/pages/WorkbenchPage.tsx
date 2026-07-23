@@ -46,6 +46,8 @@ import {
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
 import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
+import { ModeAssimilationModal } from '../components/ModeAssimilationModal'
+import { ModeAssimilationReport } from '../components/ModeAssimilationReport'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
@@ -55,6 +57,7 @@ import { IconFullscreen, IconPanelLeft, IconPanelRight, IconPlot } from '../comp
 import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
+  ModeAssimilationView,
   ReachabilityPlotPayload,
   SessionPayload,
   StableWindowEvidence,
@@ -73,6 +76,8 @@ export function WorkbenchPage() {
   const selectAnalysis = useCatalogStore((s) => s.selectAnalysis)
   const selectSystem = useCatalogStore((s) => s.selectSystem)
   const toast = useUiStore((s) => s.toast)
+  const exportOpen = useUiStore((s) => s.exportOpen)
+  const setExportOpen = useUiStore((s) => s.setExportOpen)
 
   const configSystemId = useConfigStore((s) => s.systemId)
   const initFromSystem = useConfigStore((s) => s.initFromSystem)
@@ -134,6 +139,7 @@ export function WorkbenchPage() {
   const regimeLoading = useRegimeBoundaryStore((s) => s.loading)
   const regimeError = useRegimeBoundaryStore((s) => s.error)
   const regimeReload = useRegimeBoundaryStore((s) => s.loadMargins)
+  const clearRegimeMargins = useRegimeBoundaryStore((s) => s.clearActive)
   const activeRegimeView = regimeActiveKey ? regimeViews[regimeActiveKey] ?? null : null
 
   useEffect(() => {
@@ -152,6 +158,33 @@ export function WorkbenchPage() {
     }
   }, [session, isBifurcationMapSession, activeRegimeView, regimeActiveKey])
   const showRegimeMargins = isBifurcationMapSession && regimeActiveKey != null
+
+  const [modeModalOpen, setModeModalOpen] = useState(false)
+  const [modeView, setModeView] = useState<ModeAssimilationView | null>(null)
+  const [showModeComparison, setShowModeComparison] = useState(false)
+
+  useEffect(() => {
+    const restored = session?.modeAssimilationView ?? null
+    setModeView(restored)
+    setShowModeComparison(restored != null)
+    setModeModalOpen(false)
+  }, [session?.id])
+
+  const modeSyntheticSession = useMemo<typeof session>(() => {
+    if (!session || !isBifurcationMapSession || !modeView) return null
+    return {
+      ...session,
+      id: `${session.id}:mode-assimilation`,
+      plot: modeView,
+      uiState: {},
+    }
+  }, [session, isBifurcationMapSession, modeView])
+
+  useEffect(() => {
+    if (!showModeComparison || !exportOpen) return
+    setExportOpen(false)
+    toast('Use the plot toolbar to download this mode-transition view as PNG.', 'info')
+  }, [showModeComparison, exportOpen, setExportOpen, toast])
 
   // Derived-analysis telemetry for the status strip (counts/probability/entropy live
   // here, not the toolbar). Regime margins take precedence when active.
@@ -285,7 +318,11 @@ export function WorkbenchPage() {
       certificateView,
     ],
   )
-  const displayTab = fallbackInspectTab(tab, inspectTabs)
+  const visibleInspectTabs = useMemo<readonly InspectTab[]>(
+    () => (showModeComparison ? ['View', 'History'] : inspectTabs),
+    [showModeComparison, inspectTabs],
+  )
+  const displayTab = fallbackInspectTab(tab, visibleInspectTabs)
   const toolbarSubtitle = certPlot != null && certificateView === 'certificate'
     ? `Bounded evidence · [${certPlot.certificate.paramMin.toFixed(4)}, ${certPlot.certificate.paramMax.toFixed(4)}]`
     : plotMeta.subtitle
@@ -465,8 +502,10 @@ export function WorkbenchPage() {
           </button>
           <span className="plot-title">
             {session
-              ? (titleOverride ??
-                `${analysisLabel(session.analysisType)}${certPlot && certificateView !== 'certificate' ? ` · ${evidenceViewLabel[certificateView]}` : ''} — ${session.systemLabel ?? session.systemKey}`)
+              ? (showModeComparison
+                ? `Measured modes — ${session.systemLabel ?? session.systemKey}`
+                : (titleOverride ??
+                  `${analysisLabel(session.analysisType)}${certPlot && certificateView !== 'certificate' ? ` · ${evidenceViewLabel[certificateView]}` : ''} — ${session.systemLabel ?? session.systemKey}`))
               : analysis && system
                 ? `${analysis.label} — ${system.label}`
                 : 'Workbench'}
@@ -506,7 +545,7 @@ export function WorkbenchPage() {
               ))}
             </div>
           )}
-          {zoomRerunReady && (
+          {zoomRerunReady && !showModeComparison && (
             <button
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
@@ -516,7 +555,7 @@ export function WorkbenchPage() {
               ⌖ Re-run at zoom
             </button>
           )}
-          {refineRegionReady && (
+          {refineRegionReady && !showModeComparison && (
             <button
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
@@ -577,7 +616,7 @@ export function WorkbenchPage() {
               ⤴ Continue connecting orbit
             </button>
           )}
-          {canPropagateTolerances && (
+          {canPropagateTolerances && !showModeComparison && (
             <button
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
@@ -586,6 +625,34 @@ export function WorkbenchPage() {
             >
               ⤳ Propagate tolerances
             </button>
+          )}
+          {isBifurcationMapSession && !showModeComparison && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Upload measured mode labels and compare them with a cross-section of this map"
+              onClick={() => setModeModalOpen(true)}
+            >
+              ⇄ Compare measured modes
+            </button>
+          )}
+          {isBifurcationMapSession && showModeComparison && (
+            <>
+              <button
+                className="ctx-chip"
+                onClick={() => setShowModeComparison(false)}
+                title="Return to the operating map"
+              >
+                ◂ Operating map
+              </button>
+              <button
+                className="ctx-chip"
+                onClick={() => setModeModalOpen(true)}
+                title="Replace or adjust the measured mode comparison"
+              >
+                Update comparison
+              </button>
+            </>
           )}
           {derivedProv && (
             <button
@@ -706,6 +773,8 @@ export function WorkbenchPage() {
                   )}
                 </div>
               )
+            ) : showModeComparison && modeSyntheticSession ? (
+              <PlotSurface session={modeSyntheticSession} onMeta={onPlotMeta} />
             ) : showRegimeMargins ? (
               regimeSyntheticSession ? (
                 <PlotSurface session={regimeSyntheticSession} onMeta={onPlotMeta} />
@@ -782,7 +851,7 @@ export function WorkbenchPage() {
 
       <SidePanel side="right" title="Inspect" collapsed={rightCollapsed} onToggle={toggleRight}>
         <div className="tabs" role="tablist">
-          {inspectTabs.map((t) => (
+          {visibleInspectTabs.map((t) => (
             <button
               key={t}
               role="tab"
@@ -797,6 +866,8 @@ export function WorkbenchPage() {
         <div className="tabpane">
           {displayTab === 'History' ? (
             <HistoryTab />
+          ) : displayTab === 'View' && showModeComparison && modeView ? (
+            <ModeAssimilationReport view={modeView} />
           ) : displayTab === 'View' ? (
             <ViewTab
               session={certPlot && certificateView !== 'certificate' ? activeEvidenceSession : undefined}
@@ -814,6 +885,24 @@ export function WorkbenchPage() {
           )}
         </div>
       </SidePanel>
+      <ModeAssimilationModal
+        open={modeModalOpen}
+        session={isBifurcationMapSession ? session : null}
+        onClose={() => setModeModalOpen(false)}
+        onComplete={(view) => {
+          const activeSession = useRunStore.getState().session
+          if (activeSession && session && activeSession.id === session.id) {
+            useRunStore.getState().setSession({
+              ...activeSession,
+              modeAssimilationView: view,
+            })
+          }
+          setModeView(view)
+          setShowModeComparison(true)
+          clearRegimeMargins()
+          toast('Measured mode comparison ready', 'success')
+        }}
+      />
     </main>
   )
 }

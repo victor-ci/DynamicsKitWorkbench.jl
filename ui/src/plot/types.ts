@@ -4,6 +4,7 @@ import type {
   ReachabilityPlotPayload,
   RegimeBoundaryView,
   ToleranceMapPlotPayload,
+  ModeAssimilationView,
 } from '../api/types'
 
 export interface PlotLayoutSpec {
@@ -370,3 +371,4 @@ export type PlotSpec =
   | ReachabilityPlotPayload
   | ToleranceMapPlotPayload
   | RegimeBoundaryView
+  | ModeAssimilationView

@@ -126,7 +126,96 @@ export interface SessionPayload {
   uiState?: Record<string, unknown>
   evidenceView?: CertificateEvidenceView
   evidenceSourceSessionId?: string
+  modeAssimilationView?: ModeAssimilationView | null
   [extra: string]: unknown
+}
+
+export type ModeObservationStatus =
+  | 'matched'
+  | 'mismatched'
+  | 'unresolved_prediction'
+  | 'outside_coverage'
+
+export interface ModeTransitionPayload {
+  leftParameter: number
+  rightParameter: number
+  location: number
+  fromMode: string
+  toMode: string
+}
+
+export interface ModeTransitionComparisonPayload {
+  observed: ModeTransitionPayload
+  predicted: ModeTransitionPayload | null
+  status: 'matched' | 'missing'
+  distance: number | null
+}
+
+export interface ModeAssimilationSummary {
+  observationCount: number
+  matchedObservations: number
+  mismatchedObservations: number
+  unresolvedObservations: number
+  outsideObservations: number
+  agreementScore: number | null
+  coverage: number
+  overallScore: number
+  observedTransitionCount: number
+  predictedTransitionCount: number
+  matchedTransitionCount: number
+  unexpectedTransitionCount: number
+  transitionPrecision: number | null
+  transitionRecall: number | null
+  transitionF1: number | null
+}
+
+export interface ModeAssimilationView {
+  kind: 'modeAlignment'
+  layout?: { title?: string; xTitle?: string; yTitle?: string }
+  systemName: string
+  parameterName: string
+  fixedParameterName: string
+  requestedFixedValue: number
+  selectedFixedValue: number
+  statusEvidence: boolean
+  theory: {
+    source: string
+    parameterValues: number[]
+    modes: string[]
+  }
+  experiment: {
+    source: string
+    parameterName: string
+    parameterValues: number[]
+    alignedParameterValues: number[]
+    modes: string[]
+    weights: number[]
+    predictedModes: (string | null)[]
+    statuses: ModeObservationStatus[]
+  }
+  summary: ModeAssimilationSummary
+  transitionComparisons: ModeTransitionComparisonPayload[]
+  unexpectedTransitions: ModeTransitionPayload[]
+  config: {
+    experimentalScale: number
+    experimentalOffset: number
+    transitionTolerance: number
+  }
+}
+
+export interface ModeAssimilationRequest {
+  csv: string
+  source?: string
+  varyingParameter: string
+  fixedValue: number
+  experimentalParameterName?: string
+  parameterColumn?: string
+  modeColumn?: string
+  weightColumn?: string
+  experimentalScale?: number
+  experimentalOffset?: number
+  transitionTolerance?: number
+  modeAliases?: Record<string, string>
 }
 
 export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }

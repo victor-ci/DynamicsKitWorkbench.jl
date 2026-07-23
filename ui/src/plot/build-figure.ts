@@ -22,6 +22,7 @@ import { buildReachabilityFigure } from './reachability-figure'
 import { buildToleranceFigure, resolveToleranceLayer } from './tolerance-figure'
 import { buildRegimeBoundaryFigure } from './regime-boundary-figure'
 import { buildAdaptiveHeatmapFigure } from './adaptive-heatmap-figure'
+import { buildModeAlignmentFigure } from './mode-alignment-figure'
 import {
   CLOUD_GREY,
   CLOUD_LOD_DEFAULT_TARGET,
@@ -1492,6 +1493,8 @@ function buildFigureForKind(
       return buildToleranceFigure(spec, resolveToleranceLayer(spec, controls.toleranceLayer), theme)
     case 'regimeBoundary':
       return buildRegimeBoundaryFigure(spec, theme)
+    case 'modeAlignment':
+      return buildModeAlignmentFigure(spec, theme)
     default:
       return null
   }
