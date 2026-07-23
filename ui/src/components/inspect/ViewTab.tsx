@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { getSessions } from '../../api/client'
+import { useEffect, useRef, useState } from 'react'
+import { getAdaptiveView, getSessions } from '../../api/client'
 import type { SessionListItem, SessionPayload } from '../../api/types'
 import { canOverlayReference } from '../../plot/overlay-reference'
 import { useCatalogStore } from '../../store/catalog'
@@ -66,16 +66,21 @@ function NumberControl({
   min,
   max,
   onCommit,
+  doc,
 }: {
   label: string
   value: number
   min: number
   max: number
   onCommit: (value: number) => void
+  doc?: string
 }) {
   return (
     <div className="field">
-      <label>{label}</label>
+      <label>
+        {label}
+        <DocDot doc={doc} />
+      </label>
       <DraftInput
         formatted={String(value)}
         commit={(raw) => {
@@ -500,8 +505,61 @@ export function ViewTab({
 } = {}) {
   const storeSession = useRunStore((s) => s.session)
   const session = sessionOverride === undefined ? storeSession : sessionOverride
+  const setSession = useRunStore((s) => s.setSession)
   const controls = usePlotControlsStore()
   const setExportOpen = useUiStore((s) => s.setExportOpen)
+  const toast = useUiStore((s) => s.toast)
+
+  // Race-safe adaptive boundary refetch: only fetch when the limit changes
+  // and the session holds an adaptive result. Uses a ref keyed to session+limit
+  // so a stale response never overwrites a newer state.
+  const adaptiveFetchRef = useRef<{ sessionId: string; limit: number } | null>(null)
+  useEffect(() => {
+    if (!session) return
+    const spec = session.plot as { kind?: string; boundarySegments?: { originalCount?: number } } | undefined
+    if (spec?.kind !== 'adaptiveHeatmap') return
+    const originalCount = spec.boundarySegments?.originalCount ?? 0
+    if (originalCount < 1) return
+    if (controls.adaptiveBoundaryLimit > originalCount) {
+      controls.set({ adaptiveBoundaryLimit: originalCount })
+      return
+    }
+    const limit = Math.max(1, controls.adaptiveBoundaryLimit)
+    const key = { sessionId: session.id, limit }
+    // Skip if we already fetched this exact combination.
+    if (
+      adaptiveFetchRef.current?.sessionId === key.sessionId &&
+      adaptiveFetchRef.current?.limit === key.limit
+    )
+      return
+    // Skip if the current plot already has the right boundary count.
+    const renderedCount = spec.boundarySegments?.originalCount != null
+      ? Math.min(limit, originalCount)
+      : limit
+    const currentRendered = (spec.boundarySegments as { renderedCount?: number } | undefined)?.renderedCount
+    if (currentRendered === renderedCount) return
+    adaptiveFetchRef.current = key
+    void getAdaptiveView(session.id, limit).then((data) => {
+      // Discard stale responses: only apply if session and limit still match.
+      const currentSession = useRunStore.getState().session
+      if (!currentSession || currentSession.id !== key.sessionId) return
+      if (
+        adaptiveFetchRef.current?.sessionId !== key.sessionId ||
+        adaptiveFetchRef.current?.limit !== key.limit
+      )
+        return
+      setSession({ ...currentSession, plot: data.plot })
+    }).catch((error) => {
+      if (
+        adaptiveFetchRef.current?.sessionId !== key.sessionId ||
+        adaptiveFetchRef.current?.limit !== key.limit
+      )
+        return
+      adaptiveFetchRef.current = null
+      if (useRunStore.getState().session?.id !== key.sessionId) return
+      toast(`Could not update boundary detail: ${error instanceof Error ? error.message : String(error)}`, 'warn')
+    })
+  }, [session?.id, session?.plot, controls.adaptiveBoundaryLimit, controls.set, setSession, toast])
 
   if (!session) {
     return (
@@ -519,6 +577,7 @@ export function ViewTab({
   const overlay = isOverlay ? (spec as OverlayPlotSpec) : null
   const heatmap = kind === 'heatmap' ? (spec as HeatmapPlotSpec) : null
   const isToleranceMap = kind === 'toleranceHeatmap'
+  const isAdaptiveHeatmap = kind === 'adaptiveHeatmap'
   const isBifurcationMap = session.analysisType === 'bifurcation_map'
   const colorChoices = isOverlay
     ? availableColorPropertiesForPlot(session).filter((c) => ['period', 'stability', 'branchId'].includes(c))
@@ -552,6 +611,34 @@ export function ViewTab({
         </>
       )}
       {isBifurcationMap && <RegimeMarginControls session={session} />}
+      {isAdaptiveHeatmap && (
+        <>
+          <span className="micro">Adaptive map overlays</span>
+          <Toggle
+            label="Regime boundaries"
+            checked={controls.showAdaptiveBoundarySegments}
+            onChange={(v) => controls.set({ showAdaptiveBoundarySegments: v })}
+            doc="Boundary segments between neighboring raster categories with differing period or status classifications."
+          />
+          {controls.showAdaptiveBoundarySegments && (() => {
+            const bs = (spec as { boundarySegments?: { renderedCount?: number; originalCount?: number } } | undefined)?.boundarySegments
+            const rendered = bs?.renderedCount ?? 0
+            const original = bs?.originalCount ?? 0
+            return (
+              <NumberControl
+                label="Boundary segments"
+                value={controls.adaptiveBoundaryLimit}
+                min={1}
+                max={Number.MAX_SAFE_INTEGER}
+                onCommit={(v) => controls.set({
+                  adaptiveBoundaryLimit: Math.min(Math.max(1, Math.round(v)), Math.max(original, 1)),
+                })}
+                doc={`Rendered boundary segments (${rendered.toLocaleString()} of ${original.toLocaleString()} total). Set to ${original.toLocaleString()} or higher to render all.`}
+              />
+            )
+          })()}
+        </>
+      )}
       {hasProperties && (
         <>
           <span className="micro">Axes &amp; data</span>
@@ -603,7 +690,7 @@ export function ViewTab({
           </select>
         </div>
       )}
-      {kind !== 'heatmap' && (
+      {kind !== 'heatmap' && kind !== 'adaptiveHeatmap' && (
         <>
           <Toggle label={kind === 'spectrum' ? 'Log frequency' : 'Log X'} checked={controls.logX} onChange={(v) => controls.set({ logX: v })} />
           <Toggle label={kind === 'spectrum' ? 'Log power' : 'Log Y'} checked={controls.logY} onChange={(v) => controls.set({ logY: v })} />

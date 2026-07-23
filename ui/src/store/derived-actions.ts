@@ -365,13 +365,18 @@ export function propagateTolerances() {
 
 /** Provenance for the two derived render-only analyses (source back-nav). */
 export interface DerivedProvenance {
-  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic'
+  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic' | 'adaptive-map-refinement'
   sourceSessionId: string
   sourceLabel: string
   sourceAnalysisType: string
 }
 
-const DERIVED_PROVENANCE_KINDS = new Set(['branch-reachability', 'tolerance-map', 'homoclinic'])
+const DERIVED_PROVENANCE_KINDS = new Set([
+  'branch-reachability',
+  'tolerance-map',
+  'homoclinic',
+  'adaptive-map-refinement',
+])
 
 /** Extract derived provenance from a session's uiState.derivedFrom if present. */
 export function derivedProvenance(uiState: unknown): DerivedProvenance | null {
@@ -473,4 +478,93 @@ export function stageAtlasFromWindow(opts: {
       `Atlas staged for window [${Number(carried.paramMin).toFixed(4)}, ${Number(carried.paramMax).toFixed(4)}] p${opts.period} — review, then Run`,
       'warn',
     )
+}
+
+
+// ─── Refine visible region (adaptive) ────────────────────────────────────────
+
+/** Available on a completed bifurcation_map session (uniform or adaptive) when
+ * the view has finite, ordered ranges that form a proper sub-range of the stored
+ * map bounds on BOTH axes. Reversed axes and ranges entirely outside map bounds
+ * both return false. */
+export function refineVisibleRegionAvailable(
+  session: SessionPayload | null,
+  view: Pick<PlotViewState, 'x' | 'y'>,
+): boolean {
+  if (!session || session.analysisType !== 'bifurcation_map') return false
+  if (!view.x || !view.y) return false
+  const [vx0, vx1] = view.x
+  const [vy0, vy1] = view.y
+  if (!isFinite(vx0) || !isFinite(vx1) || vx0 >= vx1) return false
+  if (!isFinite(vy0) || !isFinite(vy1) || vy0 >= vy1) return false
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const aMin = typeof rc.mapAMin === 'number' ? rc.mapAMin : null
+  const aMax = typeof rc.mapAMax === 'number' ? rc.mapAMax : null
+  const bMin = typeof rc.mapBMin === 'number' ? rc.mapBMin : null
+  const bMax = typeof rc.mapBMax === 'number' ? rc.mapBMax : null
+  if (aMin === null || aMax === null || bMin === null || bMax === null) return false
+  if (!isFinite(aMin) || !isFinite(aMax) || !isFinite(bMin) || !isFinite(bMax)) return false
+  const cx0 = Math.max(vx0, aMin)
+  const cx1 = Math.min(vx1, aMax)
+  const cy0 = Math.max(vy0, bMin)
+  const cy1 = Math.min(vy1, bMax)
+  if (cx0 >= cx1 || cy0 >= cy1) return false
+  const xZoomed = cx0 > aMin + 1e-12 || cx1 < aMax - 1e-12
+  const yZoomed = cy0 > bMin + 1e-12 || cy1 < bMax - 1e-12
+  return xZoomed && yZoomed
+}
+
+export function refineVisibleRegionAdaptive() {
+  const run = useRunStore.getState()
+  const session = run.session
+  const view = usePlotViewStore.getState()
+  if (!session || run.phase !== 'idle' || !refineVisibleRegionAvailable(session, view)) return
+  if (!view.x || !view.y) return
+
+  const [vx0, vx1] = view.x
+  const [vy0, vy1] = view.y
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const aMin = typeof rc.mapAMin === 'number' ? rc.mapAMin : vx0
+  const aMax = typeof rc.mapAMax === 'number' ? rc.mapAMax : vx1
+  const bMin = typeof rc.mapBMin === 'number' ? rc.mapBMin : vy0
+  const bMax = typeof rc.mapBMax === 'number' ? rc.mapBMax : vy1
+
+  const finalX0 = Math.max(vx0, aMin)
+  const finalX1 = Math.min(vx1, aMax)
+  const finalY0 = Math.max(vy0, bMin)
+  const finalY1 = Math.min(vy1, bMax)
+
+  const aSteps = typeof rc.mapASteps === 'number' ? rc.mapASteps : 20
+  const bSteps = typeof rc.mapBSteps === 'number' ? rc.mapBSteps : 20
+  const coarseCount = (aSteps + 1) * (bSteps + 1)
+  const budget = Math.max(coarseCount, Math.min(Math.max(4 * coarseCount, 1024), 25000))
+
+  const carried: Record<string, unknown> = {
+    ...rc,
+    mapAMin: finalX0,
+    mapAMax: finalX1,
+    mapBMin: finalY0,
+    mapBMax: finalY1,
+    mapSamplingMode: 'adaptive',
+    mapAdaptiveTotalBudget: budget,
+    mapSeedMode: 'fixed',
+  }
+
+  if (!stageIntoConfigure(session, 'bifurcation_map', carried)) return
+
+  run.setPendingDerivedFrom({
+    kind: 'adaptive-map-refinement',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+  usePlotViewStore.getState().reset()
+  run.addLog(
+    `Adaptive refinement staged for A ∈ [${finalX0.toPrecision(5)}, ${finalX1.toPrecision(5)}], ` +
+      `B ∈ [${finalY0.toPrecision(5)}, ${finalY1.toPrecision(5)}], budget ${budget} — review, then Run.`,
+    'success',
+  )
+  useUiStore
+    .getState()
+    .toast(`Adaptive refinement staged — review budget and grid, then Run`, 'warn')
 }

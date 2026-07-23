@@ -6,6 +6,7 @@
  * colorscale with the optional Lyapunov views. */
 import type { SessionPayload } from '../api/types'
 import type {
+  AdaptiveHeatmapPlotSpec,
   HeatmapPlotSpec,
   OverlayPlotSpec,
   PhasePlotSpec,
@@ -20,6 +21,7 @@ import { atlasOverlayShapes, atlasSeedPointTrace } from './atlas-overlays'
 import { buildReachabilityFigure } from './reachability-figure'
 import { buildToleranceFigure, resolveToleranceLayer } from './tolerance-figure'
 import { buildRegimeBoundaryFigure } from './regime-boundary-figure'
+import { buildAdaptiveHeatmapFigure } from './adaptive-heatmap-figure'
 import {
   CLOUD_GREY,
   CLOUD_LOD_DEFAULT_TARGET,
@@ -169,12 +171,12 @@ function periodHeatmapColorscale(maxPeriod: number): [number, string][] {
   return stops
 }
 
-function periodHeatmapTicks(maxPeriod: number, zeroLabel = '0 / chaotic') {
+export function periodHeatmapTicks(maxPeriod: number, zeroLabel = 'Unresolved / high-period') {
   const upperPeriod = Math.max(1, Math.floor(Number(maxPeriod) || 1))
   const values = Array.from({ length: upperPeriod + 1 }, (_, period) => period)
   return {
     tickvals: values,
-    ticktext: values.map((period) => (period === 0 ? zeroLabel : String(period))),
+    ticktext: values.map((period) => (period === 0 ? zeroLabel : `Period ${period}`)),
   }
 }
 
@@ -1024,7 +1026,16 @@ function buildHeatmap(
   )
   const tickConfig = view.tickMode === 'lyapunov'
     ? {}
-    : periodHeatmapTicks(view.maxPeriod, spec.zeroLabel ?? '0 / chaotic')
+    : periodHeatmapTicks(view.maxPeriod, spec.zeroLabel ?? 'Unresolved / high-period')
+  const periodHoverText = view.isLyapunovView
+    ? undefined
+    : view.zValues.map((row) =>
+        row.map((period) =>
+          period === 0
+            ? (spec.zeroLabel ?? 'Unresolved / high-period')
+            : `Period ${period}`,
+        ),
+      )
   const traces: Record<string, unknown>[] = [
     {
       type: 'heatmap',
@@ -1038,12 +1049,15 @@ function buildHeatmap(
       zmax: view.isLyapunovView ? view.lyapunovColorMax : view.maxPeriod + 0.5,
       zmid: view.isLyapunovView ? 0 : undefined,
       colorscale: view.isLyapunovView ? 'RdBu' : periodHeatmapColorscale(view.maxPeriod),
+      text: periodHoverText,
       colorbar: {
         title: { text: view.isLyapunovView ? (spec.lyapunovLayer?.colorbarTitle ?? spec.colorbarTitle ?? '') : (spec.colorbarTitle ?? '') },
         tickfont: { color: theme.font },
         ...tickConfig,
       },
-      hovertemplate: view.hoverTemplate,
+      hovertemplate: view.isLyapunovView
+        ? view.hoverTemplate
+        : '%{x:.5f}, %{y:.5f}<br>%{text}<extra></extra>',
     },
   ]
   if (view.showZeroContour && spec.lyapunovLayer) {
@@ -1378,6 +1392,32 @@ function selectionShape(selection: SelectionBoundsLike) {
   }
 }
 
+function _adaptiveHeatmapSubtitle(spec: AdaptiveHeatmapPlotSpec): string {
+  const sysName = spec.layout?.title ?? ''
+  return sysName ? `Adaptive operating map — ${sysName}` : 'Adaptive operating map'
+}
+
+export function adaptiveHeatmapTelemetry(spec: AdaptiveHeatmapPlotSpec): string {
+  const s = spec.summary
+  const lod = spec.raster?.lodMeta
+  if (!s && !lod) return ''
+  const parts: string[] = []
+  if (s?.budgetUsed != null && s.totalBudget != null) parts.push(`${s.budgetUsed}/${s.totalBudget} evals`)
+  if (s?.coarseEvals != null) parts.push(`${s.coarseEvals} coarse`)
+  if (s?.refinementEvals != null) parts.push(`${s.refinementEvals} refined`)
+  if (lod?.rasterW != null && lod.rasterH != null) parts.push(`${lod.rasterW}×${lod.rasterH} raster`)
+  if (lod?.originalLeafCount != null) parts.push(`${lod.originalLeafCount} leaves`)
+  if (s?.boundarySegments != null) parts.push(`${s.boundarySegments} boundaries`)
+  const depthReached = s?.maxDepthReached ?? lod?.maxDepthReached
+  const depthAllowed = s?.maxDepthAllowed ?? lod?.maxDepthAllowed
+  if (depthReached != null) parts.push(`depth ${depthReached}${depthAllowed != null ? `/${depthAllowed}` : ''}`)
+  if (spec.computeBackend && spec.computeBackend !== 'cpu') parts.push(spec.computeBackend)
+  if (s?.budgetExhausted) parts.push('⚠ budget exhausted')
+  if ((s?.uninspectedCells ?? 0) > 0) parts.push(`${s?.uninspectedCells} uninspected`)
+  if (lod?.aggregated) parts.push('aggregated')
+  return parts.join('  ·  ')
+}
+
 export function buildPlotFigure(
   session: SessionPayload,
   theme: PlotThemeColors,
@@ -1431,6 +1471,17 @@ function buildFigureForKind(
       return buildScatter(spec, session, theme, controls, options, branchView)
     case 'heatmap':
       return buildHeatmap(spec, session, theme, controls)
+    case 'adaptiveHeatmap': {
+      const fig = buildAdaptiveHeatmapFigure(spec as AdaptiveHeatmapPlotSpec, theme, {
+        showBoundarySegments: controls.showAdaptiveBoundarySegments !== false,
+      })
+      return {
+        traces: fig.data as Record<string, unknown>[],
+        layout: { ...(fig.layout as Record<string, unknown>), uirevision: session.id },
+        subtitle: _adaptiveHeatmapSubtitle(spec as AdaptiveHeatmapPlotSpec),
+        telemetry: adaptiveHeatmapTelemetry(spec as AdaptiveHeatmapPlotSpec),
+      }
+    }
     case 'phase_portrait':
       return buildPhasePortrait(spec, session, theme, controls)
     case 'spectrum':

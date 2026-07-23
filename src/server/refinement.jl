@@ -32,6 +32,9 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "resultFile" => session.result_file,
         "cacheKey" => session.cache_key,
         "cacheHit" => session.cache_hit,
+        "cacheWriteStatus" => let rf = session.result_file, e = isnothing(rf) ? nothing : _reported_cache_write_status(rf)
+            isnothing(e) ? nothing : Dict("status" => String(e.status), "error" => e.error_message, "fileSize" => e.file_size)
+        end,
         "runConfig" => copy(session.run_config),
         "diagnostics" => diagnostics,
         "uiState" => _plain(session.ui_state),

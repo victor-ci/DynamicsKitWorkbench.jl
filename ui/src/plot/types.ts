@@ -282,10 +282,89 @@ export interface SpectrumPlotSpec {
   [extra: string]: unknown
 }
 
+export interface AdaptiveRasterLayer {
+  /** Category code z matrix (row-major: z[b_index][a_index]), 0 = unknown. */
+  z: (number | null)[][]
+  /** Physical a-axis coordinates at pixel centers. */
+  x: number[]
+  /** Physical b-axis coordinates at pixel centers. */
+  y: number[]
+  /** Category table: maps code → {code, statusCode, period, label}. */
+  categoryTable: AdaptiveCategoryEntry[]
+  /** Level-of-detail metadata. */
+  lodMeta: AdaptiveLodMeta
+  [extra: string]: unknown
+}
+
+export interface AdaptiveCategoryEntry {
+  code: number
+  statusCode: number
+  period: number
+  label: string
+  /** Stable semantic category for color/filtering: 'periodic' | 'unknown' | 'aperiodic' |
+   * 'diverged' | 'insufficient_crossings' | 'integration_failed' | 'invalid_state' */
+  statusCategory?: string
+}
+
+export interface AdaptiveLodMeta {
+  rasterW: number
+  rasterH: number
+  originalLeafCount: number
+  maxDepthReached: number
+  maxDepthAllowed: number
+  latticeW: number
+  latticeH: number
+  aggregated: boolean
+  storedResultStatus: string
+  [extra: string]: unknown
+}
+
+export interface AdaptiveSegmentArrays {
+  a: (number | null)[]
+  b: (number | null)[]
+  ambiguity: string[]
+  kaCode: number[]
+  kaPeriod: number[]
+  kbCode: number[]
+  kbPeriod: number[]
+  renderedCount: number
+  originalCount: number
+  capApplied: boolean
+  [extra: string]: unknown
+}
+
+export interface AdaptiveMapSummary {
+  budgetUsed?: number
+  totalBudget?: number
+  coarseEvals?: number
+  refinementEvals?: number
+  budgetExhausted?: boolean
+  uninspectedCells?: number
+  maxDepthReached?: number
+  maxDepthAllowed?: number
+  leafCells?: number
+  boundarySegments?: number
+  [extra: string]: unknown
+}
+
+export interface AdaptiveHeatmapPlotSpec {
+  kind: 'adaptiveHeatmap'
+  layout?: PlotLayoutSpec
+  maxPeriod?: number
+  computeBackend?: string
+  statusLabels?: Record<string, string>
+  /** Categorical raster layer — required for this kind. */
+  raster: AdaptiveRasterLayer
+  boundarySegments: AdaptiveSegmentArrays
+  summary?: AdaptiveMapSummary
+  [extra: string]: unknown
+}
+
 export type PlotSpec =
   | OverlayPlotSpec
   | ScatterPlotSpec
   | HeatmapPlotSpec
+  | AdaptiveHeatmapPlotSpec
   | PhasePlotSpec
   | SpectrumPlotSpec
   | ReachabilityPlotPayload

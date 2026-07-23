@@ -15,6 +15,8 @@ import {
   promoteToAtlas,
   propagateTolerances,
   propagateTolerancesAvailable,
+  refineVisibleRegionAdaptive,
+  refineVisibleRegionAvailable,
   rerunHeatmapAtZoom,
   stageAtlasFromWindow,
   stageBasinsFromCert,
@@ -42,6 +44,7 @@ import {
   type InspectTab,
 } from '../schema/inspect-tabs'
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
+import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
@@ -53,6 +56,7 @@ import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
   ReachabilityPlotPayload,
+  SessionPayload,
   StableWindowEvidence,
   ToleranceMapPlotPayload,
 } from '../api/types'
@@ -106,6 +110,7 @@ export function WorkbenchPage() {
   const viewX = usePlotViewStore((s) => s.x)
   const viewY = usePlotViewStore((s) => s.y)
   const zoomRerunReady = heatmapZoomRerunAvailable(session, { x: viewX, y: viewY })
+  const refineRegionReady = refineVisibleRegionAvailable(session, { x: viewX, y: viewY })
   const derivedFrom = (session?.uiState as { derivedFrom?: { sourceMapSessionId?: string; sourceMapLabel?: string } } | undefined)?.derivedFrom
 
   // Certificate provenance — for the "Back to <source>" chip on a cert session.
@@ -190,6 +195,7 @@ export function WorkbenchPage() {
   const [filter, setFilter] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const [plotMeta, setPlotMeta] = useState<PlotMeta>({ subtitle: '', telemetry: '' })
+  const [cacheWriteStatus, setCacheWriteStatus] = useState<SessionPayload['cacheWriteStatus'] | null>(null)
   const onPlotMeta = useCallback(
     (meta: PlotMeta) =>
       setPlotMeta((prev) => {
@@ -202,6 +208,22 @@ export function WorkbenchPage() {
       }),
     [],
   )
+
+  useEffect(() => {
+    setCacheWriteStatus((session?.cacheWriteStatus as SessionPayload['cacheWriteStatus'] | null | undefined) ?? null)
+  }, [session?.id, session?.cacheWriteStatus])
+
+  useEffect(() => {
+    if (!session?.id || cacheWriteStatus?.status !== 'pending') return
+    return startCacheStatusPoll(session.id, (status) => {
+      if (session.id !== useRunStore.getState().session?.id) return
+      if (status.status === 'complete') {
+        setCacheWriteStatus(null)
+        return
+      }
+      setCacheWriteStatus(status)
+    })
+  }, [session?.id, cacheWriteStatus?.status])
 
   // (Re)initialize the run config whenever the selected system changes.
   useEffect(() => {
@@ -494,6 +516,17 @@ export function WorkbenchPage() {
               ⌖ Re-run at zoom
             </button>
           )}
+          {refineRegionReady && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage an adaptive refinement run over the zoomed region (stages only — review budget and grid, then Run)"
+              onClick={refineVisibleRegionAdaptive}
+              aria-label="Refine visible region"
+            >
+              <span aria-hidden="true">⧉</span>{' '}Refine visible region
+            </button>
+          )}
           {canCertify && (
             <button
               className="ctx-chip"
@@ -730,6 +763,10 @@ export function WorkbenchPage() {
                       ? 'last run: stopped'
                       : 'last run: failed'}
                 </span>
+              )}
+              {cacheWriteStatus?.status === 'pending' && <span>saving cache…</span>}
+              {cacheWriteStatus?.status === 'failed' && (
+                <span title={cacheWriteStatus.error ?? undefined}>cache save failed</span>
               )}
               <span>
                 {status === 'online'

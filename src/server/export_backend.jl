@@ -64,9 +64,93 @@ function _workbench_export_controls(payload::AbstractDict{<:AbstractString, <:An
 end
 
 function _backend_export_available(session::WorkbenchSession, controls::AbstractDict{<:AbstractString, <:Any})
-    _plot_payload(session)["kind"] == "heatmap" || return false
+    _plot_payload(session)["kind"] in ("heatmap", "adaptiveHeatmap") || return false
     get(controls, "format", "png") == "png" || return false
     return session.analysis_type in ("basins", "bifurcation_map", "lyapunov_field", "codim2_curves")
+end
+
+function _backend_adaptive_category_colors(rows, controls)
+    theme = _as_string(get(controls, "theme", "light"), "light")
+    style_preset = _as_string(get(controls, "stylePreset", "screen"), "screen")
+    max_period = maximum((_as_int(get(row, "period", 0), 0) for row in rows); init=1)
+    period_colors = _export_period_color_vector(max_period, style_preset)
+    unknown_color = theme == "dark" ? "#626b76" : "#82888f"
+    max_code = maximum((_as_int(get(row, "code", 0), 0) for row in rows); init=0)
+    colors = Any[unknown_color for _ in 0:max_code]
+    for row in rows
+        code = _as_int(get(row, "code", 0), 0)
+        category = _as_string(get(row, "statusCategory", "unknown"), "unknown")
+        period = _as_int(get(row, "period", 0), 0)
+        color = if category == "periodic" && period > 0
+            period_colors isa AbstractVector ?
+                period_colors[min(period + 1, length(period_colors))] :
+                get(period_colors, period / max(max_period, 1))
+        elseif category == "aperiodic"
+            theme == "dark" ? "#e8a33c" : "#8f5a00"
+        elseif category in ("diverged", "integration_failed", "invalid_state")
+            theme == "dark" ? "#e05c5c" : "#c22f2f"
+        elseif category == "insufficient_crossings"
+            theme == "dark" ? "#6b7280" : "#9ca3af"
+        else
+            unknown_color
+        end
+        colors[code + 1] = color
+    end
+    return colors
+end
+
+function _backend_adaptive_heatmap_plot(result::AdaptiveMapResult,
+                                        controls::AbstractDict{<:AbstractString, <:Any})
+    raster = _adaptive_raster_payload(
+        result;
+        max_width=_as_int(get(controls, "pixelWidth", 1800), 1800),
+        max_height=_as_int(get(controls, "pixelHeight", 1000), 1000),
+    )
+    isnothing(raster) && error("Adaptive result has no leaf cells to export.")
+    rows = raster["z"]
+    z = reduce(vcat, (permutedims(Int.(row)) for row in rows))
+    categories = raster["categoryTable"]
+    codes = Int[_as_int(row["code"], 0) for row in categories]
+    labels = String[_as_string(row["label"], "") for row in categories]
+    colors = _backend_adaptive_category_colors(categories, controls)
+    requested_colorbar = strip(_as_string(get(controls, "colorbarLabel", ""), ""))
+    p = heatmap(
+        raster["x"],
+        raster["y"],
+        z;
+        color=cgrad(colors, categorical=true),
+        clims=(-0.5, max(maximum(codes; init=0), 1) + 0.5),
+        colorbar=true,
+        colorbar_ticks=(codes, labels),
+        colorbar_title=isempty(requested_colorbar) ? "Classification" : requested_colorbar,
+        _base_export_plot_kwargs(controls)...,
+    )
+
+    segments = result.boundary_segments
+    if !isempty(segments)
+        xs = Vector{Float64}(undef, length(segments) * 3)
+        ys = similar(xs)
+        for (idx, segment) in enumerate(segments)
+            offset = (idx - 1) * 3 + 1
+            xs[offset] = segment.a0
+            xs[offset + 1] = segment.a1
+            xs[offset + 2] = NaN
+            ys[offset] = segment.b0
+            ys[offset + 1] = segment.b1
+            ys[offset + 2] = NaN
+        end
+        theme = _export_theme_colors(
+            _as_string(get(controls, "stylePreset", "screen"), "screen"),
+            _as_string(get(controls, "theme", "light"), "light"),
+        )
+        plot!(
+            p, xs, ys;
+            color=theme.foreground,
+            linewidth=max(0.5, _as_float(get(controls, "lineWidth", 2.1), 2.1)),
+            label="",
+        )
+    end
+    return p
 end
 
 function _export_period_color_vector(max_period::Int, style_preset::AbstractString)
@@ -84,9 +168,10 @@ function _export_period_color_vector(max_period::Int, style_preset::AbstractStri
     return cgrad(:tab10, max(max_period + 1, 2), categorical=true)
 end
 
-function _export_period_ticks(max_period::Int; zero_label::AbstractString="0 / chaotic", paper_filled::Bool=false)
+function _export_period_ticks(max_period::Int;
+                              zero_label::AbstractString="Unresolved / high-period")
     periods = collect(0:max_period)
-    labels = [period == 0 ? String(zero_label) : paper_filled ? "P$(period)" : string(period) for period in periods]
+    labels = [period == 0 ? String(zero_label) : "Period $(period)" for period in periods]
     return (periods, labels)
 end
 
@@ -154,14 +239,15 @@ function _backend_heatmap_period_plot(result::Union{BifurcationMapResult, Basins
     period_grid = result.periodicity'
     period_colors = _export_period_color_vector(max_period, style_preset)
     color = period_colors isa AbstractVector ? cgrad(period_colors, categorical=true) : period_colors
-    ticks = _export_period_ticks(max_period; paper_filled=style_preset == "paper_filled")
+    ticks = _export_period_ticks(max_period)
     plot_kwargs = _base_export_plot_kwargs(controls)
+    requested_colorbar = strip(_as_string(get(controls, "colorbarLabel", ""), ""))
     p = heatmap(x_values, y_values, period_grid;
         color=color,
         colorbar=true,
         clims=(-0.5, max_period + 0.5),
         colorbar_ticks=ticks,
-        colorbar_title=_as_string(get(controls, "colorbarLabel", "Period"), "Period"),
+        colorbar_title=isempty(requested_colorbar) ? "Classification" : requested_colorbar,
         plot_kwargs...)
     if style_preset == "paper_filled" && max_period >= 1
         contour!(p, x_values, y_values, period_grid;
@@ -250,6 +336,11 @@ function _build_backend_heatmap_export_plot(session::WorkbenchSession,
         log("[PHASE] Building Lyapunov-field heatmap")
         return _backend_heatmap_lyapunov_plot(session.data["lyapunov_field"], controls)
     elseif session.analysis_type == "bifurcation_map"
+        if haskey(session.data, "adaptive_map") &&
+           session.data["adaptive_map"] isa AdaptiveMapResult
+            log("[PHASE] Building full-data adaptive classification map")
+            return _backend_adaptive_heatmap_plot(session.data["adaptive_map"], controls)
+        end
         result = session.data["bifurcation_map"]
         if get(controls, "heatmapView", "period") != "period" && !isnothing(result.lyapunov)
             log("[PHASE] Building Lyapunov heatmap")
@@ -344,4 +435,3 @@ function _run_backend_heatmap_export(session::WorkbenchSession,
         _reset_workbench_abort()
     end
 end
-

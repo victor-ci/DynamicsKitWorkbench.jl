@@ -790,12 +790,9 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
     full_transient = _map_transient_budget(cfg)
     seed_mode = _map_seed_mode(cfg, full_transient)
     tile_sizes = _map_effective_tile_sizes(cfg, cfg.a_steps + 1, cfg.b_steps + 1, seed_mode)
-    # Continuous 2D maps only collect/store the per-cell classification + crossing
-    # diagnostics when adaptive refinement (their sole consumer) is enabled. Tagging
-    # the cache family with the diagnostics version only in that case keeps lean
-    # (periodicity-only) caches in a separate family from rich ones, so an
-    # adaptive-on run never reuses a lean cache that lacks the arrays it needs.
-    collect_diagnostics = !(sys isa ContinuousODE) || cfg.adaptive_refinement_enabled
+    # Partial cache hits and later adaptive runs need the original status, closure,
+    # and crossing evidence for reused cells; periodicity alone would turn reused
+    # classifications into unknowns.
     metadata = Dict(
         "schema" => _WORKBENCH_GRID_CACHE_SCHEMA,
         "algorithmVersion" => _WORKBENCH_GRID_CACHE_ALGORITHM_VERSION,
@@ -841,7 +838,7 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
         "abstol" => sys isa ContinuousODE ? abstol : nothing,
         "minCrossingTime" => sys isa ContinuousODE ? cfg.min_crossing_time : nothing
     )
-    collect_diagnostics && (metadata["classificationDiagnosticsVersion"] = 1)
+    metadata["classificationDiagnosticsVersion"] = 1
     if _map_lyapunov_enabled(cfg)
         metadata["lyapunovDiagnosticsVersion"] = 1
         metadata["lyapunovEnabled"] = true
@@ -1056,7 +1053,6 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
         haskey(map_diag, "switching") && (diagnostics["switching"] = map_diag["switching"])
         haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
         haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
         _log_grid_cache_summary("2D map", diagnostics; log=log)
         return result, diagnostics
     end
@@ -1126,7 +1122,6 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
     haskey(map_diag, "switching") && (diagnostics["switching"] = map_diag["switching"])
     haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
     haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-    haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
     _log_grid_cache_summary("2D map", diagnostics; log=log)
     return result, diagnostics
 end
@@ -1160,7 +1155,6 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
         haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
         haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
         haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
         _log_grid_cache_summary("2D map", diagnostics; log=log)
         return result, diagnostics
     end
@@ -1235,14 +1229,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
     diagnostics["neighborSeed"] = map_diag
-    # The per-cell `status`/`crossing` payloads are consumed only by adaptive refinement; omit
-    # them from the frontend diagnostics on the lean render path to keep the payload small
-    # (test_workbench_cache.jl guards this shape).
-    if cfg.adaptive_refinement_enabled
-        haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
-        haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
-    end
+    haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
+    haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
     haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
     haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
     _log_grid_cache_summary("2D map", diagnostics; log=log)
@@ -1606,4 +1594,3 @@ function _cached_brute_force_diagram(sys::ContinuousODE,
     _log_grid_cache_summary("Brute-force", diagnostics; log=log)
     return result, diagnostics
 end
-

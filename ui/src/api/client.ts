@@ -111,6 +111,24 @@ export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string
 
 export const getRun = (sessionId: string) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}`)
+export const getRunCacheStatus = (sessionId: string) =>
+  api<import('./types').CacheWriteStatusPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/cache-status`,
+  )
+export const getAdaptiveView = (sessionId: string, boundaryLimit: number) =>
+  api<import('./types').AdaptiveViewPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/adaptive-view?boundaryLimit=${Math.max(1, Math.round(boundaryLimit))}`,
+  )
+export const getExportPlot = (
+  sessionId: string,
+  format: 'png' | 'svg' | 'csv',
+  width: number,
+  height: number,
+) =>
+  api<import('./types').ExportPlotPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/export-plot` +
+      `?format=${format}&width=${Math.round(width)}&height=${Math.round(height)}`,
+  )
 export const getCertificateEvidence = (
   sessionId: string,
   view: import('./types').CertificateEvidenceView,

@@ -472,10 +472,14 @@ function _serialize_session_data(session::WorkbenchSession)
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
     elseif session.analysis_type == "bifurcation_map"
-        return Dict(
+        d = Dict(
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
+        if haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult
+            d["adaptive_map"] = _serialize_adaptive_map_result(session.data["adaptive_map"])
+        end
+        return d
     elseif session.analysis_type == "branch_reachability"
         return Dict(
             "branch_reachability" => _serialize_branch_reachability_result(session.data["branch_reachability"]),
@@ -612,10 +616,14 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "bifurcation_map"
-        return Dict(
+        d = Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
             "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
+        if haskey(data, "adaptive_map") && data["adaptive_map"] isa AbstractDict
+            d["adaptive_map"] = _deserialize_adaptive_map_result(_jsonish_dict(data["adaptive_map"]))
+        end
+        return d
     elseif analysis_type == "branch_reachability"
         return Dict(
             "branch_reachability" => _deserialize_branch_reachability_result(_jsonish_dict(data["branch_reachability"])),
@@ -790,16 +798,40 @@ function _deserialize_workbench_session(data::AbstractDict{<:AbstractString, <:A
     )
 end
 
-function _write_workbench_result(session::WorkbenchSession, file_path::String)
-    dir = dirname(file_path)
-    !isempty(dir) && !isdir(dir) && mkpath(dir)
+function _workbench_result_payload(session::WorkbenchSession, file_path::String)
     payload = _serialize_workbench_session(session)
     payload["saved_file"] = nothing
     payload["log_file"] = nothing
     payload["result_file"] = file_path
     payload["cache_hit"] = false
+    return payload
+end
+
+function _write_workbench_result(session::WorkbenchSession, file_path::String)
+    dir = dirname(file_path)
+    !isempty(dir) && !isdir(dir) && mkpath(dir)
+    payload = _workbench_result_payload(session, file_path)
     jldsave(file_path; session=payload)
     return file_path
+end
+
+function _write_workbench_result_payload_atomic(payload::AbstractDict, file_path::String)
+    dir = dirname(file_path)
+    !isempty(dir) && !isdir(dir) && mkpath(dir)
+    tmp_path = string(file_path, ".tmp.", Base.Libc.getpid(), ".", rand(UInt32))
+    try
+        jldsave(tmp_path; session=payload)
+        mv(tmp_path, file_path; force=true)
+    catch
+        isfile(tmp_path) && rm(tmp_path; force=true)
+        rethrow()
+    end
+    return filesize(file_path)
+end
+
+function _write_workbench_result_atomic(session::WorkbenchSession, file_path::String)
+    payload = _workbench_result_payload(session, file_path)
+    return _write_workbench_result_payload_atomic(payload, file_path)
 end
 
 function _load_workbench_result(file_path::String; log_file::Union{Nothing, String}=nothing)

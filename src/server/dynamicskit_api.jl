@@ -20,6 +20,13 @@ const _detect_continuous_poincare_period = detect_continuous_poincare_period
 # `bifurcation_map_kernel` returns `(result, diagnostics)` and accepts the `cells=` cache hook, both
 # of which the public `bifurcation_map` deliberately drops.
 const _bifurcation_map = bifurcation_map_kernel
+# First-class adaptive operating-map: constructs `AdaptiveMapConfig` from `mapSamplingMode=adaptive`
+# run config and calls this function; the coarse grid is re-used via the `cells=` hook when available.
+const _adaptive_bifurcation_map = adaptive_bifurcation_map
+const _adaptive_map_summary     = adaptive_map_summary
+const _serialize_adaptive_map_result   = serialize_adaptive_map_result
+const _deserialize_adaptive_map_result = deserialize_adaptive_map_result
+const _map_status_label = map_status_label
 const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
 
 # Map-aware fold/flip/NS special-point emission and normal-form payloads.

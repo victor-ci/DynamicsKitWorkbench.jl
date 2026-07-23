@@ -140,12 +140,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             lyapunov_transient=haskey(merged_run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(merged_run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
             lyapunov_perturbation=_as_float(get(merged_run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
             lyapunov_neutral_tolerance=_as_float(get(merged_run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
-            min_crossing_time=_workbench_min_crossing_time(merged_run_config),
-            adaptive_refinement_enabled=_as_bool(get(merged_run_config, "mapAdaptiveRefinement", false), false),
-            adaptive_refinement_max_depth=_as_int(get(merged_run_config, "mapAdaptiveMaxDepth", 1), 1),
-            adaptive_refinement_budget=_as_int(get(merged_run_config, "mapAdaptiveBudget", 0), 0),
-            adaptive_refinement_min_confidence=_as_float(get(merged_run_config, "mapAdaptiveMinConfidence", 0.0), 0.0),
-            adaptive_refinement_confidence_delta=_as_float(get(merged_run_config, "mapAdaptiveConfidenceDelta", 0.0), 0.0)
+            min_crossing_time=_workbench_min_crossing_time(merged_run_config)
         )
         solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
         grid_spec = _bifurcation_map_grid_cache_spec(
@@ -1939,13 +1934,15 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
         lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
         lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
         lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
-        min_crossing_time=_workbench_min_crossing_time(run_config),
-        adaptive_refinement_enabled=_as_bool(get(run_config, "mapAdaptiveRefinement", false), false),
-        adaptive_refinement_max_depth=_as_int(get(run_config, "mapAdaptiveMaxDepth", 1), 1),
-        adaptive_refinement_budget=_as_int(get(run_config, "mapAdaptiveBudget", 0), 0),
-        adaptive_refinement_min_confidence=_as_float(get(run_config, "mapAdaptiveMinConfidence", 0.0), 0.0),
-        adaptive_refinement_confidence_delta=_as_float(get(run_config, "mapAdaptiveConfidenceDelta", 0.0), 0.0)
+        min_crossing_time=_workbench_min_crossing_time(run_config)
     )
+    sampling_mode = _as_string(get(run_config, "mapSamplingMode", "uniform"), "uniform")
+    if sampling_mode == "adaptive"
+        return _run_adaptive_bifurcation_map(sys, system_key, system_options, import_source,
+                                              base_params, run_config, cfg,
+                                              a_index, a_linked, b_index, b_linked,
+                                              map_initial_point; log=log)
+    end
     start_neighbor_diag = _map_neighbor_seed_diagnostics(cfg; na=cfg.a_steps + 1, nb=cfg.b_steps + 1)
     compute_backend = _workbench_compute_backend(run_config)
     started_ns = time_ns()
@@ -1959,7 +1956,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
             disabled_reason = get(cache_spec, "disabledReason", nothing)
             divergence_cutoff = isfinite(cfg.divergence_cutoff) ? string(cfg.divergence_cutoff) : "disabled"
             tile_size = (get(start_neighbor_diag, "tileSizeA", nothing), get(start_neighbor_diag, "tileSizeB", nothing))
-            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), adaptive_refinement=$(cfg.adaptive_refinement_enabled), adaptive_depth=$(cfg.adaptive_refinement_max_depth), adaptive_budget=$(cfg.adaptive_refinement_budget), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
+            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
         end
         _grid_cached_bifurcation_map(sys, cfg, cache_spec;
             initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
@@ -1976,7 +1973,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
             disabled_reason = get(cache_spec, "disabledReason", nothing)
             divergence_cutoff = isfinite(cfg.divergence_cutoff) ? string(cfg.divergence_cutoff) : "disabled"
             tile_size = (get(start_neighbor_diag, "tileSizeA", nothing), get(start_neighbor_diag, "tileSizeB", nothing))
-            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), adaptive_refinement=$(cfg.adaptive_refinement_enabled), adaptive_depth=$(cfg.adaptive_refinement_max_depth), adaptive_budget=$(cfg.adaptive_refinement_budget), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
+            log("2D bifurcation map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), grid=$(cfg.a_steps + 1)x$(cfg.b_steps + 1), max_period=$(cfg.max_period), seed_mode=$(_map_seed_mode(cfg)), multistability_seeds=$(1 + length(cfg.multistability_initial_points)), lyapunov=$(_map_lyapunov_enabled(cfg)), lyapunov_iterations=$(_map_lyapunov_iterations(cfg)), full_transient=$(_map_transient_budget(cfg)), neighbor_transient=$(repr(_map_effective_neighbor_transient(cfg))), tile_size=$(repr(tile_size)), tile_count=$(get(start_neighbor_diag, "tileCount", 0)), divergence_cutoff=$(divergence_cutoff), grid_cache=$(grid_cache_state), grid_cache_disabled_reason=$(disabled_reason)")
         end
         _grid_cached_bifurcation_map(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), backend=compute_backend, log=log)
     end
@@ -1993,8 +1990,188 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
     payload_diagnostics = Dict{String, Any}("gridCache" => diagnostics, "neighborSeed" => neighbor_seed)
     haskey(diagnostics, "multistability") && (payload_diagnostics["multistability"] = diagnostics["multistability"])
     haskey(diagnostics, "lyapunov") && (payload_diagnostics["lyapunov"] = diagnostics["lyapunov"])
-    haskey(diagnostics, "adaptiveRefinement") && (payload_diagnostics["adaptiveRefinement"] = diagnostics["adaptiveRefinement"])
     return Dict("bifurcation_map" => result, "diagnostics" => payload_diagnostics), nothing
+end
+
+# Adaptive operating-map path — called from _run_bifurcation_map_analysis when mapSamplingMode=adaptive.
+# The coarse BifurcationMapConfig is built by the caller (always reuse_neighbor_seeds=false).
+# Adaptive refines regime boundaries via quadtree subdivision up to total_budget evaluations.
+# The coarse grid cache hook is used if the grid cache is enabled and a prior coarse run exists:
+# loading pre-computed cells avoids re-evaluating the coarse grid.
+# After completion the full AdaptiveMapResult is stored under "adaptive_map"; the coarse
+# BifurcationMapResult is also placed under "bifurcation_map" so downstream analyses
+# (tolerance/regime boundary) continue to operate on the uniform coarse grid honestly.
+function _run_adaptive_bifurcation_map(sys::DynamicalSystem,
+                                        system_key::AbstractString,
+                                        system_options::AbstractDict{<:AbstractString, <:Any},
+                                        import_source::AbstractDict{<:AbstractString, <:Any},
+                                        base_params::Vector{Float64},
+                                        run_config::Dict{String, Any},
+                                        coarse_cfg::BifurcationMapConfig,
+                                        a_index::Int,
+                                        a_linked::Vector{Int},
+                                        b_index::Int,
+                                        b_linked::Vector{Int},
+                                        map_initial_point;
+                                        log::Union{Nothing, Function}=nothing)
+    na = coarse_cfg.a_steps + 1
+    nb = coarse_cfg.b_steps + 1
+    raw_budget = get(run_config, "mapAdaptiveTotalBudget", nothing)
+    default_budget = max(4 * na * nb, 1024)
+    total_budget = if isnothing(raw_budget)
+        default_budget
+    else
+        v = _as_int(raw_budget, default_budget)
+        v < 1 ? default_budget : v
+    end
+    total_budget >= na * nb || error("mapAdaptiveTotalBudget ($(total_budget)) must be at least (A steps+1)×(B steps+1) = $(na * nb). Increase the budget or reduce the coarse grid.")
+    max_depth_raw = get(run_config, "mapAdaptiveMaxDepth", 4)
+    max_depth = something(_optional_nonnegative_int(max_depth_raw, "mapAdaptiveMaxDepth"), 4)
+    max_depth >= 0 || error("mapAdaptiveMaxDepth must be >= 0.")
+    raw_min_conf = get(run_config, "mapAdaptiveMinConfidence", nothing)
+    min_confidence = isnothing(raw_min_conf) ? 0.0 : _as_float(raw_min_conf, NaN)
+    isfinite(min_confidence) && 0.0 <= min_confidence <= 1.0 ||
+        error("mapAdaptiveMinConfidence must be a finite number in [0, 1].")
+    raw_conf_delta = get(run_config, "mapAdaptiveConfidenceDelta", nothing)
+    confidence_delta = isnothing(raw_conf_delta) ? 0.0 : _as_float(raw_conf_delta, NaN)
+    isfinite(confidence_delta) && 0.0 <= confidence_delta <= 1.0 ||
+        error("mapAdaptiveConfidenceDelta must be a finite number in [0, 1].")
+    adaptive_cfg = AdaptiveMapConfig(
+        total_budget=total_budget,
+        max_depth=max_depth,
+        refine_on_period_disagreement=true,
+        refine_on_status_disagreement=true,
+        min_confidence=min_confidence,
+        confidence_delta=confidence_delta
+    )
+    compute_backend = _workbench_compute_backend(run_config)
+    # Try to load coarse cells from the existing grid cache to skip re-evaluation of the coarse grid.
+    coarse_cells = nothing
+    grid_cache_enabled = false
+    cache_spec = nothing
+    coarse_cache_reused = 0
+    coarse_cache_source = nothing
+    cache_spec = _bifurcation_map_grid_cache_spec(
+        sys, system_key, system_options, import_source, base_params, coarse_cfg;
+        run_config=run_config,
+        initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+        solver=sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params) : nothing,
+        reltol=sys isa ContinuousODE ? _as_float(get(run_config, "reltol", 1e-8), 1e-8) : nothing,
+        abstol=sys isa ContinuousODE ? _as_float(get(run_config, "abstol", 1e-8), 1e-8) : nothing
+    )
+    grid_cache_enabled = _as_bool(get(cache_spec, "enabled", false), false)
+    if grid_cache_enabled
+        coarse_cells = MapCellGrid(na, nb; lyapunov=_map_lyapunov_enabled(coarse_cfg))
+        cached_entry = _select_grid_cache_entry(cache_spec; log=log)
+        if !isnothing(cached_entry)
+            ly = coarse_cells.lyapunov
+            coarse_cache_reused = _apply_grid_cache_entry!(
+                coarse_cells.periodicity,
+                coarse_cells.known,
+                cached_entry;
+                status_codes=coarse_cells.status_codes,
+                closure_errors=coarse_cells.closure_errors,
+                closure_candidate_periods=coarse_cells.closure_candidate_periods,
+                observed_points=coarse_cells.observed_points,
+                closure_confidence=coarse_cells.closure_confidence,
+                lyapunov_exponents=isnothing(ly) ? nothing : ly.exponents,
+                lyapunov_status_codes=isnothing(ly) ? nothing : ly.status_codes,
+                lyapunov_estimation_status_codes=isnothing(ly) ? nothing : ly.estimation_status_codes,
+                lyapunov_sample_counts=isnothing(ly) ? nothing : ly.sample_counts
+            )
+            coarse_cache_source = cached_entry["file"]
+        end
+    end
+    started_ns = time_ns()
+    if !isnothing(log)
+        divergence_cutoff = isfinite(coarse_cfg.divergence_cutoff) ? string(coarse_cfg.divergence_cutoff) : "disabled"
+        log("Adaptive 2D map started: axes=($(_axis_sweep_label(sys, a_index, a_linked)), $(_axis_sweep_label(sys, b_index, b_linked))), coarse_grid=$(na)x$(nb), max_period=$(coarse_cfg.max_period), total_budget=$(total_budget), max_depth=$(max_depth), min_confidence=$(min_confidence), confidence_delta=$(confidence_delta), divergence_cutoff=$(divergence_cutoff), coarse_cache_hit=$(!isnothing(coarse_cache_source))")
+    end
+    adaptive_result = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+        abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+        _adaptive_bifurcation_map(sys, coarse_cfg, adaptive_cfg;
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            cells=coarse_cells,
+            backend=compute_backend,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol
+        )
+    else
+        _adaptive_bifurcation_map(sys, coarse_cfg, adaptive_cfg;
+            initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point),
+            cells=coarse_cells,
+            backend=compute_backend
+        )
+    end
+    _check_workbench_abort()
+    coarse_cache_stored = nothing
+    coarse_cache_computed = na * nb - coarse_cache_reused
+    if grid_cache_enabled
+        coarse_cache_stored = cache_spec["targetFile"]
+        same_file = !isnothing(coarse_cache_source) &&
+            normpath(String(coarse_cache_source)) == normpath(String(coarse_cache_stored))
+        if coarse_cache_computed > 0 || !same_file || !isfile(String(coarse_cache_stored))
+            requested_grid = cache_spec["requestedGrid"]
+            a_vals, b_vals = _grid_cache_values(requested_grid)
+            ly = coarse_cells.lyapunov
+            _store_grid_cache(
+                coarse_cache_stored,
+                cache_spec["familyMetadata"],
+                requested_grid,
+                a_vals,
+                b_vals,
+                coarse_cells.periodicity,
+                coarse_cells.known;
+                status_codes=coarse_cells.status_codes,
+                closure_errors=coarse_cells.closure_errors,
+                closure_candidate_periods=coarse_cells.closure_candidate_periods,
+                observed_points=coarse_cells.observed_points,
+                closure_confidence=coarse_cells.closure_confidence,
+                lyapunov_exponents=isnothing(ly) ? nothing : ly.exponents,
+                lyapunov_status_codes=isnothing(ly) ? nothing : ly.status_codes,
+                lyapunov_estimation_status_codes=isnothing(ly) ? nothing : ly.estimation_status_codes,
+                lyapunov_sample_counts=isnothing(ly) ? nothing : ly.sample_counts
+            )
+        end
+    end
+    summary = _adaptive_map_summary(adaptive_result)
+    if !isnothing(log)
+        elapsed_ms = round((time_ns() - started_ns) / 1.0e6, digits=1)
+        log("Adaptive 2D map complete in $(elapsed_ms) ms: budget_used=$(summary.budget_used)/$(summary.total_budget), coarse=$(summary.coarse_evaluations), refinement=$(summary.refinement_evaluations), leaf_cells=$(summary.leaf_cell_count), segments=$(summary.boundary_segment_count), max_depth_reached=$(summary.max_depth_reached), budget_exhausted=$(summary.budget_exhausted), uninspected=$(summary.uninspected_cell_count)")
+    end
+    return Dict(
+        "adaptive_map" => adaptive_result,
+        "bifurcation_map" => adaptive_result.coarse_result,
+        "diagnostics" => Dict{String, Any}(
+            "adaptiveSummary" => Dict{String, Any}(
+                "budgetUsed"          => summary.budget_used,
+                "totalBudget"         => summary.total_budget,
+                "coarseEvaluations"   => summary.coarse_evaluations,
+                "refinementEvals"     => summary.refinement_evaluations,
+                "budgetExhausted"     => summary.budget_exhausted,
+                "uninspectedCells"    => summary.uninspected_cell_count,
+                "maxDepthReached"     => summary.max_depth_reached,
+                "maxDepthAllowed"     => summary.max_depth_allowed,
+                "flaggedCells"        => summary.flagged_cells,
+                "splitCells"          => summary.split_cells,
+                "leafCells"           => summary.leaf_cell_count,
+                "boundarySegments"    => summary.boundary_segment_count,
+                "resolvedSegments"    => summary.resolved_segments,
+                "ambiguousSegments"   => summary.ambiguous_segments,
+                "multiRegionSegments" => summary.multi_region_segments
+            ),
+            "coarseGridCache" => _grid_cache_diagnostics(
+                cache_spec;
+                source_file=coarse_cache_source,
+                stored_file=coarse_cache_stored,
+                reused_cells=coarse_cache_reused,
+                computed_cells=coarse_cache_computed
+            )
+        )
+    ), nothing
 end
 
 function _run_basins_analysis(sys::DiscreteMap, base_params::Vector{Float64}, run_config::Dict{String, Any};
@@ -2938,7 +3115,18 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         cache_result_file = _workbench_result_path(cache_key, analysis_type, system_key)
         cache_enabled = _as_bool(get(merged_run_config, "fileCache", true), true)
 
-        if cache_enabled && isfile(cache_result_file)
+        _prune_cache_write_registry()
+        pending_write = nothing
+        if cache_enabled
+            pending_write = _cache_write_status(cache_result_file)
+            if !isnothing(pending_write) && pending_write.status == :pending
+                log("Waiting for concurrent cache write to complete for '$(cache_result_file)'...")
+                pending_write = _wait_for_cache_write(cache_result_file)
+            end
+        end
+        cache_readable = isfile(cache_result_file) &&
+            (isnothing(pending_write) || pending_write.status == :complete)
+        if cache_enabled && cache_readable
             try
                 cached_session = _load_workbench_result(cache_result_file; log_file=log_file)
                 cached_session.cache_hit = true
@@ -3012,7 +3200,7 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         _check_workbench_abort()
         log("[PHASE] Finalising")
         runtime_ms = (time_ns() - started_ns) / 1.0e6
-        log("Analysis complete in $(round(runtime_ms, digits=2)) ms")
+        log("Numerics complete in $(round(runtime_ms, digits=2)) ms")
 
         session = WorkbenchSession(
             session_id,
@@ -3038,12 +3226,28 @@ function _run_workbench_analysis(payload::Dict{String, Any})
             Dict{String, Any}()
         )
         if cache_enabled
-            try
-                _write_workbench_result(session, cache_result_file)
-                log("Stored analysis result at '$(cache_result_file)'.")
-            catch err
-                bt = catch_backtrace()
-                log("WARNING: Failed to store analysis result at '$(cache_result_file)'. $(sprint(io -> showerror(io, err, bt)))")
+            cache_payload = _workbench_result_payload(session, cache_result_file)
+            write_gen = _register_cache_write(cache_result_file, session_id)
+            log("Background cache persistence started for '$(cache_result_file)'.")
+            let target = cache_result_file, lf = log_file, payload = cache_payload, gen = write_gen
+                Threads.@spawn begin
+                    local sz = nothing
+                    write_started_ns = time_ns()
+                    try
+                        sz = _write_workbench_result_payload_atomic(payload, target)
+                        lf_logger = isnothing(lf) ? nothing : _workbench_logger(lf)
+                        elapsed_ms = (time_ns() - write_started_ns) / 1.0e6
+                        isnothing(lf_logger) || lf_logger(
+                            "Cache persistence complete in $(round(elapsed_ms, digits=2)) ms: stored $(sz) bytes at '$(target)'.")
+                        _complete_cache_write(target, gen; file_size=sz)
+                    catch err
+                        bt = catch_backtrace()
+                        msg = sprint(io -> showerror(io, err, bt))
+                        lf_logger = isnothing(lf) ? nothing : _workbench_logger(lf)
+                        isnothing(lf_logger) || lf_logger("Cache persistence failed for '$(target)': $(msg)")
+                        _complete_cache_write(target, gen; error_msg=msg)
+                    end
+                end
             end
         end
         return session

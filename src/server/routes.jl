@@ -132,6 +132,77 @@ function _api_handler(req::HTTP.Request)
             session = _session_from_path(parts)
             query = HTTP.queryparams(HTTP.URIs.URI(req.target))
             return _api_response(Dict("view" => _regime_boundary_route_payload(session, query)))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "cache-status"
+            session = _session_from_path(parts)
+            rf = session.result_file
+            entry = isnothing(rf) ? nothing : _reported_cache_write_status(rf)
+            status_str = if !isnothing(entry)
+                String(entry.status)
+            elseif isnothing(rf)
+                "none"
+            elseif isfile(rf)
+                "complete"
+            else
+                "failed"
+            end
+            return _api_response(Dict(
+                "status" => status_str,
+                "error" => isnothing(entry) && status_str == "failed" ?
+                    "Cache artifact is unavailable." :
+                    (isnothing(entry) ? nothing : entry.error_message),
+                "fileSize" => isnothing(entry) ?
+                    (!isnothing(rf) && isfile(rf) ? filesize(rf) : nothing) :
+                    entry.file_size,
+                "durationMs" => isnothing(entry) || isnothing(entry.completed_at) ?
+                    nothing :
+                    (entry.completed_at - entry.queued_at) * 1000,
+                "resultFile" => rf
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "adaptive-view"
+            session = _session_from_path(parts)
+            session.analysis_type == "bifurcation_map" || error("adaptive-view is only available for bifurcation_map sessions.")
+            haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult ||
+                error("adaptive-view requires an adaptive session (mapSamplingMode: adaptive).")
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            raw_limit = get(query, "boundaryLimit", nothing)
+            n_total = length(session.data["adaptive_map"].boundary_segments)
+            boundary_limit = if isnothing(raw_limit) || isempty(raw_limit)
+                _ADAPTIVE_BOUNDARY_CAP
+            else
+                parsed = tryparse(Int, String(raw_limit))
+                isnothing(parsed) && error("boundaryLimit must be a positive integer.")
+                parsed < 1 && error("boundaryLimit must be >= 1.")
+                min(max(1, parsed), n_total)
+            end
+            return _api_response(Dict(
+                "plot" => _adaptive_heatmap_plot_payload(session; boundary_limit=boundary_limit)
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "export-plot"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            format = lowercase(_as_string(get(query, "format", "png"), "png"))
+            format in ("png", "svg", "csv") || throw(ArgumentError(
+                "Export plot format must be png, svg, or csv."))
+            function export_dimension(name::String, default::Int)
+                raw = get(query, name, nothing)
+                isnothing(raw) && return default
+                value = tryparse(Int, String(raw))
+                isnothing(value) && throw(ArgumentError("$name must be a whole number."))
+                200 <= value <= 8000 || throw(ArgumentError("$name must be in 200:8000."))
+                return value
+            end
+            width = export_dimension("width", 1600)
+            height = export_dimension("height", 1000)
+            boundary_limit = format == "svg" ? _ADAPTIVE_BOUNDARY_CAP : typemax(Int)
+            return _api_response(Dict(
+                "plot" => _plot_payload(
+                    session;
+                    for_export=true,
+                    boundary_limit=boundary_limit,
+                    export_width=width,
+                    export_height=height,
+                )
+            ))
         elseif req.method == "GET" && length(parts) == 3 && parts[1] == "api" && parts[2] == "runs"
             session = _session_from_path(parts)
             return _api_response(Dict("session" => _session_payload(session)))

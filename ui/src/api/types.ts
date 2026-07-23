@@ -87,6 +87,21 @@ export interface RunRequest {
   runConfig: Record<string, unknown>
 }
 
+export interface CacheWriteStatusPayload {
+  status: 'none' | 'pending' | 'complete' | 'failed'
+  error?: string | null
+  fileSize?: number | null
+  durationMs?: number | null
+}
+
+export interface AdaptiveViewPayload {
+  plot: import('../plot/types').AdaptiveHeatmapPlotSpec
+}
+
+export interface ExportPlotPayload {
+  plot: import('../plot/types').PlotSpec
+}
+
 /** Subset of `_session_payload` (src/server/refinement.jl) the UI consumes so
  * far; the full plot payload is typed with the plot-rendering phase. */
 export interface SessionPayload {
@@ -97,6 +112,7 @@ export interface SessionPayload {
   paramNames?: string[]
   analysisRuntimeMs?: number
   cacheHit?: boolean
+  cacheWriteStatus?: CacheWriteStatusPayload | null
   historyLength?: number
   history?: Record<string, unknown>[]
   supportsRefinement?: boolean

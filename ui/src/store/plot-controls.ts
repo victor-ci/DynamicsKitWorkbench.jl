@@ -87,6 +87,10 @@ export interface PlotControlsState {
   bruteForceOpacity: number
   /** Viewport-LOD detail target for dense brute-force clouds. */
   cloudLodTarget: number
+  /** Adaptive heatmap view controls. */
+  showAdaptiveBoundarySegments: boolean
+  /** Max boundary segments to render. Default 20 000; values ≥ originalCount return every segment. */
+  adaptiveBoundaryLimit: number
 }
 
 interface PlotControlsStore extends PlotControlsState {
@@ -141,6 +145,8 @@ const DEFAULTS: PlotControlsState = {
   lineWidth: 2.1,
   bruteForceOpacity: 0.35,
   cloudLodTarget: 50_000,
+  showAdaptiveBoundarySegments: true,
+  adaptiveBoundaryLimit: 20_000,
 }
 
 export const usePlotControlsStore = create<PlotControlsStore>((set) => ({

@@ -357,23 +357,279 @@ function _map_lyapunov_plot_summary(lyapunov_diag)
     return summary
 end
 
-function _map_adaptive_plot_summary(adaptive_diag)
-    adaptive_diag isa AbstractDict || return nothing
-    _as_bool(get(adaptive_diag, "enabled", false), false) || return nothing
-    return Dict{String, Any}(
-        "enabled" => true,
-        "maxDepth" => _as_int(get(adaptive_diag, "maxDepth", 0), 0),
-        "budget" => _as_int(get(adaptive_diag, "budget", 0), 0),
-        "requestedBudget" => get(adaptive_diag, "requestedBudget", nothing),
-        "automaticBudget" => _as_bool(get(adaptive_diag, "automaticBudget", false), false),
-        "baseCellCount" => _as_int(get(adaptive_diag, "baseCellCount", 0), 0),
-        "flaggedBaseCells" => _as_int(get(adaptive_diag, "flaggedBaseCells", 0), 0),
-        "refinedCellCount" => _as_int(get(adaptive_diag, "refinedCellCount", 0), 0),
-        "sampleCount" => _as_int(get(adaptive_diag, "sampleCount", 0), 0),
-        "budgetExhausted" => _as_bool(get(adaptive_diag, "budgetExhausted", false), false),
-        "points" => _plain(get(adaptive_diag, "points", Any[])),
-        "cells" => _plain(get(adaptive_diag, "cells", Any[]))
+function _map_adaptive_summary_payload(summary_diag::AbstractDict)
+    # Converts the adaptiveSummary dict from _run_adaptive_bifurcation_map diagnostics
+    # into a concise status-strip-friendly form.
+    Dict{String, Any}(
+        "budgetUsed"       => _as_int(get(summary_diag, "budgetUsed", 0), 0),
+        "totalBudget"      => _as_int(get(summary_diag, "totalBudget", 0), 0),
+        "coarseEvals"      => _as_int(get(summary_diag, "coarseEvaluations", 0), 0),
+        "refinementEvals"  => _as_int(get(summary_diag, "refinementEvals", 0), 0),
+        "budgetExhausted"  => _as_bool(get(summary_diag, "budgetExhausted", false), false),
+        "uninspectedCells" => _as_int(get(summary_diag, "uninspectedCells", 0), 0),
+        "maxDepthReached"  => _as_int(get(summary_diag, "maxDepthReached", 0), 0),
+        "maxDepthAllowed"  => _as_int(get(summary_diag, "maxDepthAllowed", 0), 0),
+        "leafCells"        => _as_int(get(summary_diag, "leafCells", 0), 0),
+        "boundarySegments" => _as_int(get(summary_diag, "boundarySegments", 0), 0)
     )
+end
+
+const _ADAPTIVE_RASTER_MAX_DIM = 1024
+const _ADAPTIVE_RASTER_MIN_DIM = 32
+const _ADAPTIVE_BOUNDARY_CAP = 20_000
+
+function _leaf_classification(cell::AdaptiveMapLeafCell, samples::AbstractVector)::Tuple{Int, Int}
+    if cell.si_center > 0
+        s = samples[cell.si_center]
+        return (s.status_code, s.period)
+    end
+    corners = (samples[cell.si_sw], samples[cell.si_se], samples[cell.si_nw], samples[cell.si_ne])
+    counts = Dict{Tuple{Int, Int}, Int}()
+    for s in corners
+        key = (s.status_code, s.period)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    max_count = maximum(values(counts))
+    winners = sort!([key for (key, count) in counts if count == max_count])
+    return length(winners) == 1 ? only(winners) : (0, 0)
+end
+
+function _adaptive_category_label(sc::Int, period::Int)::String
+    if sc == 1 && period > 0
+        return "Period $(period)"
+    elseif sc == 0
+        return "Unknown / unresolved"
+    elseif sc == 2
+        return "Aperiodic / high-period"
+    elseif sc == 3
+        return "Diverged"
+    elseif sc == 4
+        return "Insufficient crossings"
+    elseif sc == 5
+        return "Integration failed"
+    elseif sc == 6
+        return "Invalid state"
+    else
+        return replace(_map_status_label(sc), '_' => ' ')
+    end
+end
+
+function _adaptive_status_category(sc::Int, period::Int)::String
+    if sc == 1 && period > 0
+        return "periodic"
+    elseif sc == 0
+        return "unknown"
+    elseif sc == 2
+        return "aperiodic"
+    elseif sc == 3
+        return "diverged"
+    elseif sc == 4
+        return "insufficient_crossings"
+    elseif sc == 5
+        return "integration_failed"
+    elseif sc == 6
+        return "invalid_state"
+    else
+        return "unknown"
+    end
+end
+
+function _build_category_table(classifications::AbstractVector{Tuple{Int, Int}})
+    unique_keys = sort!(unique(classifications))
+    table = Dict{Tuple{Int, Int}, Int}()
+    rows = Dict{String, Any}[]
+    if (0, 0) in unique_keys
+        table[(0, 0)] = 0
+        push!(rows, Dict{String, Any}(
+            "code" => 0,
+            "statusCode" => 0,
+            "period" => 0,
+            "label" => "Unknown / unresolved",
+            "statusCategory" => "unknown",
+        ))
+    end
+    code = 1
+    for (sc, period) in unique_keys
+        sc == 0 && period == 0 && continue
+        table[(sc, period)] = code
+        push!(rows, Dict{String, Any}(
+            "code" => code,
+            "statusCode" => sc,
+            "period" => period,
+            "label" => _adaptive_category_label(sc, period),
+            "statusCategory" => _adaptive_status_category(sc, period),
+        ))
+        code += 1
+    end
+    return table, rows
+end
+
+function _adaptive_raster_pixel_range(lo::Int, hi::Int, lattice_extent::Int, pixels::Int)
+    first_pixel = clamp(ceil(Int, lo * pixels / lattice_extent + 0.5), 1, pixels)
+    last_pixel = clamp(ceil(Int, hi * pixels / lattice_extent + 0.5) - 1, 0, pixels)
+    return first_pixel:last_pixel
+end
+
+function _adaptive_raster_payload(result::AdaptiveMapResult;
+                                  max_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                                  max_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    isempty(result.leaf_cells) && throw(ArgumentError(
+        "adaptive map result has no leaf cells to render"))
+    lat_w = maximum(cell.ia1 for cell in result.leaf_cells)
+    lat_h = maximum(cell.ib1 for cell in result.leaf_cells)
+    lat_w > 0 && lat_h > 0 || throw(ArgumentError(
+        "adaptive map result has invalid leaf-cell lattice dimensions"))
+
+    max_width >= _ADAPTIVE_RASTER_MIN_DIM || throw(ArgumentError(
+        "Adaptive raster width must be at least $(_ADAPTIVE_RASTER_MIN_DIM)."))
+    max_height >= _ADAPTIVE_RASTER_MIN_DIM || throw(ArgumentError(
+        "Adaptive raster height must be at least $(_ADAPTIVE_RASTER_MIN_DIM)."))
+    rw = clamp(lat_w, _ADAPTIVE_RASTER_MIN_DIM, max_width)
+    rh = clamp(lat_h, _ADAPTIVE_RASTER_MIN_DIM, max_height)
+    aggregated = rw < lat_w || rh < lat_h
+
+    n_cells = length(result.leaf_cells)
+    cell_class = Vector{Tuple{Int, Int}}(undef, n_cells)
+    for (i, cell) in enumerate(result.leaf_cells)
+        cell_class[i] = _leaf_classification(cell, result.samples)
+    end
+
+    cat_table, cat_rows = _build_category_table(cell_class)
+    z = zeros(Int, rh, rw)
+    for (cidx, cell) in enumerate(result.leaf_cells)
+        px = _adaptive_raster_pixel_range(cell.ia0, cell.ia1, lat_w, rw)
+        py = _adaptive_raster_pixel_range(cell.ib0, cell.ib1, lat_h, rh)
+        isempty(px) || isempty(py) || (z[py, px] .= get(cat_table, cell_class[cidx], 0))
+    end
+
+    coarse = result.coarse_result
+    a_min, a_max = coarse.a_grid[1], coarse.a_grid[end]
+    b_min, b_max = coarse.b_grid[1], coarse.b_grid[end]
+    x_coords = [a_min + (px - 0.5) * (a_max - a_min) / rw for px in 1:rw]
+    y_coords = [b_min + (py - 0.5) * (b_max - b_min) / rh for py in 1:rh]
+
+    return Dict{String, Any}(
+        "z" => _matrix_row_payload(z),
+        "x" => x_coords,
+        "y" => y_coords,
+        "categoryTable" => cat_rows,
+        "lodMeta" => Dict{String, Any}(
+            "rasterW" => rw,
+            "rasterH" => rh,
+            "originalLeafCount" => n_cells,
+            "maxDepthReached" => result.max_depth_reached,
+            "maxDepthAllowed" => result.max_depth_allowed,
+            "latticeW" => lat_w,
+            "latticeH" => lat_h,
+            "aggregated" => aggregated,
+            "storedResultStatus" => "complete",
+        ),
+    )
+end
+
+function _adaptive_boundary_sample(segments::AbstractVector, requested_limit::Int=_ADAPTIVE_BOUNDARY_CAP)
+    n = length(segments)
+    n == 0 && return (Int[], String[])
+    # Clamp requested_limit: values >= full count return every segment exactly.
+    limit = requested_limit >= n ? n : max(1, requested_limit)
+    group_keys = Dict{Tuple{Tuple{Int, Int}, Tuple{Int, Int}, Symbol}, Vector{Int}}()
+    for (i, seg) in enumerate(segments)
+        gk = (seg.key_a, seg.key_b, seg.ambiguity)
+        push!(get!(group_keys, gk, Int[]), i)
+    end
+    n <= limit && return (collect(1:n), String[])
+
+    selected = Int[]
+    for idxs in values(group_keys)
+        push!(selected, idxs[1])
+    end
+    remaining = limit - length(selected)
+    if remaining > 0
+        ordered_groups = sort!(collect(values(group_keys)); by=first)
+        for idxs in ordered_groups
+            length(idxs) <= 1 && continue
+            extra = min(length(idxs) - 1, max(1, round(Int, remaining * (length(idxs) - 1) / max(n - length(group_keys), 1))))
+            if extra > 0
+                step = max(1, fld(length(idxs) - 1, extra))
+                count = 0
+                for j in 2:step:length(idxs)
+                    push!(selected, idxs[j])
+                    count += 1
+                    (count >= extra || length(selected) >= limit) && break
+                end
+            end
+            length(selected) >= limit && break
+        end
+    end
+    sort!(unique!(selected))
+    if length(selected) > limit
+        resize!(selected, limit)
+    end
+    return (selected, String[])
+end
+
+function _adaptive_heatmap_plot_payload(session::WorkbenchSession;
+                                         boundary_limit::Int=_ADAPTIVE_BOUNDARY_CAP,
+                                         raster_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                                         raster_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    result = session.data["adaptive_map"]::AdaptiveMapResult
+    coarse = result.coarse_result
+    raster = _adaptive_raster_payload(
+        result; max_width=raster_width, max_height=raster_height)
+
+    segs = result.boundary_segments
+    sampled_indices, _ = _adaptive_boundary_sample(segs, boundary_limit)
+    n_rendered = length(sampled_indices)
+    n_original = length(segs)
+    seg_a = Vector{Union{Float64, Nothing}}(undef, n_rendered * 3)
+    seg_b = Vector{Union{Float64, Nothing}}(undef, n_rendered * 3)
+    seg_ambiguity = Vector{String}(undef, n_rendered)
+    seg_ka_code = Vector{Int}(undef, n_rendered)
+    seg_ka_period = Vector{Int}(undef, n_rendered)
+    seg_kb_code = Vector{Int}(undef, n_rendered)
+    seg_kb_period = Vector{Int}(undef, n_rendered)
+    for (out_i, seg_i) in enumerate(sampled_indices)
+        seg = segs[seg_i]
+        base_i = (out_i - 1) * 3 + 1
+        seg_a[base_i] = seg.a0
+        seg_a[base_i + 1] = seg.a1
+        seg_a[base_i + 2] = nothing
+        seg_b[base_i] = seg.b0
+        seg_b[base_i + 1] = seg.b1
+        seg_b[base_i + 2] = nothing
+        seg_ambiguity[out_i] = String(seg.ambiguity)
+        seg_ka_code[out_i] = seg.key_a[1]
+        seg_ka_period[out_i] = seg.key_a[2]
+        seg_kb_code[out_i] = seg.key_b[1]
+        seg_kb_period[out_i] = seg.key_b[2]
+    end
+
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    adaptive_diag = diagnostics isa AbstractDict ? get(diagnostics, "adaptiveSummary", nothing) : nothing
+    summary_payload = adaptive_diag isa AbstractDict ? _map_adaptive_summary_payload(adaptive_diag) : Dict{String, Any}()
+
+    payload = Dict{String, Any}(
+        "kind" => "adaptiveHeatmap",
+        "layout" => _plot_layout_payload(session),
+        "maxPeriod" => coarse.max_period,
+        "computeBackend" => String(result.compute_backend),
+        "statusLabels" => Dict(string(code) => _map_status_label(code) for code in 0:6),
+        "boundarySegments" => Dict{String, Any}(
+            "a" => seg_a,
+            "b" => seg_b,
+            "ambiguity" => seg_ambiguity,
+            "kaCode" => seg_ka_code,
+            "kaPeriod" => seg_ka_period,
+            "kbCode" => seg_kb_code,
+            "kbPeriod" => seg_kb_period,
+            "renderedCount" => n_rendered,
+            "originalCount" => n_original,
+            "capApplied" => n_rendered < n_original,
+        ),
+        "raster" => raster,
+        "summary" => summary_payload,
+    )
+    return payload
 end
 
 function _point_data_payload(params::AbstractVector{<:Real}, points::AbstractMatrix{<:Real})
@@ -1055,7 +1311,10 @@ end
 _snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot) =
     _compute_snapshot_branch_metadata(session, snapshot)
 
-function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::AbstractDict=Dict{String, Dict{String, Any}}())
+function _snapshot_trace_payload(session::WorkbenchSession,
+                                 snapshot::WorkbenchSnapshot,
+                                 family_metadata::AbstractDict=Dict{String, Dict{String, Any}}();
+                                 for_export::Bool=false)
     period_counters = Dict{Int, Int}()
     payload = Dict{String, Any}[]
     trace_columns = Dict{String, Any}()
@@ -1066,7 +1325,7 @@ function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchS
     # fragmented into a noisy scatter.
     gap_threshold = cont_config isa ContinuationConfig ?
         max(4.0 * abs(cont_config.dsmax), 8.0 * abs(cont_config.ds)) : Inf
-    max_trace_points = _session_plot_max_trace_points(session)
+    max_trace_points = for_export ? 0 : _session_plot_max_trace_points(session)
 
     for entry in snapshot.branches
         br = entry.branch
@@ -1386,10 +1645,14 @@ function _append_border_collision_points!(points::Vector{Dict{String, Any}}, ses
     return points
 end
 
-function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::Union{Nothing, AbstractDict}=nothing)
+function _snapshot_payload(session::WorkbenchSession,
+                           snapshot::WorkbenchSnapshot,
+                           family_metadata::Union{Nothing, AbstractDict}=nothing;
+                           for_export::Bool=false)
     state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
     family_metadata = isnothing(family_metadata) ? _snapshot_cached_branch_metadata(session, snapshot) : family_metadata
-    traces, trace_columns = _snapshot_trace_payload(session, snapshot, family_metadata)
+    traces, trace_columns = _snapshot_trace_payload(
+        session, snapshot, family_metadata; for_export=for_export)
     family_props = isempty(family_metadata) ? String[] : String["familyId", "familyIndex", "familyLabel", "familyConfidence"]
     if any(metadata -> haskey(metadata, "basinId"), values(family_metadata))
         append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
@@ -1888,6 +2151,7 @@ function _atlas_plot_payload(
     result::AtlasResult,
     snapshot::Union{Nothing, WorkbenchSnapshot};
     title::AbstractString="$(session.system_label) — Branch atlas",
+    for_export::Bool=false,
 )
     bf = result.brute_force
     brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
@@ -1905,7 +2169,8 @@ function _atlas_plot_payload(
             "availableProperties" => brute_force_properties,
             "stateLabels" => _state_axis_labels(size(bf.points, 2)),
         ),
-        "currentSnapshot" => isnothing(snapshot) ? nothing : _snapshot_payload(session, snapshot),
+        "currentSnapshot" => isnothing(snapshot) ? nothing :
+            _snapshot_payload(session, snapshot; for_export=for_export),
         "previewSnapshot" => nothing,
         "atlas" => Dict(
             "windows" => [_atlas_window_payload(window) for window in result.windows],
@@ -2206,16 +2471,25 @@ end
 function _plot_payload(session::WorkbenchSession;
                        omit_current_snapshot::Bool=false,
                        current_family_metadata::Union{Nothing, AbstractDict}=nothing,
-                       preview_family_metadata::Union{Nothing, AbstractDict}=nothing)
+                       preview_family_metadata::Union{Nothing, AbstractDict}=nothing,
+                       for_export::Bool=false,
+                       boundary_limit::Int=_ADAPTIVE_BOUNDARY_CAP,
+                       export_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                       export_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
     current_payload = isnothing(session.current_snapshot) ? nothing :
         (omit_current_snapshot ? _omitted_snapshot_payload(session.current_snapshot)
-                               : _snapshot_payload(session, session.current_snapshot, current_family_metadata))
+                               : _snapshot_payload(
+                                   session, session.current_snapshot, current_family_metadata;
+                                   for_export=for_export))
     preview_payload = isnothing(session.preview_snapshot) ? nothing :
-        _snapshot_payload(session, session.preview_snapshot, preview_family_metadata)
+        _snapshot_payload(
+            session, session.preview_snapshot, preview_family_metadata;
+            for_export=for_export)
     analysis_type = session.analysis_type
     if analysis_type == "atlas"
         result = session.data["atlas_result"]
-        payload = _atlas_plot_payload(session, result, session.current_snapshot)
+        payload = _atlas_plot_payload(
+            session, result, session.current_snapshot; for_export=for_export)
         payload["currentSnapshot"] = current_payload
         payload["previewSnapshot"] = preview_payload
         return payload
@@ -2273,9 +2547,9 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic",
+            "zeroLabel" => "Unresolved / high-period",
             "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))],
             "codim2SpecialPoints" => _codim2_special_points_payload(
                 get(session.data, "codim2_special_points", Vector{Codim2SpecialPoint}[])),
@@ -2383,12 +2657,21 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.x_grid),
             "y" => copy(result.y_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic",
+            "zeroLabel" => "Unresolved / high-period",
             "computeBackend" => String(result.compute_backend)
         )
     elseif analysis_type == "bifurcation_map"
+        # Adaptive mode: emit adaptiveHeatmap payload when the session holds an AdaptiveMapResult.
+        if haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult
+            return _adaptive_heatmap_plot_payload(
+                session;
+                boundary_limit=boundary_limit,
+                raster_width=for_export ? export_width : _ADAPTIVE_RASTER_MAX_DIM,
+                raster_height=for_export ? export_height : _ADAPTIVE_RASTER_MAX_DIM,
+            )
+        end
         result = session.data["bifurcation_map"]
         payload = Dict(
             "kind" => "heatmap",
@@ -2396,9 +2679,9 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic",
+            "zeroLabel" => "Unresolved / high-period",
             "computeBackend" => String(result.compute_backend)
         )
         if !isnothing(result.lyapunov)
@@ -2415,8 +2698,6 @@ function _plot_payload(session::WorkbenchSession;
         isnothing(status_summary) || (payload["classificationStatus"] = status_summary)
         lyapunov_summary = _map_lyapunov_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "lyapunov", nothing) : nothing)
         isnothing(lyapunov_summary) || (payload["lyapunovDiagnostics"] = lyapunov_summary)
-        adaptive_summary = _map_adaptive_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "adaptiveRefinement", nothing) : nothing)
-        isnothing(adaptive_summary) || (payload["adaptiveRefinement"] = adaptive_summary)
         return payload
     end
 

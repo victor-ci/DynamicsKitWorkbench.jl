@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { figureToCsv } from '../export-figure';
+import { exportCloudCap, figureToCsv, serverRenderEligible, SVG_CLOUD_CAP } from '../export-figure';
 
 describe('figureToCsv', () => {
+  it('keeps PNG uncapped while bounding SVG vector clouds', () => {
+    expect(exportCloudCap('png')).toBe(Number.MAX_SAFE_INTEGER);
+    expect(exportCloudCap('svg')).toBe(SVG_CLOUD_CAP);
+  });
+
+  it('offers server PNG rendering for adaptive maps but never for SVG', () => {
+    const session = { plot: { kind: 'adaptiveHeatmap' } } as never;
+    expect(serverRenderEligible(session, 'png')).toBe(true);
+    expect(serverRenderEligible(session, 'svg')).toBe(false);
+  });
+
   it('emits per-point property columns when branch traces carry metadata', () => {
     const csv = figureToCsv([
       {

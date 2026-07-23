@@ -1215,6 +1215,14 @@ end
         @test maximum(getproperty.(dense_points, :x1)) in dense_selected_x1
         @test minimum(getproperty.(dense_points, :x1)) in dense_selected_x1
 
+        export_plot = DynamicsKitWorkbench._plot_payload(dense_session; for_export=true)
+        export_snapshot = export_plot["currentSnapshot"]
+        export_trace = only(export_snapshot["traces"])
+        export_columns = export_snapshot["traceColumns"][export_trace["columnRef"]]
+        @test export_trace["decimated"] == false
+        @test export_trace["pointCount"] == export_trace["originalPointCount"]
+        @test length(export_columns["param"]) == length(dense_points)
+
         legacy_branch_json = JSON3.write(Dict(
             "period" => dense_branch.period,
             "systemName" => dense_branch.system_name,

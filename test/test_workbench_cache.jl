@@ -2,6 +2,7 @@ using JSON3
 
 with_temp_workbench_dirs() do _paths
 @testset "Workbench cache and API helpers" begin
+    wait_for_cache_write(session; timeout_s=30.0) = isnothing(session.result_file) ? nothing : DynamicsKitWorkbench._wait_for_cache_write(session.result_file; timeout_s=timeout_s)
     @testset "Heatmap result grids preserve matrix shape through serialization" begin
         basins = BasinsResult(
             [0.0, 0.5],
@@ -85,6 +86,7 @@ with_temp_workbench_dirs() do _paths
             )
         )
         session = DynamicsKitWorkbench._run_workbench_analysis(payload_input)
+        cache_entry = wait_for_cache_write(session)
 
         payload = DynamicsKitWorkbench._session_payload(session)
         @test haskey(payload, "analysisRuntimeMs")
@@ -96,11 +98,15 @@ with_temp_workbench_dirs() do _paths
         @test !isnothing(session.log_file)
         @test isfile(session.log_file)
         @test !isnothing(session.result_file)
+        @test !isnothing(cache_entry)
+        @test cache_entry.status == :complete
         @test isfile(session.result_file)
         @test session.cache_hit == false
         @test payload["logFile"] == session.log_file
         @test payload["resultFile"] == session.result_file
         @test payload["cacheHit"] == false
+        @test haskey(payload, "cacheWriteStatus")
+        @test payload["cacheWriteStatus"]["status"] == "complete"
         @test payload["cacheKey"] == session.cache_key
 
         session.ui_state = Dict{String, Any}(
@@ -1281,82 +1287,6 @@ with_temp_workbench_dirs() do _paths
         @test DynamicsKitWorkbench._bifurcation_map_grid_cache_disabled_reason(no_switch, cfg, run_config) === nothing
     end
 
-    @testset "Workbench 2D map adaptive refinement payload" begin
-        boundary_map = DiscreteMap(
-            (x, p) -> p[1] < 0.5 ? SVector(0.0) : (x[1] < 0.0 ? SVector(0.5) : SVector(-0.5)),
-            1,
-            [:a, :b],
-            "Workbench adaptive boundary map"
-        )
-        cfg = BifurcationMapConfig(
-            a_min=0.0, a_max=1.0, a_steps=2,
-            b_min=0.0, b_max=1.0, b_steps=1,
-            a_index=1,
-            b_index=2,
-            max_period=2,
-            precision=1e-10,
-            iterations=6,
-            base_params=[0.0, 0.0],
-            adaptive_refinement_enabled=true,
-            adaptive_refinement_budget=16,
-            adaptive_refinement_max_depth=1
-        )
-        cache_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(
-            boundary_map,
-            "workbench-adaptive-boundary-map-$(time_ns())",
-            Dict{String, Any}(),
-            Dict{String, Any}(),
-            cfg.base_params,
-            cfg;
-            run_config=Dict{String, Any}(
-                "fileCache" => false,
-                "mapGridCache" => true,
-                "mapAdaptiveRefinement" => true,
-                "mapAdaptiveBudget" => 16,
-                "mapAdaptiveMaxDepth" => 1
-            ),
-            initial_point=[1.0]
-        )
-        result, diagnostics = DynamicsKitWorkbench._grid_cached_bifurcation_map(boundary_map, cfg, cache_spec; initial_point=[1.0])
-        adaptive = diagnostics["adaptiveRefinement"]
-
-        @test adaptive["enabled"] == true
-        @test adaptive["flaggedBaseCells"] > 0
-        @test adaptive["sampleCount"] > 0
-        @test length(adaptive["points"]) == adaptive["sampleCount"]
-
-        session = DynamicsKitWorkbench.WorkbenchSession(
-            "workbench-adaptive-map-test",
-            "bifurcation_map",
-            "workbench-adaptive-boundary-map",
-            boundary_map.name,
-            boundary_map,
-            Dict{String, Any}(),
-            Dict{String, Any}(),
-            cfg.base_params,
-            Dict{String, Any}("mapAdaptiveRefinement" => true),
-            Dict{String, Any}(
-                "bifurcation_map" => result,
-                "diagnostics" => Dict{String, Any}("gridCache" => diagnostics, "adaptiveRefinement" => adaptive)
-            ),
-            DynamicsKitWorkbench.WorkbenchSnapshot[],
-            nothing,
-            nothing,
-            nothing,
-            0.0,
-            0.0,
-            nothing,
-            nothing,
-            nothing,
-            false,
-            Dict{String, Any}()
-        )
-        plot = DynamicsKitWorkbench._plot_payload(session)
-        @test haskey(plot, "adaptiveRefinement")
-        @test plot["adaptiveRefinement"]["sampleCount"] == adaptive["sampleCount"]
-        @test length(plot["adaptiveRefinement"]["points"]) == adaptive["sampleCount"]
-    end
-
     @testset "Workbench API response sanitizes non-finite map diagnostics" begin
         sys = henon_map()
         result = BifurcationMapResult(
@@ -1392,34 +1322,6 @@ with_temp_workbench_dirs() do _paths
                             "closureConfidence" => [1.0 0.0; 0.5 0.75],
                             "minClosureError" => 0.0,
                             "maxClosureError" => 2.0
-                        ),
-                        "adaptiveRefinement" => Dict{String, Any}(
-                            "enabled" => true,
-                            "maxDepth" => 1,
-                            "budget" => 8,
-                            "requestedBudget" => nothing,
-                            "automaticBudget" => true,
-                            "baseCellCount" => 1,
-                            "flaggedBaseCells" => 1,
-                            "refinedCellCount" => 1,
-                            "sampleCount" => 1,
-                            "budgetExhausted" => false,
-                            "points" => Any[
-                                Dict{String, Any}(
-                                    "a" => 0.5,
-                                    "b" => 0.5,
-                                    "period" => 0,
-                                    "statusCode" => 0,
-                                    "status" => "chaotic",
-                                    "closureError" => Inf,
-                                    "closureCandidatePeriod" => 0,
-                                    "observedPoints" => 0,
-                                    "closureConfidence" => 0.0,
-                                    "depth" => 1,
-                                    "source" => "adaptive_refinement"
-                                )
-                            ],
-                            "cells" => Any[]
                         )
                     )
                 )
@@ -1442,8 +1344,6 @@ with_temp_workbench_dirs() do _paths
 
         @test response.status == 200
         @test isnothing(body["session"]["diagnostics"]["gridCache"]["status"]["closureErrors"][1][1])
-        @test isnothing(body["session"]["diagnostics"]["gridCache"]["adaptiveRefinement"]["points"][1]["closureError"])
-        @test isnothing(body["session"]["plot"]["adaptiveRefinement"]["points"][1]["closureError"])
     end
 
     @testset "2D map neighbor-seed mode bypasses grid cache" begin
@@ -1919,62 +1819,6 @@ with_temp_workbench_dirs() do _paths
         @test fresh_diag["disabledReason"] == "fileCache=false"
     end
 
-    @testset "Continuous 2D map skips classification diagnostics without adaptive refinement" begin
-        function gated_radial_oscillator()
-            f! = function(du, u, p, t)
-                μ, ω = p[1], p[2]
-                r2 = u[1]^2 + u[2]^2
-                du[1] = μ * u[1] - ω * u[2] - u[1] * r2
-                du[2] = ω * u[1] + μ * u[2] - u[2] * r2
-                return nothing
-            end
-            section = PoincareSection(
-                (u, t, integrator) -> u[2];
-                direction=:up,
-                projection=[1],
-                template=[0.0, 0.0]
-            )
-            ContinuousODE(
-                f!, 2, section, [:μ, :ω], "Gated radial oscillator";
-                tspan_hint=8.0,
-                default_initial_state=[1.0, 0.1],
-                default_params=[0.25, 1.0]
-            )
-        end
-
-        sys = gated_radial_oscillator()
-        base_params = copy(sys.default_params)
-        make_cfg(adaptive) = BifurcationMapConfig(
-            a_min=0.22, a_max=0.28, a_steps=2,
-            b_min=0.9, b_max=1.1, b_steps=2,
-            a_index=1, b_index=2,
-            max_period=1, precision=1e-3, iterations=8,
-            base_params=copy(base_params),
-            adaptive_refinement_enabled=adaptive
-        )
-        solver = DynamicsKitWorkbench.Tsit5()
-        lean_cfg = make_cfg(false)
-        rich_cfg = make_cfg(true)
-        run_config = Dict("fileCache" => false, "mapGridCache" => false)
-        lean_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "gated-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, lean_cfg; run_config=run_config, initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
-        rich_spec = DynamicsKitWorkbench._bifurcation_map_grid_cache_spec(sys, "gated-radial", Dict{String, Any}(), Dict{String, Any}(), base_params, rich_cfg; run_config=run_config, initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
-
-        lean_result, lean_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, lean_cfg, lean_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
-        rich_result, rich_diag = DynamicsKitWorkbench._grid_cached_bifurcation_map(sys, rich_cfg, rich_spec; initial_point=copy(sys.default_initial_state), solver=solver, reltol=1e-6, abstol=1e-6)
-
-        # Adaptive off: per-cell classification + crossing diagnostics are not collected.
-        @test !haskey(lean_diag, "status")
-        @test !haskey(lean_diag, "crossing")
-        # Adaptive on (their sole consumer): the diagnostics are still produced.
-        @test haskey(rich_diag, "status")
-        @test haskey(rich_diag, "crossing")
-        # Gating must not change the actual periodicity classification.
-        @test lean_result.periodicity == rich_result.periodicity
-        # Lean and rich runs occupy distinct cache families (only the rich one is versioned).
-        @test !haskey(lean_spec["familyMetadata"], "classificationDiagnosticsVersion")
-        @test rich_spec["familyMetadata"]["classificationDiagnosticsVersion"] == 1
-    end
-
     @testset "Continuous brute-force sample cache matches fresh computation" begin
         sys = radial_oscillator()
         base_params = copy(sys.default_params)
@@ -2435,7 +2279,7 @@ with_temp_workbench_dirs() do _paths
         @test any(entry -> entry["path"] == "server/dynamicskit_api.jl", impl["files"])
 
         # The strict current session/payload shape gets a fresh cache namespace.
-        @test DynamicsKitWorkbench._WORKBENCH_RESULT_SCHEMA_VERSION == 4
+        @test DynamicsKitWorkbench._WORKBENCH_RESULT_SCHEMA_VERSION == 5
 
         # The same inputs must produce the same cache key (stability), and
         # changing only one input must change the key (sensitivity to runtime).
@@ -2557,6 +2401,7 @@ with_temp_workbench_dirs() do _paths
 
         DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
         session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        wait_for_cache_write(session)
         targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
 
         @test isfile(session.result_file)
@@ -2599,6 +2444,7 @@ with_temp_workbench_dirs() do _paths
 
         DynamicsKitWorkbench._clear_workbench_cache(deepcopy(payload); scope="matching")
         session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(payload))
+        wait_for_cache_write(session)
         targets = DynamicsKitWorkbench._matching_workbench_cache_targets(deepcopy(payload))
 
         @test isfile(session.result_file)
@@ -2632,5 +2478,166 @@ with_temp_workbench_dirs() do _paths
         @test cleared_stats["totalFiles"] == 0
         @test cleared_stats["totalBytes"] == 0
     end
+
+    @testset "Async cache: _write_workbench_result_atomic writes and returns file size" begin
+        case_dir = joinpath(_paths.root, "atomic-cache-$(rand(UInt32))")
+        mkpath(case_dir)
+        trivial_sys = DiscreteMap(
+            (x, p) -> SVector(x[1] * p[1]),
+            1, [:a, :b], "Trivial"
+        )
+        run_config = Dict{String, Any}(
+            "mapAParam" => "a", "mapBParam" => "b",
+            "mapAMin" => 0.1, "mapAMax" => 0.9, "mapASteps" => 2,
+            "mapBMin" => 0.1, "mapBMax" => 0.9, "mapBSteps" => 2,
+            "mapMaxPeriod" => 4, "mapIterations" => 8,
+        )
+        data, _ = DynamicsKitWorkbench._run_bifurcation_map_analysis(
+            trivial_sys, [0.5, 0.3], run_config
+        )
+        ar_session = DynamicsKitWorkbench.WorkbenchSession(
+            "async-cache-test", "bifurcation_map", "trivial", "Trivial",
+            trivial_sys, Dict{String, Any}(), Dict{String, Any}(),
+            [0.5, 0.3], Dict{String, Any}(), data,
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing, nothing, nothing, 1.0, 0.0, nothing, nothing, nothing, false, Dict{String, Any}()
+        )
+        target = joinpath(case_dir, "test_result.jld2")
+        sz = DynamicsKitWorkbench._write_workbench_result_atomic(ar_session, target)
+        @test isfile(target)
+        @test sz > 0
+        @test sz == filesize(target)
+        tmp_files = filter(f -> contains(f, ".tmp."), readdir(case_dir))
+        @test isempty(tmp_files)
+
+        isolated_target = joinpath(case_dir, "isolated_result.jld2")
+        ar_session.ui_state["marker"] = "before"
+        frozen_payload = DynamicsKitWorkbench._workbench_result_payload(ar_session, isolated_target)
+        ar_session.ui_state["marker"] = "after"
+        DynamicsKitWorkbench._write_workbench_result_payload_atomic(frozen_payload, isolated_target)
+        isolated = DynamicsKitWorkbench.JLD2.load(isolated_target, "session")
+        @test isolated["ui_state"]["marker"] == "before"
+    end
+
+    @testset "Async cache registry: _register_cache_write and _complete_cache_write" begin
+        key = "/test/fake/path_$(rand(UInt32)).jld2"
+        gen = DynamicsKitWorkbench._register_cache_write(key, "sess-test-1")
+        @test gen > 0
+        entry = DynamicsKitWorkbench._cache_write_status(key)
+        @test !isnothing(entry)
+        @test entry.status == :pending
+        @test entry.session_id == "sess-test-1"
+        @test entry.generation == gen
+        DynamicsKitWorkbench._complete_cache_write(key, gen; file_size=1024)
+        entry2 = DynamicsKitWorkbench._cache_write_status(key)
+        @test entry2.status == :complete
+        @test entry2.file_size == 1024
+        @test isnothing(entry2.error_message)
+    end
+
+    @testset "Async cache registry: failure records error message" begin
+        key = "/test/fake/fail_$(rand(UInt32)).jld2"
+        gen = DynamicsKitWorkbench._register_cache_write(key, "sess-fail-1")
+        DynamicsKitWorkbench._complete_cache_write(key, gen; error_msg="disk full")
+        entry = DynamicsKitWorkbench._cache_write_status(key)
+        @test entry.status == :failed
+        @test entry.error_message == "disk full"
+        @test isnothing(entry.file_size)
+    end
+
+    @testset "Async cache: _wait_for_cache_write returns immediately when complete" begin
+        key = "/test/fake/wait_$(rand(UInt32)).jld2"
+        gen = DynamicsKitWorkbench._register_cache_write(key, "sess-wait-1")
+        DynamicsKitWorkbench._complete_cache_write(key, gen; file_size=512)
+        result = DynamicsKitWorkbench._wait_for_cache_write(key; timeout_s=1.0)
+        @test !isnothing(result)
+        @test result.status == :complete
+    end
+
+    @testset "Cache registry: stale pending entries pruned by ttl_seconds" begin
+        key = "/test/fake/stale_$(rand(UInt32)).jld2"
+        gen = DynamicsKitWorkbench._register_cache_write(key, "sess-stale-1")
+        # Force the queued_at to be well in the past by directly inserting a backdated entry.
+        lock(DynamicsKitWorkbench._CACHE_WRITE_REGISTRY_LOCK) do
+            DynamicsKitWorkbench._CACHE_WRITE_REGISTRY[key] = DynamicsKitWorkbench.CacheWriteEntry(
+                "sess-stale-1", gen, time() - 7200.0, nothing, :pending, nothing, nothing)
+        end
+        @test !isnothing(DynamicsKitWorkbench._cache_write_status(key))
+        DynamicsKitWorkbench._prune_cache_write_registry(; ttl_seconds=3600.0)
+        @test isnothing(DynamicsKitWorkbench._cache_write_status(key))
+    end
+
+    @testset "Cache registry: stale completed entries pruned; recent ones kept" begin
+        old_key = "/test/fake/old_done_$(rand(UInt32)).jld2"
+        new_key = "/test/fake/new_done_$(rand(UInt32)).jld2"
+        old_gen = DynamicsKitWorkbench._register_cache_write(old_key, "sess-old")
+        new_gen = DynamicsKitWorkbench._register_cache_write(new_key, "sess-new")
+        lock(DynamicsKitWorkbench._CACHE_WRITE_REGISTRY_LOCK) do
+            DynamicsKitWorkbench._CACHE_WRITE_REGISTRY[old_key] = DynamicsKitWorkbench.CacheWriteEntry(
+                "sess-old", old_gen, time() - 7300.0, time() - 7200.0, :complete, nothing, 100)
+            DynamicsKitWorkbench._CACHE_WRITE_REGISTRY[new_key] = DynamicsKitWorkbench.CacheWriteEntry(
+                "sess-new", new_gen, time() - 100.0, time() - 50.0, :complete, nothing, 200)
+        end
+        DynamicsKitWorkbench._prune_cache_write_registry(; ttl_seconds=3600.0)
+        @test isnothing(DynamicsKitWorkbench._cache_write_status(old_key))
+        @test !isnothing(DynamicsKitWorkbench._cache_write_status(new_key))
+    end
+
+    @testset "Cache registry: old generation completion does not overwrite newer registration" begin
+        key = "/test/fake/ownership_$(rand(UInt32)).jld2"
+        gen1 = DynamicsKitWorkbench._register_cache_write(key, "sess-old-owner")
+        # Simulate a newer run re-registering the same target before the old task completes.
+        gen2 = DynamicsKitWorkbench._register_cache_write(key, "sess-new-owner")
+        @test gen2 > gen1
+        # Old task finishes and tries to mark complete with the stale generation token.
+        DynamicsKitWorkbench._complete_cache_write(key, gen1; file_size=512)
+        entry = DynamicsKitWorkbench._cache_write_status(key)
+        # Registry must still reflect the newer registration as pending.
+        @test entry.status == :pending
+        @test entry.session_id == "sess-new-owner"
+        @test entry.generation == gen2
+        # New task completes with the correct token.
+        DynamicsKitWorkbench._complete_cache_write(key, gen2; file_size=1024)
+        entry2 = DynamicsKitWorkbench._cache_write_status(key)
+        @test entry2.status == :complete
+        @test entry2.file_size == 1024
+    end
+
+    @testset "Cache registry: _wait_for_cache_write recovers from existing file without waiting" begin
+        tmp_dir = joinpath(_paths.root, "registry-file-recovery-$(rand(UInt32))")
+        mkpath(tmp_dir)
+        target = joinpath(tmp_dir, "already_written.jld2")
+        write(target, "dummy")
+        gen = DynamicsKitWorkbench._register_cache_write(target, "sess-recovery")
+        # Even though registry says :pending, the file exists — must return :complete immediately.
+        result = DynamicsKitWorkbench._wait_for_cache_write(target; timeout_s=1.0)
+        @test !isnothing(result)
+        @test result.status == :complete
+        reported = DynamicsKitWorkbench._reported_cache_write_status(target)
+        @test reported.status == :complete
+        @test reported.generation == gen
+        @test reported.file_size == filesize(target)
+    end
+
+    @testset "Cache registry: _wait_for_cache_write timeout marks entry failed without blocking newer gen" begin
+        key = "/test/fake/timeout_$(rand(UInt32)).jld2"
+        gen = DynamicsKitWorkbench._register_cache_write(key, "sess-timeout")
+        # The key has no real writer; wait with a very short timeout.
+        result = DynamicsKitWorkbench._wait_for_cache_write(key; timeout_s=0.05)
+        # After timeout the entry must not remain :pending.
+        @test !isnothing(result)
+        @test result.status == :failed
+        @test !isnothing(result.error_message) && occursin("timed out", result.error_message)
+        # A new registration for the same path must not be affected by the timeout-failed entry.
+        gen2 = DynamicsKitWorkbench._register_cache_write(key, "sess-retry")
+        entry2 = DynamicsKitWorkbench._cache_write_status(key)
+        @test entry2.status == :pending
+        @test entry2.generation == gen2
+        # And the timeout logic must not re-mark this newer entry failed if invoked for old gen.
+        # (Verify by completing with gen2 and confirming success.)
+        DynamicsKitWorkbench._complete_cache_write(key, gen2; file_size=256)
+        @test DynamicsKitWorkbench._cache_write_status(key).status == :complete
+    end
+
 end
 end
