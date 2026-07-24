@@ -26,6 +26,7 @@ function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{Stri
         "atlasSeedPointsPerWindow" => 4,
         "atlasCoverageThreshold" => 0.2,
         "atlasMaxRefinementDepth" => 1,
+        "atlasEnrichmentMode" => "eager",
         "threaded" => false,
         "cacheSalt" => string(time_ns())
     )
@@ -92,7 +93,11 @@ function with_temp_workbench_dirs(f::Function)
             "BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR" => sandbox_grid_cache_dir,
             "BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR" => sandbox_sweep_cache_dir,
         ) do
-            f(paths)
+            try
+                f(paths)
+            finally
+                Main.DynamicsKitWorkbench._wait_for_cache_writes_under(sandbox_result_dir)
+            end
         end
     end
 end

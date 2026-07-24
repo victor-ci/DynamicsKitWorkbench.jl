@@ -20,11 +20,26 @@ const _detect_continuous_poincare_period = detect_continuous_poincare_period
 # `bifurcation_map_kernel` returns `(result, diagnostics)` and accepts the `cells=` cache hook, both
 # of which the public `bifurcation_map` deliberately drops.
 const _bifurcation_map = bifurcation_map_kernel
+# First-class adaptive operating-map: constructs `AdaptiveMapConfig` from `mapSamplingMode=adaptive`
+# run config and calls this function; the coarse grid is re-used via the `cells=` hook when available.
+const _adaptive_bifurcation_map = adaptive_bifurcation_map
+const _adaptive_map_summary     = adaptive_map_summary
+const _serialize_adaptive_map_result   = serialize_adaptive_map_result
+const _deserialize_adaptive_map_result = deserialize_adaptive_map_result
+const _map_status_label = map_status_label
 const _atlas_hidden_period_sample_indices = atlas_hidden_period_sample_indices
 
-# Map-aware PD/fold special-point emission on continued map / Poincaré return-map branches
-# (locates flips the equilibrium-convention detector misses on maps).
+# Map-aware fold/flip/NS special-point emission and normal-form payloads.
 const _map_special_points = map_special_points
+const _serialize_map_normal_form = serialize_map_normal_form
+
+# Border-collision (BCB) interpretation for continuous piecewise-smooth `DiscreteMap` systems with
+# switching events. The server only scans a branch for collisions; the library owns the rigorous
+# classification and its wire format, so the point serializers below are the single source of truth
+# for persistence (never a competing workbench-local format).
+const _border_collision_points = border_collision_points
+const _serialize_border_collision_point = serialize_border_collision_point
+const _deserialize_border_collision_point = deserialize_border_collision_point
 
 # Result & diagnostics accessors
 const _branch_points = branch_points
@@ -79,3 +94,70 @@ const _phase_jump_break_indices = phase_jump_break_indices
 const _trace_breaks = trace_breaks
 const _codim2_curve_label = codim2_curve_label
 const _codim2_valid_runs = codim2_valid_runs
+
+# Robust-chaos certificate
+const _robust_chaos_certificate = robust_chaos_certificate
+const _robust_chaos_evidence = robust_chaos_evidence
+const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
+const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
+const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
+const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
+
+# Branch reachability: multistability-aware census that reports, per continuation/atlas
+# branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this
+# only from a completed continuation/atlas source; the library owns the census and its wire format.
+const _branch_reachability = branch_reachability
+const _reachability_category_counts = reachability_category_counts
+const _reachability_category_fractions = reachability_category_fractions
+const _branch_reachability_fractions = branch_reachability_fractions
+const _branch_reachability_status_label = branch_reachability_status_label
+const _serialize_branch_reachability_result = serialize_branch_reachability_result
+const _deserialize_branch_reachability_result = deserialize_branch_reachability_result
+
+# Tolerance and regime-margin fields both derive from a completed 2D bifurcation-map result.
+# `regime_boundary_distances` is the cheap deterministic margin transform (lazy, same-session view);
+# `tolerance_regime_map` is the Monte-Carlo component-tolerance propagation (derived heatmap session).
+# The workbench supplies neither `cells` nor `status_codes` because the map runner does not retain a
+# MapCellGrid in session data — classification runs on periodicity alone (status_evidence=false).
+const _regime_boundary_distances = regime_boundary_distances
+const _tolerance_regime_map = tolerance_regime_map
+const _regime_boundary_summary = regime_boundary_summary
+const _tolerance_regime_summary = tolerance_regime_summary
+const _serialize_regime_boundary_result = serialize_regime_boundary_result
+const _deserialize_regime_boundary_result = deserialize_regime_boundary_result
+const _serialize_tolerance_map_result = serialize_tolerance_map_result
+const _deserialize_tolerance_map_result = deserialize_tolerance_map_result
+
+# Experimental mode-sequence assimilation is derived from a retained bifurcation map and an uploaded
+# CSV route. The library owns input validation, matching semantics, scores, and persistence.
+const _mode_assimilation_config = ModeAssimilationConfig
+const _load_mode_sequence_csv = load_mode_sequence_csv
+const _operating_map_cross_section = operating_map_cross_section
+const _assimilate_mode_sequence = assimilate_mode_sequence
+const _mode_assimilation_summary = mode_assimilation_summary
+const _serialize_mode_sequence_alignment = serialize_mode_sequence_alignment
+const _deserialize_mode_sequence_alignment = deserialize_mode_sequence_alignment
+
+# Codim-2 organising points: test-function pass over Codim2ContinuationResult loci from
+# engine=:defining_system to locate cusp, generalized-flip, fold-flip, 1:1/1:2 resonance, and
+# Bautin points.  The workbench owns the session-storage layer; the library owns the detector and
+# the wire format for individual Codim2SpecialPoint structs.
+const _codim2_special_points = codim2_special_points
+const _serialize_codim2_special_point = serialize_codim2_special_point
+const _deserialize_codim2_special_point = deserialize_codim2_special_point
+
+const _connecting_orbit_config = ConnectingOrbitConfig
+const _homoclinic_orbit_continuation = homoclinic_orbit_continuation
+const _serialize_homoclinic_branch_result = serialize_homoclinic_branch_result
+
+# Chaos-source inverse design: coarse-to-fine parameter-space search that finds design
+# parameter values satisfying a target operating-band robust-chaos specification with
+# prescribed signal amplitude and spectral properties.
+const _chaos_design_variable = ChaosDesignVariable
+const _chaos_design_target = ChaosDesignTarget
+const _chaos_design_signal_config = ChaosDesignSignalConfig
+const _chaos_design_config = ChaosDesignConfig
+const _design_chaos_source = design_chaos_source
+const _chaos_design_summary = chaos_design_summary
+const _serialize_chaos_design_result = serialize_chaos_design_result
+const _deserialize_chaos_design_result = deserialize_chaos_design_result

@@ -1,3 +1,18 @@
+const _WORKBENCH_SERIALIZED_COMPUTE_BACKENDS = ("cpu", "cuda", "amdgpu", "metal")
+
+"""
+Deserialize a stored result's `computeBackend` provenance label. Missing labels are legacy CPU
+results; unknown labels are rejected before conversion to avoid interning arbitrary symbols.
+"""
+function _workbench_deserialize_compute_backend(data::AbstractDict{<:AbstractString, <:Any})
+    key = lowercase(strip(_as_string(get(data, "computeBackend", "cpu"), "cpu")))
+    key in _WORKBENCH_SERIALIZED_COMPUTE_BACKENDS || throw(ArgumentError(
+        "Unknown computeBackend provenance $(repr(key)); expected one of " *
+        "$(collect(_WORKBENCH_SERIALIZED_COMPUTE_BACKENDS))."
+    ))
+    return Symbol(key)
+end
+
 function _serialize_continuation_config(config::ContinuationConfig)
     Dict(
         "p_min" => config.p_min,
@@ -20,21 +35,21 @@ end
 
 function _deserialize_continuation_config(data::AbstractDict{<:AbstractString, <:Any})
     ContinuationConfig(
-        p_min=_as_float(get(data, "p_min", 0.0), 0.0),
-        p_max=_as_float(get(data, "p_max", 1.0), 1.0),
-        ds=_as_float(get(data, "ds", 0.01), 0.01),
-        dsmax=_as_float(get(data, "dsmax", 0.05), 0.05),
-        dsmin=_as_float(get(data, "dsmin", 1e-6), 1e-6),
-        max_steps=_as_int(get(data, "max_steps", 600), 600),
-        newton_tol=_as_float(get(data, "newton_tol", 1e-8), 1e-8),
-        newton_max_iter=_as_int(get(data, "newton_max_iter", 30), 30),
-        detect_bifurcation=_as_int(get(data, "detect_bifurcation", 1), 1),
-        param_index=_as_int(get(data, "param_index", 1), 1),
-        linked_param_indices=_as_int_vector(get(data, "linked_param_indices", Int[]), Int[]),
-        a=_as_float(get(data, "a", 0.5), 0.5),
-        detect_fold=_as_bool(get(data, "detect_fold", true), true),
-        save_sol_every_step=_as_int(get(data, "save_sol_every_step", 1), 1),
-        ode_jacobian_method=Symbol(_as_string(get(data, "ode_jacobian_method", "finite_difference"), "finite_difference"))
+        p_min=_as_float(data["p_min"]),
+        p_max=_as_float(data["p_max"]),
+        ds=_as_float(data["ds"]),
+        dsmax=_as_float(data["dsmax"]),
+        dsmin=_as_float(data["dsmin"]),
+        max_steps=_as_int(data["max_steps"]),
+        newton_tol=_as_float(data["newton_tol"]),
+        newton_max_iter=_as_int(data["newton_max_iter"]),
+        detect_bifurcation=_as_int(data["detect_bifurcation"]),
+        param_index=_as_int(data["param_index"]),
+        linked_param_indices=_as_int_vector(data["linked_param_indices"], Int[]),
+        a=_as_float(data["a"]),
+        detect_fold=_as_bool(data["detect_fold"]),
+        save_sol_every_step=_as_int(data["save_sol_every_step"]),
+        ode_jacobian_method=Symbol(_as_string(data["ode_jacobian_method"], ""))
     )
 end
 
@@ -53,11 +68,11 @@ end
 function _deserialize_branch_entry(data::AbstractDict{<:AbstractString, <:Any})
     entry = _branch_entry(
         _deserialize_branch_result(data["branch"]);
-        source=_as_string(get(data, "source", "initial"), "initial"),
-        notes=[String(item) for item in get(data, "notes", String[])],
-        metadata=_jsonish_dict(get(data, "metadata", Dict{String, Any}()))
+        source=_as_string(data["source"], ""),
+        notes=[String(item) for item in data["notes"]],
+        metadata=_jsonish_dict(data["metadata"])
     )
-    entry.id = _as_string(get(data, "id", entry.id), entry.id)
+    entry.id = _as_string(data["id"], "")
     return entry
 end
 
@@ -73,11 +88,11 @@ end
 
 function _deserialize_snapshot(data::AbstractDict{<:AbstractString, <:Any})
     WorkbenchSnapshot(
-        _as_string(get(data, "id", string(uuid4())), string(uuid4())),
-        _as_string(get(data, "label", "Snapshot"), "Snapshot"),
-        WorkbenchBranchEntry[_deserialize_branch_entry(entry) for entry in get(data, "branches", Any[])],
-        _deserialize_timestamp(get(data, "createdAt", _serialize_timestamp(now()))),
-        Dict{String, Any}[_jsonish_dict(item) for item in get(data, "refinementSummary", Any[])]
+        _as_string(data["id"], ""),
+        _as_string(data["label"], ""),
+        WorkbenchBranchEntry[_deserialize_branch_entry(entry) for entry in data["branches"]],
+        _deserialize_timestamp(data["createdAt"]),
+        Dict{String, Any}[_jsonish_dict(item) for item in data["refinementSummary"]]
     )
 end
 
@@ -98,15 +113,15 @@ end
 
 function _deserialize_lyapunov_diagram_result(data::AbstractDict{<:AbstractString, <:Any})
     LyapunovDiagramResult(
-        Float64[_as_float(v) for v in get(data, "params", Float64[])],
-        Float64[_as_float(v) for v in get(data, "exponents", Float64[])],
-        Symbol[Symbol(_as_string(v, "unresolved")) for v in get(data, "classifications", String[])],
-        Symbol[Symbol(_as_string(v, "uncomputed")) for v in get(data, "estimationStatuses", String[])],
-        Int[_as_int(v, 0) for v in get(data, "sampleCounts", Int[])],
-        _as_float(get(data, "neutralTolerance", 1e-3), 1e-3),
-        _as_string(get(data, "systemName", ""), ""),
-        Symbol(_as_string(get(data, "paramName", "p"), "p")),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        Float64[_as_float(v) for v in data["params"]],
+        Float64[_as_float(v) for v in data["exponents"]],
+        Symbol[Symbol(_as_string(v, "")) for v in data["classifications"]],
+        Symbol[Symbol(_as_string(v, "")) for v in data["estimationStatuses"]],
+        Int[_as_int(v) for v in data["sampleCounts"]],
+        _as_float(data["neutralTolerance"]),
+        _as_string(data["systemName"], ""),
+        Symbol(_as_string(data["paramName"], "")),
+        _deserialize_timestamp(data["timestamp"])
     )
 end
 
@@ -127,7 +142,7 @@ function _serialize_lyapunov_spectrum_result(result::LyapunovSpectrumResult)
 end
 
 function _deserialize_lyapunov_spectrum_result(data::AbstractDict{<:AbstractString, <:Any})
-    rows = [Float64[_as_float(v) for v in row] for row in get(data, "convergence", Any[])]
+    rows = [Float64[_as_float(v) for v in row] for row in data["convergence"]]
     ncols = isempty(rows) ? 0 : length(first(rows))
     convergence = Matrix{Float64}(undef, length(rows), ncols)
     for (i, row) in enumerate(rows)
@@ -135,15 +150,15 @@ function _deserialize_lyapunov_spectrum_result(data::AbstractDict{<:AbstractStri
         convergence[i, :] = row
     end
     LyapunovSpectrumResult(
-        Float64[_as_float(v) for v in get(data, "exponents", Float64[])],
+        Float64[_as_float(v) for v in data["exponents"]],
         convergence,
-        Symbol(_as_string(get(data, "estimationStatus", "ok"), "ok")),
-        _as_int(get(data, "sampleCount", 0), 0),
-        _as_float(get(data, "totalTime", 0.0), 0.0),
-        Symbol(_as_string(get(data, "kind", "discrete_map"), "discrete_map")),
-        Float64[_as_float(v) for v in get(data, "params", Float64[])],
-        _as_string(get(data, "systemName", ""), ""),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        Symbol(_as_string(data["estimationStatus"], "")),
+        _as_int(data["sampleCount"]),
+        _as_float(data["totalTime"]),
+        Symbol(_as_string(data["kind"], "")),
+        Float64[_as_float(v) for v in data["params"]],
+        _as_string(data["systemName"], ""),
+        _deserialize_timestamp(data["timestamp"])
     )
 end
 
@@ -158,7 +173,8 @@ function _serialize_basins_result(result::BasinsResult)
         "timestamp" => _serialize_timestamp(result.timestamp),
         "xIndex" => result.x_index,
         "yIndex" => result.y_index,
-        "icTemplate" => copy(result.ic_template)
+        "icTemplate" => copy(result.ic_template),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
@@ -167,29 +183,21 @@ function _deserialize_basins_result(data::AbstractDict{<:AbstractString, <:Any})
         Float64[_as_float(v) for v in data["xGrid"]],
         Float64[_as_float(v) for v in data["yGrid"]],
         _deserialize_int_grid(data["periodicity"]),
-        _as_float(get(data, "bifParam", 0.0), 0.0),
-        _as_int(get(data, "maxPeriod", 0), 0),
-        _as_string(get(data, "systemName", ""), ""),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now()))),
-        _as_int(get(data, "xIndex", 1), 1),
-        _as_int(get(data, "yIndex", 2), 2),
-        Float64[_as_float(v) for v in get(data, "icTemplate", Float64[])]
+        _as_float(data["bifParam"]),
+        _as_int(data["maxPeriod"]),
+        _as_string(data["systemName"], ""),
+        _deserialize_timestamp(data["timestamp"]),
+        _as_int(data["xIndex"]),
+        _as_int(data["yIndex"]),
+        Float64[_as_float(v) for v in data["icTemplate"]];
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
 function _deserialize_int_grid(raw)
-    if raw isa AbstractMatrix
-        return map(value -> Int(_as_int(value, 0)), raw)
-    elseif raw isa AbstractVector
-        isempty(raw) && return zeros(Int, 0, 0)
-        first_item = first(raw)
-        if first_item isa AbstractVector
-            rows = [Int[_as_int(value, 0) for value in row] for row in raw]
-            return reduce(vcat, [reshape(row, 1, :) for row in rows])
-        end
-        return reshape(Int[_as_int(value, 0) for value in raw], :, 1)
-    end
-    error("Unsupported integer grid payload of type $(typeof(raw)).")
+    raw isa AbstractMatrix || error(
+        "Serialized integer grid must be a matrix, got $(typeof(raw)).")
+    return map(value -> Int(_as_int(value)), raw)
 end
 
 function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
@@ -203,23 +211,25 @@ function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
         "neutralTolerance" => result.neutral_tolerance,
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
-        "timestamp" => _serialize_timestamp(result.timestamp)
+        "timestamp" => _serialize_timestamp(result.timestamp),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
 function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString, <:Any})
-    param_names = get(data, "paramNames", ["a", "b"])
+    param_names = data["paramNames"]
     return LyapunovFieldResult(
-        Float64[_as_float(v) for v in get(data, "aGrid", Float64[])],
-        Float64[_as_float(v) for v in get(data, "bGrid", Float64[])],
-        _matrix_from_rows(get(data, "exponents", Any[]), Float64),
-        _deserialize_int_grid(get(data, "classificationStatusCodes", Any[])),
-        _deserialize_int_grid(get(data, "estimationStatusCodes", Any[])),
-        _deserialize_int_grid(get(data, "sampleCounts", Any[])),
-        _as_float(get(data, "neutralTolerance", 1e-3), 1e-3),
-        _as_string(get(data, "systemName", ""), ""),
+        Float64[_as_float(v) for v in data["aGrid"]],
+        Float64[_as_float(v) for v in data["bGrid"]],
+        _matrix_from_rows(data["exponents"], Float64),
+        _deserialize_int_grid(data["classificationStatusCodes"]),
+        _deserialize_int_grid(data["estimationStatusCodes"]),
+        _deserialize_int_grid(data["sampleCounts"]),
+        _as_float(data["neutralTolerance"]),
+        _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        _deserialize_timestamp(data["timestamp"]);
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
@@ -232,22 +242,24 @@ function _serialize_map_result(result::BifurcationMapResult)
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
         "timestamp" => _serialize_timestamp(result.timestamp),
-        "lyapunov" => isnothing(result.lyapunov) ? nothing : _serialize_lyapunov_field_result(result.lyapunov)
+        "lyapunov" => isnothing(result.lyapunov) ? nothing : _serialize_lyapunov_field_result(result.lyapunov),
+        "computeBackend" => String(result.compute_backend)
     )
 end
 
 function _deserialize_map_result(data::AbstractDict{<:AbstractString, <:Any})
-    param_names = get(data, "paramNames", ["a", "b"])
-    lyapunov_raw = get(data, "lyapunov", nothing)
+    param_names = data["paramNames"]
+    lyapunov_raw = data["lyapunov"]
     BifurcationMapResult(
         Float64[_as_float(v) for v in data["aGrid"]],
         Float64[_as_float(v) for v in data["bGrid"]],
         _deserialize_int_grid(data["periodicity"]),
-        _as_int(get(data, "maxPeriod", 0), 0),
-        _as_string(get(data, "systemName", ""), ""),
+        _as_int(data["maxPeriod"]),
+        _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now()))),
-        lyapunov_raw isa AbstractDict ? _deserialize_lyapunov_field_result(lyapunov_raw) : nothing
+        _deserialize_timestamp(data["timestamp"]);
+        lyapunov=lyapunov_raw isa AbstractDict ? _deserialize_lyapunov_field_result(lyapunov_raw) : nothing,
+        compute_backend=_workbench_deserialize_compute_backend(data)
     )
 end
 
@@ -278,37 +290,42 @@ end
 
 function _matrix_from_rows(rows, ::Type{T}=Float64) where T
     rows isa AbstractMatrix && return T.(rows)
-    rows_vec = collect(rows)
-    isempty(rows_vec) && return Matrix{T}(undef, 0, 0)
-    return T.(reduce(hcat, [T[_as_float(v) for v in row] for row in rows_vec])')
+    rows isa AbstractVector || error(
+        "Serialized floating-point grid must be a matrix or a list of rows, got $(typeof(rows)).")
+    isempty(rows) && return Matrix{T}(undef, 0, 0)
+    all(row -> row isa AbstractVector, rows) || error(
+        "Serialized floating-point grid rows must be lists.")
+    width = length(first(rows))
+    all(row -> length(row) == width, rows) || error(
+        "Serialized floating-point grid rows must share one width.")
+    return T.(reduce(vcat, [reshape(T[_as_float(v) for v in row], 1, :) for row in rows]))
 end
 
 function _deserialize_phase_portrait_result(data::AbstractDict{<:AbstractString, <:Any})
-    trajectory = _matrix_from_rows(get(data, "trajectory", Any[]), Float64)
-    poincare_points = _matrix_from_rows(get(data, "poincarePoints", Any[]), Float64)
-    state_names = Symbol[Symbol(_as_string(v, "")) for v in get(data, "stateNames", String[])]
-    isempty(state_names) && (state_names = _default_state_names(size(trajectory, 2)))
+    trajectory = _matrix_from_rows(data["trajectory"], Float64)
+    poincare_points = _matrix_from_rows(data["poincarePoints"], Float64)
+    state_names = Symbol[Symbol(_as_string(v, "")) for v in data["stateNames"]]
     PhasePortraitResult(
-        Float64[_as_float(v) for v in get(data, "t", Float64[])],
+        Float64[_as_float(v) for v in data["t"]],
         trajectory,
         poincare_points,
-        Float64[_as_float(v) for v in get(data, "params", Float64[])],
-        _as_string(get(data, "systemName", ""), ""),
+        Float64[_as_float(v) for v in data["params"]],
+        _as_string(data["systemName"], ""),
         state_names,
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        _deserialize_timestamp(data["timestamp"])
     )
 end
 
 function _deserialize_power_spectrum_result(data::AbstractDict{<:AbstractString, <:Any})
     PowerSpectrumResult(
-        Float64[_as_float(v) for v in get(data, "t", Float64[])],
-        Float64[_as_float(v) for v in get(data, "signal", Float64[])],
-        Float64[_as_float(v) for v in get(data, "frequency", Float64[])],
-        Float64[_as_float(v) for v in get(data, "power", Float64[])],
-        Float64[_as_float(v) for v in get(data, "params", Float64[])],
-        _as_int(get(data, "stateIndex", 1), 1),
-        _as_string(get(data, "systemName", ""), ""),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        Float64[_as_float(v) for v in data["t"]],
+        Float64[_as_float(v) for v in data["signal"]],
+        Float64[_as_float(v) for v in data["frequency"]],
+        Float64[_as_float(v) for v in data["power"]],
+        Float64[_as_float(v) for v in data["params"]],
+        _as_int(data["stateIndex"]),
+        _as_string(data["systemName"], ""),
+        _deserialize_timestamp(data["timestamp"])
     )
 end
 
@@ -335,25 +352,25 @@ function _serialize_codim2_curve_result(result::Codim2CurveResult)
 end
 
 function _deserialize_codim2_curve_result(data::AbstractDict{<:AbstractString, <:Any})
-    param_names = get(data, "paramNames", ["a", "b"])
+    param_names = data["paramNames"]
     Codim2CurveResult(
-        Float64[_as_float(v) for v in get(data, "primaryValues", Float64[])],
-        Float64[_as_float(v) for v in get(data, "secondaryValues", Float64[])],
-        BitVector(Bool[_as_bool(v, false) for v in get(data, "validMask", Bool[])]),
-        [Float64[_as_float(v) for v in row] for row in get(data, "rawCandidates", Any[])],
-        Symbol[Symbol(_as_string(v, "none")) for v in get(data, "candidateSources", String[])],
-        Symbol[Symbol(_as_string(v, "not_run")) for v in get(data, "sliceStatuses", String[])],
-        String[_as_string(v, "") for v in get(data, "sliceMessages", String[])],
-        Int[_as_int(v, 0) for v in get(data, "slicePointCounts", Int[])],
-        Int[_as_int(v, 0) for v in get(data, "sliceSpecialPointCounts", Int[])],
-        Symbol(_as_string(get(data, "bifurcationKind", "pd"), "pd")),
-        _as_int(get(data, "period", 1), 1),
-        _as_string(get(data, "systemName", ""), ""),
+        Float64[_as_float(v) for v in data["primaryValues"]],
+        Float64[_as_float(v) for v in data["secondaryValues"]],
+        BitVector(Bool[_as_bool(v) for v in data["validMask"]]),
+        [Float64[_as_float(v) for v in row] for row in data["rawCandidates"]],
+        Symbol[Symbol(_as_string(v, "")) for v in data["candidateSources"]],
+        Symbol[Symbol(_as_string(v, "")) for v in data["sliceStatuses"]],
+        String[_as_string(v, "") for v in data["sliceMessages"]],
+        Int[_as_int(v) for v in data["slicePointCounts"]],
+        Int[_as_int(v) for v in data["sliceSpecialPointCounts"]],
+        Symbol(_as_string(data["bifurcationKind"], "")),
+        _as_int(data["period"]),
+        _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
-        Symbol(_as_string(get(data, "engine", "slice_tracking"), "slice_tracking")),
-        _as_float(get(data, "trackingAnchor", 0.0), 0.0),
-        _as_float(get(data, "trackingTolerance", 0.0), 0.0),
-        _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now())))
+        Symbol(_as_string(data["engine"], "")),
+        _as_float(data["trackingAnchor"]),
+        _as_float(data["trackingTolerance"]),
+        _deserialize_timestamp(data["timestamp"])
     )
 end
 
@@ -372,12 +389,24 @@ end
 
 function _serialize_session_data(session::WorkbenchSession)
     if session.analysis_type == "continuation"
-        # Branches live in the snapshot; the only render-relevant `data` payload is the map-native
-        # special-point overlay (plain dicts aligned to the snapshot's branch order).
+        map_points = session.data["map_special_points"]
+        border_points = session.data["border_collision_points"]
+        map_points isa AbstractDict || error(
+            "Continuation map special points must be keyed by branch id.")
+        border_points isa AbstractDict || error(
+            "Continuation border-collision points must be keyed by branch id.")
         return Dict(
-            "map_special_points" => _plain(get(session.data, "map_special_points", Vector{Dict{String, Any}}[]))
+            "map_special_points" => map_points,
+            "border_collision_points" => border_points,
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
     elseif session.analysis_type == "atlas"
+        map_points = session.data["map_special_points"]
+        border_points = session.data["border_collision_points"]
+        map_points isa AbstractDict || error(
+            "Atlas map special points must be keyed by branch id.")
+        border_points isa AbstractDict || error(
+            "Atlas border-collision points must be keyed by branch id.")
         return Dict(
             "brute_force" => _serialize_bruteforce_result(session.data["brute_force"]),
             "atlas_result" => _serialize_atlas_result(session.data["atlas_result"]),
@@ -385,6 +414,13 @@ function _serialize_session_data(session::WorkbenchSession)
             "search_min" => copy(session.data["search_min"]),
             "search_max" => copy(session.data["search_max"]),
             "periods" => copy(session.data["periods"]),
+            "map_special_points" => map_points,
+            "border_collision_points" => border_points,
+            "enrichment" => _plain(get(session.data, "enrichment", Dict{String, Any}(
+                "mode" => "eager",
+                "status" => "complete",
+                "revision" => 1,
+            ))),
             "coverage_summary" => _plain(session.data["coverage_summary"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", session.data["atlas_result"].diagnostics))
         )
@@ -398,8 +434,19 @@ function _serialize_session_data(session::WorkbenchSession)
     elseif session.analysis_type == "lyapunov_spectrum"
         return Dict("lyapunov_spectrum" => _serialize_lyapunov_spectrum_result(session.data["lyapunov_spectrum"]))
     elseif session.analysis_type == "collocation"
-        # The orbit-branch summary is already a plain array bundle (no BifurcationKit internals).
-        return Dict("orbit_branch" => _plain(session.data["orbit_branch"]))
+        orbit_branch = session.data["orbit_branch"]
+        orbit_branch isa AbstractDict || error(
+            "Collocation session data must contain a dictionary orbit branch.")
+        return Dict("orbit_branch" => orbit_branch)
+    elseif session.analysis_type == "homoclinic"
+        branch = session.data["homoclinic_branch"]
+        branch isa AbstractDict || error(
+            "Homoclinic session data must contain a dictionary branch payload.")
+        return Dict(
+            "homoclinic_branch" => branch,
+            "source_session_id" => _as_string(
+                session.data["source_session_id"], ""),
+        )
     elseif session.analysis_type == "lyapunov_field"
         return Dict(
             "lyapunov_field" => _serialize_lyapunov_field_result(session.data["lyapunov_field"]),
@@ -408,7 +455,10 @@ function _serialize_session_data(session::WorkbenchSession)
     elseif session.analysis_type == "codim2_curves"
         return Dict(
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
-            "codim2_curves" => [_serialize_codim2_item(item) for item in get(session.data, "codim2_curves", Codim2CurveResult[])],
+            "codim2_curves" => [_serialize_codim2_item(item) for item in session.data["codim2_curves"]],
+            "codim2_special_points" => [[_serialize_codim2_special_point(pt)
+                                          for pt in pts]
+                                         for pts in session.data["codim2_special_points"]],
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
     elseif session.analysis_type == "phase_portrait"
@@ -427,94 +477,239 @@ function _serialize_session_data(session::WorkbenchSession)
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
     elseif session.analysis_type == "bifurcation_map"
-        return Dict(
+        d = Dict(
             "bifurcation_map" => _serialize_map_result(session.data["bifurcation_map"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}()))
         )
+        if haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult
+            d["adaptive_map"] = _serialize_adaptive_map_result(session.data["adaptive_map"])
+        end
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        return d
+    elseif session.analysis_type == "branch_reachability"
+        return Dict(
+            "branch_reachability" => _serialize_branch_reachability_result(session.data["branch_reachability"]),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(session.data["source_session_id"], "")
+        )
+    elseif session.analysis_type == "tolerance_map"
+        return Dict(
+            "tolerance_map" => _serialize_tolerance_map_result(session.data["tolerance_map"]),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            "source_session_id" => _as_string(session.data["source_session_id"], "")
+        )
+    elseif session.analysis_type == "robust_chaos"
+        cert = get(session.data, "robust_chaos_certificate", nothing)
+        evidence = get(session.data, "robust_chaos_evidence", nothing)
+        atlas_snapshot = get(session.data, "robust_chaos_atlas_snapshot", nothing)
+        cont_config = get(session.data, "robust_chaos_cont_config", nothing)
+        cert isa RobustChaosCertificate || error(
+            "Robust-chaos session is missing its certificate.")
+        evidence isa RobustChaosEvidence || error(
+            "Robust-chaos session is missing its evidence bundle.")
+        atlas_snapshot isa WorkbenchSnapshot || error(
+            "Robust-chaos session is missing its atlas snapshot.")
+        cont_config isa ContinuationConfig || error(
+            "Robust-chaos session is missing its continuation config.")
+        return Dict{String, Any}(
+            "robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert),
+            "robust_chaos_evidence" => _serialize_robust_chaos_evidence(evidence),
+            "robust_chaos_atlas_snapshot" => _serialize_snapshot(atlas_snapshot),
+            "robust_chaos_cont_config" => _serialize_continuation_config(cont_config),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
+    elseif session.analysis_type == "chaos_design"
+        result = get(session.data, "chaos_design_result", nothing)
+        result isa ChaosDesignResult || error(
+            "Chaos-design session '$(session.id)' (analysis_type=$(session.analysis_type)) " *
+            "is missing its result.")
+        return Dict{String, Any}(
+            "chaos_design_result" => _serialize_chaos_design_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
     end
-    return Dict{String, Any}()
+    error("Unsupported workbench analysis type '$(session.analysis_type)'.")
 end
+
+function _deserialize_keyed_point_sets(raw_sets, label::AbstractString)
+    raw_sets isa AbstractDict || error(
+        "Serialized $label must be a dictionary keyed by branch id.")
+    for (branch_id, branch_set) in pairs(raw_sets)
+        branch_id isa AbstractString || error(
+            "Serialized $label branch ids must be strings.")
+        branch_set isa AbstractVector || error(
+            "Serialized $label set for branch '$branch_id' must be a list.")
+        all(point -> point isa AbstractDict, branch_set) || error(
+            "Serialized $label set for branch '$branch_id' contains a non-dictionary point.")
+    end
+    if raw_sets isa Dict{String, Any}
+        return raw_sets
+    end
+    return Dict{String, Any}(String(branch_id) => branch_set
+                             for (branch_id, branch_set) in pairs(raw_sets))
+end
+
+_deserialize_map_special_points(raw_sets) =
+    _deserialize_keyed_point_sets(raw_sets, "map special points")
+_deserialize_border_collision_points(raw_sets) =
+    _deserialize_keyed_point_sets(raw_sets, "border-collision points")
 
 function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:AbstractString, <:Any})
     if analysis_type == "continuation"
-        # Tolerate older / malformed cache entries: a missing key, an explicit null, or a null
-        # branch slot must degrade to "no map points", never throw during session restore.
-        raw_sets = get(data, "map_special_points", nothing)
-        map_sets = Vector{Dict{String, Any}}[]
-        if raw_sets isa AbstractVector
-            for branch_set in raw_sets
-                entries = Dict{String, Any}[]
-                if branch_set isa AbstractVector
-                    for sp in branch_set
-                        sp isa AbstractDict || continue
-                        push!(entries, Dict{String, Any}(String(k) => v for (k, v) in pairs(sp)))
-                    end
-                end
-                push!(map_sets, entries)
-            end
-        end
-        return Dict{String, Any}("map_special_points" => map_sets)
+        return Dict{String, Any}(
+            "map_special_points" => _deserialize_map_special_points(data["map_special_points"]),
+            "border_collision_points" => _deserialize_border_collision_points(data["border_collision_points"]),
+            "diagnostics" => _jsonish_dict(data["diagnostics"]),
+        )
     elseif analysis_type == "atlas"
         brute_force = _deserialize_bruteforce_result(data["brute_force"])
-        atlas_result = _deserialize_atlas_result(_jsonish_dict(get(data, "atlas_result", Dict{String, Any}())); brute_force=brute_force)
+        atlas_result = _deserialize_atlas_result(_jsonish_dict(data["atlas_result"]); brute_force=brute_force)
+        map_special_points = _deserialize_map_special_points(data["map_special_points"])
+        enrichment = if haskey(data, "enrichment")
+            _jsonish_dict(data["enrichment"])
+        elseif isempty(map_special_points)
+            Dict{String, Any}(
+                "mode" => "background",
+                "status" => "pending",
+                "revision" => 0,
+            )
+        else
+            Dict{String, Any}(
+                "mode" => "eager",
+                "status" => "complete",
+                "revision" => 1,
+            )
+        end
+        if get(enrichment, "status", "") == "running"
+            # A serialized task cannot survive process/session reload. Restart
+            # from the last committed enrichment revision instead of leaving
+            # the client polling a worker that no longer exists.
+            enrichment["status"] = "pending"
+            enrichment["startedAt"] = nothing
+            enrichment["completedBranchCount"] = 0
+        end
         return Dict(
             "brute_force" => brute_force,
             "atlas_result" => atlas_result,
-            "cont_config" => _deserialize_continuation_config(_jsonish_dict(get(data, "cont_config", Dict{String, Any}()))),
-            "search_min" => _as_float_vector(get(data, "search_min", Float64[]), Float64[]),
-            "search_max" => _as_float_vector(get(data, "search_max", Float64[]), Float64[]),
-            "periods" => _as_int_vector(get(data, "periods", Int[]), Int[]),
-            "coverage_summary" => _jsonish_dict(get(data, "coverage_summary", Dict{String, Any}())),
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", atlas_result.diagnostics))
+            "cont_config" => _deserialize_continuation_config(_jsonish_dict(data["cont_config"])),
+            "search_min" => _as_float_vector(data["search_min"], Float64[]),
+            "search_max" => _as_float_vector(data["search_max"], Float64[]),
+            "periods" => _as_int_vector(data["periods"], Int[]),
+            "map_special_points" => map_special_points,
+            "border_collision_points" => _deserialize_border_collision_points(data["border_collision_points"]),
+            "enrichment" => enrichment,
+            "coverage_summary" => _jsonish_dict(data["coverage_summary"]),
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "brute_force"
         return Dict(
             "brute_force" => _deserialize_bruteforce_result(data["brute_force"]),
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "lyapunov_diagram"
         return Dict("lyapunov_diagram" => _deserialize_lyapunov_diagram_result(data["lyapunov_diagram"]))
     elseif analysis_type == "lyapunov_spectrum"
         return Dict("lyapunov_spectrum" => _deserialize_lyapunov_spectrum_result(data["lyapunov_spectrum"]))
     elseif analysis_type == "collocation"
-        return Dict("orbit_branch" => _jsonish_dict(get(data, "orbit_branch", Dict{String, Any}())))
+        orbit_branch = data["orbit_branch"]
+        orbit_branch isa AbstractDict || error(
+            "Serialized collocation session must contain a dictionary orbit branch.")
+        return Dict("orbit_branch" => orbit_branch)
+    elseif analysis_type == "homoclinic"
+        branch = data["homoclinic_branch"]
+        branch isa AbstractDict || error(
+            "Serialized homoclinic session must contain a dictionary branch payload.")
+        return Dict(
+            "homoclinic_branch" => branch,
+            "source_session_id" => _as_string(data["source_session_id"], ""),
+        )
     elseif analysis_type == "lyapunov_field"
         return Dict(
             "lyapunov_field" => _deserialize_lyapunov_field_result(data["lyapunov_field"]),
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "codim2_curves"
+        raw_sps = data["codim2_special_points"]
+        special_points_per_curve = [Vector{Codim2SpecialPoint}([_deserialize_codim2_special_point(pt) for pt in curve_pts])
+                                     for curve_pts in raw_sps]
         return Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
-            "codim2_curves" => [_deserialize_codim2_item(item) for item in get(data, "codim2_curves", Any[])],
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+            "codim2_curves" => [_deserialize_codim2_item(item) for item in data["codim2_curves"]],
+            "codim2_special_points" => special_points_per_curve,
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "phase_portrait"
         return Dict("phase_portrait" => _deserialize_phase_portrait_result(data["phase_portrait"]))
     elseif analysis_type == "power_spectrum"
         return Dict(
-            "power_spectrum" => PowerSpectrumResult[_deserialize_power_spectrum_result(item) for item in get(data, "power_spectrum", Any[])],
-            "spectrum_param_name" => Symbol(_as_string(get(data, "spectrum_param_name", "p"), "p")),
-            "spectrum_param_values" => Float64[_as_float(v) for v in get(data, "spectrum_param_values", Float64[])]
+            "power_spectrum" => PowerSpectrumResult[_deserialize_power_spectrum_result(item) for item in data["power_spectrum"]],
+            "spectrum_param_name" => Symbol(_as_string(data["spectrum_param_name"], "")),
+            "spectrum_param_values" => Float64[_as_float(v) for v in data["spectrum_param_values"]]
         )
     elseif analysis_type == "skeleton"
-        return Dict("skeleton" => [_jsonish_dict(item) for item in get(data, "skeleton", Any[])], "skeleton_param" => _as_float(get(data, "skeleton_param", 0.0), 0.0))
+        return Dict(
+            "skeleton" => [_jsonish_dict(item) for item in data["skeleton"]],
+            "skeleton_param" => _as_float(data["skeleton_param"]))
     elseif analysis_type == "basins"
         return Dict(
             "basins" => _deserialize_basins_result(data["basins"]),
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
     elseif analysis_type == "bifurcation_map"
-        return Dict(
+        d = Dict(
             "bifurcation_map" => _deserialize_map_result(data["bifurcation_map"]),
-            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}()))
+            "diagnostics" => _jsonish_dict(data["diagnostics"])
+        )
+        if haskey(data, "adaptive_map") && data["adaptive_map"] isa AbstractDict
+            d["adaptive_map"] = _deserialize_adaptive_map_result(_jsonish_dict(data["adaptive_map"]))
+        end
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
+        end
+        return d
+    elseif analysis_type == "branch_reachability"
+        return Dict(
+            "branch_reachability" => _deserialize_branch_reachability_result(_jsonish_dict(data["branch_reachability"])),
+            "diagnostics" => _jsonish_dict(data["diagnostics"]),
+            "source_session_id" => _as_string(data["source_session_id"], "")
+        )
+    elseif analysis_type == "tolerance_map"
+        return Dict(
+            "tolerance_map" => _deserialize_tolerance_map_result(_jsonish_dict(data["tolerance_map"])),
+            "diagnostics" => _jsonish_dict(data["diagnostics"]),
+            "source_session_id" => _as_string(data["source_session_id"], "")
+        )
+    elseif analysis_type == "robust_chaos"
+        evidence = _deserialize_robust_chaos_evidence(
+            _jsonish_dict(data["robust_chaos_evidence"]))
+        return Dict{String, Any}(
+            "robust_chaos_certificate" => evidence.certificate,
+            "robust_chaos_evidence" => evidence,
+            "robust_chaos_atlas_snapshot" => _deserialize_snapshot(
+                _jsonish_dict(data["robust_chaos_atlas_snapshot"])),
+            "robust_chaos_cont_config" => _deserialize_continuation_config(
+                _jsonish_dict(data["robust_chaos_cont_config"])),
+            "diagnostics" => _jsonish_dict(data["diagnostics"]),
+        )
+    elseif analysis_type == "chaos_design"
+        return Dict{String, Any}(
+            "chaos_design_result" => _deserialize_chaos_design_result(
+                _jsonish_dict(data["chaos_design_result"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
         )
     end
-    return Dict{String, Any}()
+    error("Unsupported serialized workbench analysis type '$analysis_type'.")
 end
 
 function _serialize_workbench_session(session::WorkbenchSession)
     Dict(
+        "format" => _WORKBENCH_SESSION_FORMAT,
+        "history_storage" => "inline",
         "id" => session.id,
         "analysis_type" => session.analysis_type,
         "system_key" => session.system_key,
@@ -564,12 +759,11 @@ function _hydrate_history_snapshot!(snapshot::WorkbenchSnapshot)
 end
 
 function _lazy_history_snapshot(manifest_entry::AbstractDict{<:AbstractString, <:Any})
-    branch_count = _as_int(get(manifest_entry, "branchCount", 0), 0)
-    sidecar = _as_string(get(manifest_entry, "sidecarFile", ""), "")
-    label = _as_string(get(manifest_entry, "label", "Snapshot"), "Snapshot")
-    raw_id = get(manifest_entry, "id", nothing)
-    snap_id = (raw_id isa AbstractString && !isempty(raw_id)) ? String(raw_id) : string(uuid4())
-    created_at = _deserialize_timestamp(get(manifest_entry, "createdAt", _serialize_timestamp(now())))
+    branch_count = _as_int(manifest_entry["branchCount"])
+    sidecar = _as_string(manifest_entry["sidecarFile"], "")
+    label = _as_string(manifest_entry["label"], "")
+    snap_id = _as_string(manifest_entry["id"], "")
+    created_at = _deserialize_timestamp(manifest_entry["createdAt"])
     lazy_marker = Dict{String, Any}("__lazy__" => Dict{String, Any}(
         "branchCount" => branch_count,
         "sidecarFile" => sidecar
@@ -607,57 +801,170 @@ function _serialize_workbench_session_with_sidecars!(session::WorkbenchSession, 
     main = _serialize_workbench_session(session)
     main["history"] = Any[]
     main["history_manifest"] = history_manifest
-    main["schema_version"] = 2
+    main["history_storage"] = "sidecar"
     return main
 end
 
 function _deserialize_workbench_session(data::AbstractDict{<:AbstractString, <:Any})
-    import_source = _jsonish_dict(get(data, "import_source", Dict{String, Any}()))
+    format = _as_string(get(data, "format", ""), "")
+    format == _WORKBENCH_SESSION_FORMAT || error(
+        "Unsupported workbench session format '$format'; expected '$(_WORKBENCH_SESSION_FORMAT)'.")
+    import_source = _jsonish_dict(data["import_source"])
     !isempty(import_source) && _ensure_imported_spec(import_source)
-    system_key = _as_string(get(data, "system_key", ""), "")
-    system_options = _jsonish_dict(get(data, "system_options", Dict{String, Any}()))
+    system_key = _as_string(data["system_key"], "")
+    system_options = _jsonish_dict(data["system_options"])
     sys, resolved_options = _instantiate_workbench_system(system_key, system_options)
-    schema_version = _as_int(get(data, "schema_version", 1), 1)
-    history = if schema_version >= 2 && haskey(data, "history_manifest")
-        WorkbenchSnapshot[_lazy_history_snapshot(_jsonish_dict(entry)) for entry in get(data, "history_manifest", Any[])]
+    history_storage = _as_string(get(data, "history_storage", ""), "")
+    history = if history_storage == "sidecar"
+        manifest = data["history_manifest"]
+        manifest isa AbstractVector || error(
+            "Sidecar session history_manifest must be a list.")
+        WorkbenchSnapshot[_lazy_history_snapshot(_jsonish_dict(entry)) for entry in manifest]
+    elseif history_storage == "inline"
+        raw_history = data["history"]
+        raw_history isa AbstractVector || error("Inline session history must be a list.")
+        WorkbenchSnapshot[_deserialize_snapshot(snapshot) for snapshot in raw_history]
     else
-        WorkbenchSnapshot[_deserialize_snapshot(snapshot) for snapshot in get(data, "history", Any[])]
+        error("Unsupported workbench history storage '$history_storage'.")
     end
     WorkbenchSession(
-        _as_string(get(data, "id", string(uuid4())), string(uuid4())),
-        _as_string(get(data, "analysis_type", "atlas"), "atlas"),
+        _as_string(data["id"], ""),
+        _as_string(data["analysis_type"], ""),
         system_key,
-        _as_string(get(data, "system_label", sys.name), sys.name),
+        _as_string(data["system_label"], ""),
         sys,
         resolved_options,
         import_source,
-        _as_float_vector(get(data, "base_params", Float64[]), Float64[]),
-        _jsonish_dict(get(data, "run_config", Dict{String, Any}())),
-        _deserialize_session_data(_as_string(get(data, "analysis_type", "atlas"), "atlas"), get(data, "data", Dict{String, Any}())),
+        _as_float_vector(data["base_params"], Float64[]),
+        _jsonish_dict(data["run_config"]),
+        _deserialize_session_data(_as_string(data["analysis_type"], ""), data["data"]),
         history,
-        isnothing(get(data, "current_snapshot", nothing)) ? nothing : _deserialize_snapshot(data["current_snapshot"]),
-        isnothing(get(data, "preview_snapshot", nothing)) ? nothing : _deserialize_snapshot(data["preview_snapshot"]),
-        get(data, "saved_file", nothing),
-        _as_float(get(data, "analysis_runtime_ms", 0.0), 0.0),
-        _as_float(get(data, "preview_runtime_ms", 0.0), 0.0),
-        get(data, "log_file", nothing),
-        get(data, "result_file", nothing),
-        get(data, "cache_key", nothing),
-        _as_bool(get(data, "cache_hit", false), false),
-        _jsonish_dict(get(data, "ui_state", Dict{String, Any}()))
+        isnothing(data["current_snapshot"]) ? nothing : _deserialize_snapshot(data["current_snapshot"]),
+        isnothing(data["preview_snapshot"]) ? nothing : _deserialize_snapshot(data["preview_snapshot"]),
+        data["saved_file"],
+        _as_float(data["analysis_runtime_ms"]),
+        _as_float(data["preview_runtime_ms"]),
+        data["log_file"],
+        data["result_file"],
+        data["cache_key"],
+        _as_bool(data["cache_hit"]),
+        _jsonish_dict(data["ui_state"])
     )
 end
 
-function _write_workbench_result(session::WorkbenchSession, file_path::String)
-    dir = dirname(file_path)
-    !isempty(dir) && !isdir(dir) && mkpath(dir)
+function _workbench_result_payload(session::WorkbenchSession, file_path::String)
     payload = _serialize_workbench_session(session)
     payload["saved_file"] = nothing
     payload["log_file"] = nothing
     payload["result_file"] = file_path
     payload["cache_hit"] = false
+    return payload
+end
+
+function _write_workbench_result(session::WorkbenchSession, file_path::String)
+    dir = dirname(file_path)
+    !isempty(dir) && !isdir(dir) && mkpath(dir)
+    payload = _workbench_result_payload(session, file_path)
     jldsave(file_path; session=payload)
     return file_path
+end
+
+function _write_workbench_result_payload_atomic(payload::AbstractDict, file_path::String)
+    dir = dirname(file_path)
+    !isempty(dir) && !isdir(dir) && mkpath(dir)
+    tmp_path = string(file_path, ".tmp.", Base.Libc.getpid(), ".", rand(UInt32))
+    try
+        jldsave(tmp_path; session=payload)
+        mv(tmp_path, file_path; force=true)
+    catch
+        isfile(tmp_path) && rm(tmp_path; force=true)
+        rethrow()
+    end
+    return filesize(file_path)
+end
+
+_workbench_display_cache_path(result_file::AbstractString) =
+    string(result_file, ".display-cache")
+
+function _write_workbench_display_cache_atomic(
+    plot::AbstractDict,
+    result_file::String,
+    snapshot_id::Union{Nothing, String},
+    enrichment_revision::Int,
+)
+    file_path = _workbench_display_cache_path(result_file)
+    tmp_path = string(file_path, ".tmp.", Base.Libc.getpid(), ".", rand(UInt32))
+    try
+        jldsave(
+            tmp_path;
+            format="workbench-display-v1",
+            snapshot_id=snapshot_id,
+            enrichment_revision=enrichment_revision,
+            plot=plot,
+        )
+        mv(tmp_path, file_path; force=true)
+    catch
+        isfile(tmp_path) && rm(tmp_path; force=true)
+        rethrow()
+    end
+    return filesize(file_path)
+end
+
+function _store_workbench_display_cache!(
+    session::WorkbenchSession,
+    plot::AbstractDict;
+    async::Bool=false,
+)
+    session.data["_display_plot_payload"] = plot
+    target = session.result_file
+    isnothing(target) && return nothing
+    snapshot_id = isnothing(session.current_snapshot) ? nothing : session.current_snapshot.id
+    enrichment = get(session.data, "enrichment", Dict{String, Any}())
+    enrichment_revision = enrichment isa AbstractDict ?
+        _as_int(get(enrichment, "revision", 0), 0) : 0
+    if async
+        let cached_plot = deepcopy(plot),
+                result_file = target,
+                cached_snapshot_id = snapshot_id,
+                cached_enrichment_revision = enrichment_revision,
+                log_file = session.log_file
+            Threads.@spawn try
+                _write_workbench_display_cache_atomic(
+                    cached_plot,
+                    result_file,
+                    cached_snapshot_id,
+                    cached_enrichment_revision,
+                )
+            catch err
+                isnothing(log_file) || _append_workbench_log(
+                    log_file,
+                    "Display cache persistence failed: $(sprint(showerror, err))",
+                )
+            end
+        end
+    else
+        _write_workbench_display_cache_atomic(
+            plot,
+            target,
+            snapshot_id,
+            enrichment_revision,
+        )
+    end
+    return nothing
+end
+
+function _invalidate_workbench_display_cache!(session::WorkbenchSession; remove_file::Bool=false)
+    pop!(session.data, "_display_plot_payload", nothing)
+    if remove_file && !isnothing(session.result_file)
+        file_path = _workbench_display_cache_path(session.result_file)
+        isfile(file_path) && rm(file_path; force=true)
+    end
+    return nothing
+end
+
+function _write_workbench_result_atomic(session::WorkbenchSession, file_path::String)
+    payload = _workbench_result_payload(session, file_path)
+    return _write_workbench_result_payload_atomic(payload, file_path)
 end
 
 function _load_workbench_result(file_path::String; log_file::Union{Nothing, String}=nothing)
@@ -670,6 +977,29 @@ function _load_workbench_result(file_path::String; log_file::Union{Nothing, Stri
     session.log_file = isnothing(log_file) ? get(raw, "log_file", nothing) : log_file
     session.result_file = file_path
     session.cache_hit = true
+    display_file = _workbench_display_cache_path(file_path)
+    if isfile(display_file)
+        try
+            display = JLD2.load(display_file)
+            expected_snapshot_id = isnothing(session.current_snapshot) ?
+                nothing : session.current_snapshot.id
+            enrichment = get(session.data, "enrichment", Dict{String, Any}())
+            expected_revision = enrichment isa AbstractDict ?
+                _as_int(get(enrichment, "revision", 0), 0) : 0
+            if get(display, "format", "") == "workbench-display-v1" &&
+                    get(display, "snapshot_id", nothing) == expected_snapshot_id &&
+                    _as_int(get(display, "enrichment_revision", -1), -1) == expected_revision
+                raw_plot = get(display, "plot", nothing)
+                raw_plot isa AbstractDict &&
+                    (session.data["_display_plot_payload"] = _jsonish_dict(raw_plot))
+            end
+        catch err
+            isnothing(log_file) || _append_workbench_log(
+                log_file,
+                "WARNING: Failed to load display cache '$display_file': $(sprint(showerror, err))",
+            )
+        end
+    end
     _ensure_session_log_file!(session, "Loaded result cache from $(file_path).")
     return session
 end
@@ -769,9 +1099,9 @@ function _load_workbench_session(file_path::String)
 end
 
 """
-Make sure the session has a writable `log_file` after load. The per-session log
-is the authoritative progress / failure trail per the development guide, and without one
-refinements, applies, discards, and route-level errors all happen silently.
+Make sure the session has a writable `log_file` after load. Without the
+per-session progress/failure trail, refinements, applies, discards, and
+route-level errors all happen silently.
 Three cases:
 
   - `session.log_file` is already a valid path → reuse it (the next append will
@@ -802,10 +1132,10 @@ function _restore_snapshot!(session::WorkbenchSession, snapshot_id::String)
     _hydrate_history_snapshot!(target)
     !isnothing(session.current_snapshot) && push!(session.history, session.current_snapshot)
     session.current_snapshot = target
+    _invalidate_workbench_display_cache!(session; remove_file=true)
     deleteat!(session.history, idx)
     session.preview_snapshot = nothing
     session.preview_runtime_ms = 0.0
     _prune_session_trace_cache!(session)
     return session
 end
-

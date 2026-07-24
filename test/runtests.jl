@@ -4,6 +4,7 @@ using DynamicsKit
 using Aqua
 using StaticArrays
 using JSON3
+using JLD2
 using LinearAlgebra
 
 include("support/fixtures.jl")
@@ -16,6 +17,9 @@ const ALL_TEST_FILES = [
     "test_workbench_preview.jl",
     "test_workbench_sessions.jl",
     "test_workbench_runner.jl",
+    "test_workbench_chaos_design.jl",
+    "test_workbench_bcb.jl",
+    "test_workbench_derived.jl",
 ]
 
 const TEST_TARGETS = Dict(
@@ -26,6 +30,10 @@ const TEST_TARGETS = Dict(
         "test_workbench_preview.jl",
         "test_workbench_sessions.jl",
         "test_workbench_runner.jl",
+        "test_workbench_chaos_design.jl",
+        "test_workbench_adaptive.jl",
+        "test_workbench_bcb.jl",
+        "test_workbench_derived.jl",
     ],
     "workbench-catalog" => ["test_workbench_catalog.jl"],
     "workbench_catalog" => ["test_workbench_catalog.jl"],
@@ -39,6 +47,14 @@ const TEST_TARGETS = Dict(
     "workbench_sessions" => ["test_workbench_sessions.jl"],
     "workbench-runner" => ["test_workbench_runner.jl"],
     "workbench_runner" => ["test_workbench_runner.jl"],
+    "workbench-chaos-design" => ["test_workbench_chaos_design.jl"],
+    "workbench_chaos_design" => ["test_workbench_chaos_design.jl"],
+    "workbench-adaptive" => ["test_workbench_adaptive.jl"],
+    "workbench_adaptive" => ["test_workbench_adaptive.jl"],
+    "workbench-bcb" => ["test_workbench_bcb.jl"],
+    "workbench_bcb" => ["test_workbench_bcb.jl"],
+    "workbench-derived" => ["test_workbench_derived.jl"],
+    "workbench_derived" => ["test_workbench_derived.jl"],
     "workbench-slow" => ["test_workbench_slow.jl"],
     "workbench_slow" => ["test_workbench_slow.jl"],
 )

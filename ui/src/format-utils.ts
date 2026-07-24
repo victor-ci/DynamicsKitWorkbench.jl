@@ -8,3 +8,11 @@ export function formatCompactNumber(value: unknown, digits = 4): string {
     .replace(/\.0+$/, '')
     .replace(/(\.\d*?)0+$/, '$1')
 }
+
+export function formatSignificantNumber(value: number, digits = 6): string {
+  if (!Number.isFinite(value)) return '—'
+  return new Intl.NumberFormat('en-US', {
+    maximumSignificantDigits: digits,
+    useGrouping: false,
+  }).format(value)
+}

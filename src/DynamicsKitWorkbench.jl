@@ -19,7 +19,7 @@ using JLD2                  # session/result persistence (jldsave, load, save)
 using Plots                 # PNG / heatmap export (savefig, heatmap, cgrad)
 using Dates
 using Unicode
-using SHA                   # sha1, bytes2hex — source/result fingerprints
+using SHA                   # sha1, sha256, bytes2hex — source/result fingerprints
 using UUIDs                 # uuid4 — session + imported-module ids
 using StaticArrays          # SVector
 using LinearAlgebra         # dot, norm
@@ -45,6 +45,7 @@ include("server/fingerprint.jl")         # stable repr, file/runtime/impl finger
 include("server/cache.jl")               # grid/sample cache engine (alignment/reuse/store/load) + grid_cached_*
 include("server/runtime.jl")             # run-config coercion, runtime overrides, imported-system instantiation, params
 include("server/payload.jl")             # branch/point/trace/snapshot/plot payload shaping + decimation
+include("server/mode_assimilation.jl")   # measured CSV alignment against retained operating-map cross-sections
 include("server/export_backend.jl")      # PNG/heatmap backend export
 include("server/refinement.jl")          # session payload + atlas preview/apply/discard + selection/discovery
 include("server/skeleton_suggest.jl")    # skeleton-parameter suggestion

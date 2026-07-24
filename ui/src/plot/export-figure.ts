@@ -3,7 +3,7 @@
  * only layers on output concerns — format, size, theme, background, base
  * font size, and an optional title. Heatmap PNGs can render server-side from
  * the stored full-resolution grid; everything else rasterizes in the browser
- * from the same figure the plot shows. */
+ * from the full export plot fetched from the server. */
 import type { SessionPayload } from '../api/types'
 import type { BranchViewState } from '../store/branch-view'
 import type { PlotControlsState } from '../store/plot-controls'
@@ -26,8 +26,10 @@ export interface ExportOptions {
   serverRender: boolean
 }
 
-/** Vector output thins dense clouds so SVGs stay tractable (legacy cap). */
+/** Vector output remains bounded so very dense clouds do not create unusable SVG files. */
 export const SVG_CLOUD_CAP = 80_000
+export const exportCloudCap = (format: ExportOptions['format']) =>
+  format === 'svg' ? SVG_CLOUD_CAP : Number.MAX_SAFE_INTEGER
 
 interface ExportPalette extends PlotThemeColors {
   paper: string
@@ -37,12 +39,16 @@ const LIGHT_PALETTE: ExportPalette = {
   font: '#52565c',
   grid: '#e1e0d9',
   muted: '#82888f',
+  accent: '#8f5a00',
+  critical: '#c22f2f',
   paper: '#ffffff',
 }
 const DARK_PALETTE: ExportPalette = {
   font: '#9aa3ad',
   grid: '#22272e',
   muted: '#626b76',
+  accent: '#e8a33c',
+  critical: '#e05c5c',
   paper: '#0d1013',
 }
 
@@ -61,7 +67,12 @@ export function resolveExportPalette(theme: ExportTheme): ExportPalette {
 
 export function serverRenderEligible(session: SessionPayload, format: string): boolean {
   const spec = session.plot as PlotSpec | undefined
-  return format === 'png' && !!spec && typeof spec === 'object' && spec.kind === 'heatmap'
+  return (
+    format === 'png' &&
+    !!spec &&
+    typeof spec === 'object' &&
+    (spec.kind === 'heatmap' || spec.kind === 'adaptiveHeatmap')
+  )
 }
 
 export function exportFileStem(session: SessionPayload): string {
@@ -70,18 +81,24 @@ export function exportFileStem(session: SessionPayload): string {
 }
 
 /** Browser-export figure: the on-screen figure rebuilt with the export
- * palette and output options applied. */
+ * palette and output options applied. Full-resolution export plot payload
+ * (from /export-plot) should be passed as exportPlot to bypass display
+ * decimation and adaptive boundary caps. */
 export function buildExportFigure(
   session: SessionPayload,
   controls: PlotControlsState,
   branchView: BranchViewState,
   options: ExportOptions,
+  exportPlot?: PlotSpec | null,
 ): { data: Record<string, unknown>[]; layout: Record<string, unknown> } | null {
   const palette = resolveExportPalette(options.theme)
-  const figure = buildPlotFigure(session, palette, controls, branchView, {
-    // Vector output builds a node per point, so SVG thins dense clouds;
-    // raster export keeps every point (the legacy guarantee).
-    cloudCap: options.format === 'svg' ? SVG_CLOUD_CAP : Number.MAX_SAFE_INTEGER,
+  // Use the full-resolution export plot if available, else fall back to the
+  // display session (for preview only — production export always passes exportPlot).
+  const exportSession: SessionPayload = exportPlot
+    ? { ...session, plot: exportPlot }
+    : session
+  const figure = buildPlotFigure(exportSession, palette, controls, branchView, {
+    cloudCap: exportCloudCap(options.format),
   })
   if (!figure) return null
   const layout = { ...figure.layout }
@@ -90,8 +107,6 @@ export function buildExportFigure(
   layout.font = { color: palette.font, size: options.fontSize, family: PLOT_FONT_FAMILY }
   const margin = { ...(layout.margin as Record<string, number>) }
   if (options.showTitle && options.title.trim()) {
-    // Title pins to the container top; the legend keeps its slot just above
-    // the plot area, so the top margin must hold both without overlap.
     layout.title = {
       text: options.title.trim(),
       font: { size: options.fontSize + 6, color: palette.font },

@@ -6,6 +6,7 @@
  * colorscale with the optional Lyapunov views. */
 import type { SessionPayload } from '../api/types'
 import type {
+  AdaptiveHeatmapPlotSpec,
   HeatmapPlotSpec,
   OverlayPlotSpec,
   PhasePlotSpec,
@@ -17,6 +18,11 @@ import type {
 import type { PlotControlsState, PlotLabelOverrides } from '../store/plot-controls'
 import { branchIsVisible, type BranchViewState } from '../store/branch-view'
 import { atlasOverlayShapes, atlasSeedPointTrace } from './atlas-overlays'
+import { buildReachabilityFigure } from './reachability-figure'
+import { buildToleranceFigure, resolveToleranceLayer } from './tolerance-figure'
+import { buildRegimeBoundaryFigure } from './regime-boundary-figure'
+import { buildAdaptiveHeatmapFigure } from './adaptive-heatmap-figure'
+import { buildModeAlignmentFigure } from './mode-alignment-figure'
 import {
   CLOUD_GREY,
   CLOUD_LOD_DEFAULT_TARGET,
@@ -26,6 +32,7 @@ import {
 import type { SelectionBoundsLike } from './selection-utils'
 import { forEachSampledIndex } from './decimation'
 import {
+  branchColorPalette,
   categoricalColor,
   createPaletteRegistry,
   periodColor,
@@ -33,6 +40,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
+import { computeBackendTelemetryNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -41,13 +49,30 @@ import {
   type PeriodLabelCandidate,
 } from './period-label-utils'
 import { plotPropertyLabel } from './plot-property-utils'
-import { normalizeSpecialPointTypeKey, specialPointStyle } from './special-points'
+import {
+  borderCollisionPresentation,
+  normalFormPresentation,
+  normalizeSpecialPointTypeKey,
+  specialPointDisplayLabel,
+  specialPointStyle,
+} from './special-points'
+import {
+  codim2IsUnavailable,
+  codim2LocusLabel,
+  codim2MarkerStyle,
+  codim2SpecialPointLabel,
+  codim2StatusLabel,
+  codim2TestValueLine,
+} from './codim2-special-points'
+import type { Codim2SpecialPointSpec } from './types'
 import { traceNumericArray } from './trace-data'
 
 export interface PlotThemeColors {
   font: string
   grid: string
   muted: string
+  accent?: string
+  critical?: string
   /** Hover-label surface/border; omitted (exports) falls back to grid tones. */
   surface?: string
   border?: string
@@ -147,21 +172,44 @@ function periodHeatmapColorscale(maxPeriod: number): [number, string][] {
   return stops
 }
 
-function periodHeatmapTicks(maxPeriod: number, zeroLabel = '0 / chaotic') {
+export function periodHeatmapTicks(maxPeriod: number, zeroLabel = 'Unresolved / high-period') {
   const upperPeriod = Math.max(1, Math.floor(Number(maxPeriod) || 1))
   const values = Array.from({ length: upperPeriod + 1 }, (_, period) => period)
   return {
     tickvals: values,
-    ticktext: values.map((period) => (period === 0 ? zeroLabel : String(period))),
+    ticktext: values.map((period) => (period === 0 ? zeroLabel : `Period ${period}`)),
   }
 }
 
-function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey: string, yKey: string) {
+function escapePlotlyText(value: unknown): string {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+export function specialPointTraces(
+  snapshot: SnapshotPlotSpec | null | undefined,
+  xKey: string,
+  yKey: string,
+  mutedColor: string,
+) {
   const points = snapshot?.specialPoints ?? []
   if (!points.length) return []
   const groups = new Map<
     string,
-    { x: number[]; y: number[]; periods: number[]; style: ReturnType<typeof specialPointStyle> }
+    {
+      x: number[]
+      y: number[]
+      periods: number[]
+      hover: string[]
+      label: string
+      symbol: string
+      color: string
+      lineColor: string
+    }
   >()
   for (const sp of points) {
     const x = Number(sp[xKey])
@@ -169,29 +217,74 @@ function specialPointTraces(snapshot: SnapshotPlotSpec | null | undefined, xKey:
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue
     const type = String(sp.type ?? '')
     const typeKey = normalizeSpecialPointTypeKey(type)
-    let group = groups.get(typeKey)
+    const period = Number(sp.period) || 0
+    let label: string
+    let symbol: string
+    let color: string
+    let lineColor: string
+    let hover: string
+    if (typeKey === 'bcb') {
+      // BCB markers are distinct: filled hexagram + scenario color when ok,
+      // open + muted when a non-ok status is reported (never a fabricated
+      // scenario). Hover reports the honest classifier fields only.
+      const bcb = borderCollisionPresentation(sp)
+      label = escapePlotlyText(bcb.label)
+      symbol = bcb.ok ? bcb.symbol : `${bcb.symbol}-open`
+      color = bcb.ok ? bcb.color : mutedColor
+      lineColor = bcb.ok ? '#0b1220' : mutedColor
+      const event = escapePlotlyText(
+        typeof sp.event === 'string' && sp.event ? sp.event : 'border',
+      )
+      const companion = bcb.companion ? '<br>companion cycle present' : ''
+      const inference = bcb.inference ? `<br>${escapePlotlyText(bcb.inference)}` : ''
+      const parameter = Number(sp.param)
+      const parameterText = sp.parameterLocated === false
+        ? 'parameter unavailable'
+        : Number.isFinite(parameter)
+        ? `parameter=${parameter.toFixed(6)}`
+        : `${x.toFixed(5)}, ${y.toFixed(5)}`
+      hover =
+        `${escapePlotlyText(bcb.label)}<br>event ${event} · P${period}<br>${parameterText}` +
+        `<br>${escapePlotlyText(bcb.scenarioLabel)} · status ${escapePlotlyText(bcb.statusLabel)}` +
+        companion +
+        inference
+    } else {
+      const style = specialPointStyle(type)
+      label = specialPointDisplayLabel(type, sp.normalForm)
+      symbol = style.symbol
+      color = style.color
+      lineColor = '#0b1220'
+      const normalForm = normalFormPresentation(sp.normalForm)
+      hover =
+        `${escapePlotlyText(label)}<br>P${period} · ${x.toFixed(5)}, ${y.toFixed(5)}` +
+        (normalForm ? `<br>${escapePlotlyText(normalForm.summary)}` : '')
+    }
+    const groupKey = `${typeKey}:${label}`
+    let group = groups.get(groupKey)
     if (!group) {
-      group = { x: [], y: [], periods: [], style: specialPointStyle(type) }
-      groups.set(typeKey, group)
+      group = { x: [], y: [], periods: [], hover: [], label, symbol, color, lineColor }
+      groups.set(groupKey, group)
     }
     group.x.push(x)
     group.y.push(y)
-    group.periods.push(Number(sp.period) || 0)
+    group.periods.push(period)
+    group.hover.push(hover)
   }
   return Array.from(groups.values()).map((group) => ({
     type: 'scattergl',
     mode: 'markers',
     x: group.x,
     y: group.y,
-    name: group.style.label,
+    name: group.label,
     customdata: group.periods,
+    text: group.hover,
     marker: {
-      symbol: group.style.symbol,
-      color: group.style.color,
+      symbol: group.symbol,
+      color: group.color,
       size: 9,
-      line: { color: '#0b1220', width: 1 },
+      line: { color: group.lineColor, width: 1 },
     },
-    hovertemplate: `${group.style.label}<br>P%{customdata} · %{x:.5f}, %{y:.5f}<extra></extra>`,
+    hovertemplate: '%{text}<extra></extra>',
     showlegend: true,
   }))
 }
@@ -319,7 +412,7 @@ function overlaySnapshotTraces(
     x: group.x,
     y: group.y,
     // Per-branch metadata riding on the trace for the CSV export's
-    // property columns.
+    // property columns (legacy per-point rows fidelity).
     _period: group.period,
     _stability: group.stability,
     _branchId: group.branchId,
@@ -484,7 +577,7 @@ function buildOverlay(
     )
   }
   if (controls.showCurrent && controls.showSpecialPoints) {
-    traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp))
+    traces.push(...specialPointTraces(spec.currentSnapshot, xProp, yProp, theme.muted))
   }
 
   const layout = baseLayout(spec, session, theme, controls)
@@ -608,7 +701,13 @@ function buildScatter(
         x: sample.x,
         y: sample.y,
         marker: {
-          color: series.markerColor ?? STABLE_COLOR,
+            color:
+              series.markerColor ??
+              (series.markerRole === 'accent'
+                ? (theme.accent ?? theme.font)
+                : series.markerRole === 'critical'
+                  ? (theme.critical ?? theme.muted)
+                  : STABLE_COLOR),
           size: cloudMarkerSize(sample.count, controls.pointSize),
           opacity: controls.bruteForceOpacity + 0.2,
         },
@@ -686,7 +785,15 @@ function buildScatter(
       y: sampled.y,
       name: series.name ?? `Series ${index + 1}`,
       marker: {
-        color: series.markerColor ?? (dense ? CLOUD_GREY : periodColor(index + 1)),
+        color:
+          series.markerColor ??
+          (series.markerRole === 'accent'
+            ? (theme.accent ?? theme.font)
+            : series.markerRole === 'critical'
+              ? (theme.critical ?? theme.muted)
+              : dense
+                ? CLOUD_GREY
+                : periodColor(index + 1)),
         size: dense ? 2.4 : controls.pointSize + 1.8,
         opacity: dense ? 0.55 : 0.9,
       },
@@ -726,12 +833,180 @@ export function lyapunovDisplayFromControls(
   return { colorMin, colorMax, maskXBelow: controls.lyapunovMaskXBelow }
 }
 
+function categoricalColorscale(colors: string[]): [number, string][] {
+  if (colors.length <= 1) return [[0, colors[0] ?? '#64748b'], [1, colors[0] ?? '#64748b']]
+  const stops: [number, string][] = []
+  for (let index = 0; index < colors.length; index += 1) {
+    const lower = index / colors.length
+    const upper = (index + 1) / colors.length
+    stops.push([lower, colors[index]], [upper, colors[index]])
+  }
+  return stops
+}
+
+function completeCategoricalColors(labels: string[], colors: string[]): string[] {
+  return labels.map((_, index) => {
+    const configured = colors[index]?.trim()
+    return configured || branchColorPalette[index % branchColorPalette.length]
+  })
+}
+
+function categoricalCellLabels(
+  z: (number | null)[][],
+  labels: string[],
+  configured?: string[][],
+): string[][] {
+  const shapeMatches =
+    configured?.length === z.length &&
+    configured.every((row, index) => row.length === z[index].length)
+  if (configured && shapeMatches) return configured
+  return z.map((row) =>
+    row.map((value) => {
+      if (typeof value === 'number' && Number.isInteger(value) && labels[value] != null) {
+        return labels[value]
+      }
+      return value == null ? 'Unresolved' : String(value)
+    }),
+  )
+}
+
+/** Build Plotly marker traces for codim-2 organising points overlaid on a
+ * heatmap.  Points are grouped by (kind, available/unavailable) so each group
+ * gets a single legend entry.  Unavailable points render open/muted.
+ * @param points      The codim2SpecialPoints array from the plot payload.
+ * @param xAxisLabel  Human label for the primary-param axis (hover copy).
+ * @param yAxisLabel  Human label for the secondary-param axis (hover copy).
+ * @param accentColor Theme accent token for available markers.
+ * @param mutedColor  Theme muted token for unavailable markers.
+ * @param outlineColor Theme surface/grid token for marker outlines.
+ */
+export function codim2SpecialPointMarkerTraces(
+  points: Codim2SpecialPointSpec[] | undefined,
+  xAxisLabel: string,
+  yAxisLabel: string,
+  accentColor: string,
+  mutedColor: string,
+  outlineColor: string,
+): Record<string, unknown>[] {
+  if (!points || points.length === 0) return []
+
+  const groups = new Map<
+    string,
+    {
+      x: number[]
+      y: number[]
+      hover: string[]
+      label: string
+      symbol: string
+      color: string
+      lineColor: string
+    }
+  >()
+
+  for (const pt of points) {
+    const x = Number(pt.primaryParam)
+    const y = Number(pt.secondaryParam)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+
+    const unavailable = codim2IsUnavailable(pt)
+    const kindLabel = codim2SpecialPointLabel(pt.kind)
+    const locusLabel = codim2LocusLabel(pt.locusKind)
+    const statusLabel = codim2StatusLabel(pt.status)
+    const period = Number(pt.period) || 1
+    const style = codim2MarkerStyle(pt.kind)
+
+    // Unavailable points are open/muted; available points use the theme accent.
+    const symbol = unavailable ? `${style.symbol}-open` : style.symbol
+    const color = unavailable ? mutedColor : accentColor
+    const lineColor = unavailable ? mutedColor : outlineColor
+    const groupLabel = unavailable ? `${kindLabel} (unavailable)` : kindLabel
+
+    const hover =
+      `${escapePlotlyText(kindLabel)} · ${escapePlotlyText(locusLabel)}<br>` +
+      `P${period}<br>` +
+      `${escapePlotlyText(xAxisLabel)}=${x.toFixed(6)}<br>` +
+      `${escapePlotlyText(yAxisLabel)}=${y.toFixed(6)}<br>` +
+      `Status: ${escapePlotlyText(statusLabel)}` +
+      codim2TestValueLine(pt.testValue)
+
+    const groupKey = `${String(pt.kind ?? '')}:${unavailable ? 'unavail' : 'avail'}`
+    let group = groups.get(groupKey)
+    if (!group) {
+      group = { x: [], y: [], hover: [], label: groupLabel, symbol, color, lineColor }
+      groups.set(groupKey, group)
+    }
+    group.x.push(x)
+    group.y.push(y)
+    group.hover.push(hover)
+  }
+
+  return Array.from(groups.values()).map((group) => ({
+    type: 'scattergl',
+    mode: 'markers',
+    x: group.x,
+    y: group.y,
+    name: group.label,
+    text: group.hover,
+    marker: {
+      symbol: group.symbol,
+      color: group.color,
+      size: 10,
+      line: { color: group.lineColor, width: 1.2 },
+    },
+    hovertemplate: '%{text}<extra></extra>',
+    showlegend: true,
+  }))
+}
+
+function buildCategoricalHeatmap(
+  spec: HeatmapPlotSpec,
+  session: SessionPayload,
+  theme: PlotThemeColors,
+  controls: PlotControlsState,
+): PlotFigure {
+  const labels = spec.categoricalLabels ?? []
+  const colors = completeCategoricalColors(labels, spec.categoricalColors ?? [])
+  const z = spec.z ?? []
+  const cellLabels = categoricalCellLabels(z, labels, spec.cellLabels)
+  const rows = spec.z?.length ?? 0
+  const cols = spec.z?.[0]?.length ?? 0
+  const traces: Record<string, unknown>[] = [
+    {
+      type: 'heatmap',
+      zsmooth: false,
+      x: spec.x,
+      y: spec.y,
+      z,
+      text: cellLabels,
+      zmin: -0.5,
+      zmax: Math.max(0.5, labels.length - 0.5),
+      colorscale: categoricalColorscale(colors),
+      colorbar: {
+        title: { text: spec.colorbarTitle ?? '' },
+        tickvals: labels.map((_, index) => index),
+        ticktext: labels,
+        tickfont: { color: theme.font },
+      },
+      hovertemplate: '%{x:.5g}, %{y:.5g}<br>%{text}<extra></extra>',
+    },
+  ]
+  return {
+    traces,
+    layout: baseLayout(spec, session, theme, controls),
+    subtitle: 'Final per-seed certificate classifications',
+    telemetry: `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} classified seeds`,
+  }
+}
+
 function buildHeatmap(
   spec: HeatmapPlotSpec,
   session: SessionPayload,
   theme: PlotThemeColors,
   controls: PlotControlsState,
 ): PlotFigure {
+  if ((spec.categoricalLabels?.length ?? 0) > 0) {
+    return buildCategoricalHeatmap(spec, session, theme, controls)
+  }
   // The Lyapunov field's z IS the exponent grid, so 'auto' resolves to the
   // diverging Lyapunov view there; other heatmaps default to the period view.
   const requestedView =
@@ -752,7 +1027,16 @@ function buildHeatmap(
   )
   const tickConfig = view.tickMode === 'lyapunov'
     ? {}
-    : periodHeatmapTicks(view.maxPeriod, spec.zeroLabel ?? '0 / chaotic')
+    : periodHeatmapTicks(view.maxPeriod, spec.zeroLabel ?? 'Unresolved / high-period')
+  const periodHoverText = view.isLyapunovView
+    ? undefined
+    : view.zValues.map((row) =>
+        row.map((period) =>
+          period === 0
+            ? (spec.zeroLabel ?? 'Unresolved / high-period')
+            : `Period ${period}`,
+        ),
+      )
   const traces: Record<string, unknown>[] = [
     {
       type: 'heatmap',
@@ -766,12 +1050,15 @@ function buildHeatmap(
       zmax: view.isLyapunovView ? view.lyapunovColorMax : view.maxPeriod + 0.5,
       zmid: view.isLyapunovView ? 0 : undefined,
       colorscale: view.isLyapunovView ? 'RdBu' : periodHeatmapColorscale(view.maxPeriod),
+      text: periodHoverText,
       colorbar: {
         title: { text: view.isLyapunovView ? (spec.lyapunovLayer?.colorbarTitle ?? spec.colorbarTitle ?? '') : (spec.colorbarTitle ?? '') },
         tickfont: { color: theme.font },
         ...tickConfig,
       },
-      hovertemplate: view.hoverTemplate,
+      hovertemplate: view.isLyapunovView
+        ? view.hoverTemplate
+        : '%{x:.5f}, %{y:.5f}<br>%{text}<extra></extra>',
     },
   ]
   if (view.showZeroContour && spec.lyapunovLayer) {
@@ -807,10 +1094,30 @@ function buildHeatmap(
       showlegend: true,
     })
   }
+  // Codim-2 organising-point markers are overlaid after curve lines so they
+  // sit on top in the stacking order.  Axis titles feed the hover copy.
+  const xLabel = String((spec.layout?.xTitle ?? spec.layout?.['xTitle'] ?? 'a') as string)
+  const yLabel = String((spec.layout?.yTitle ?? spec.layout?.['yTitle'] ?? 'b') as string)
+  const c2spPoints = spec.codim2SpecialPoints ?? []
+  if (c2spPoints.length > 0) {
+    traces.push(
+      ...codim2SpecialPointMarkerTraces(
+        c2spPoints,
+        xLabel,
+        yLabel,
+        theme.accent ?? theme.font,
+        theme.muted,
+        theme.surface ?? theme.grid,
+      ),
+    )
+  }
   const rows = spec.z?.length ?? 0
   const cols = spec.z?.[0]?.length ?? 0
   const subtitle = `${view.isLyapunovView ? 'Lyapunov view' : `periods up to ${view.maxPeriod}`}${view.showZeroContour ? ' · zero contour' : ''}${(spec.curveOverlays?.length ?? 0) > 0 ? ` · ${spec.curveOverlays!.length} traced curves` : ''}`
   let telemetry = `${cols}×${rows} grid · ${(cols * rows).toLocaleString()} cells`
+  if (c2spPoints.length > 0) {
+    telemetry += ` · ${c2spPoints.length} organising point${c2spPoints.length === 1 ? '' : 's'}`
+  }
   if (view.isLyapunovView) {
     if (controls.lyapunovRangeMode !== 'full' && view.lyapunovColorMin !== null && view.lyapunovColorMax !== null) {
       const modeLabel = controls.lyapunovRangeMode === 'robust' ? 'robust' : 'custom'
@@ -820,6 +1127,8 @@ function buildHeatmap(
       telemetry += ` · masking x < ${controls.lyapunovMaskXBelow.toFixed(4)}`
     }
   }
+  const backendNote = computeBackendTelemetryNote(spec.computeBackend)
+  if (backendNote) telemetry += ` · ${backendNote}`
   return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 
@@ -1084,6 +1393,32 @@ function selectionShape(selection: SelectionBoundsLike) {
   }
 }
 
+function _adaptiveHeatmapSubtitle(spec: AdaptiveHeatmapPlotSpec): string {
+  const sysName = spec.layout?.title ?? ''
+  return sysName ? `Adaptive operating map — ${sysName}` : 'Adaptive operating map'
+}
+
+export function adaptiveHeatmapTelemetry(spec: AdaptiveHeatmapPlotSpec): string {
+  const s = spec.summary
+  const lod = spec.raster?.lodMeta
+  if (!s && !lod) return ''
+  const parts: string[] = []
+  if (s?.budgetUsed != null && s.totalBudget != null) parts.push(`${s.budgetUsed}/${s.totalBudget} evals`)
+  if (s?.coarseEvals != null) parts.push(`${s.coarseEvals} coarse`)
+  if (s?.refinementEvals != null) parts.push(`${s.refinementEvals} refined`)
+  if (lod?.rasterW != null && lod.rasterH != null) parts.push(`${lod.rasterW}×${lod.rasterH} raster`)
+  if (lod?.originalLeafCount != null) parts.push(`${lod.originalLeafCount} leaves`)
+  if (s?.boundarySegments != null) parts.push(`${s.boundarySegments} boundaries`)
+  const depthReached = s?.maxDepthReached ?? lod?.maxDepthReached
+  const depthAllowed = s?.maxDepthAllowed ?? lod?.maxDepthAllowed
+  if (depthReached != null) parts.push(`depth ${depthReached}${depthAllowed != null ? `/${depthAllowed}` : ''}`)
+  if (spec.computeBackend && spec.computeBackend !== 'cpu') parts.push(spec.computeBackend)
+  if (s?.budgetExhausted) parts.push('⚠ budget exhausted')
+  if ((s?.uninspectedCells ?? 0) > 0) parts.push(`${s?.uninspectedCells} uninspected`)
+  if (lod?.aggregated) parts.push('aggregated')
+  return parts.join('  ·  ')
+}
+
 export function buildPlotFigure(
   session: SessionPayload,
   theme: PlotThemeColors,
@@ -1137,10 +1472,29 @@ function buildFigureForKind(
       return buildScatter(spec, session, theme, controls, options, branchView)
     case 'heatmap':
       return buildHeatmap(spec, session, theme, controls)
+    case 'adaptiveHeatmap': {
+      const fig = buildAdaptiveHeatmapFigure(spec as AdaptiveHeatmapPlotSpec, theme, {
+        showBoundarySegments: controls.showAdaptiveBoundarySegments !== false,
+      })
+      return {
+        traces: fig.data as Record<string, unknown>[],
+        layout: { ...(fig.layout as Record<string, unknown>), uirevision: session.id },
+        subtitle: _adaptiveHeatmapSubtitle(spec as AdaptiveHeatmapPlotSpec),
+        telemetry: adaptiveHeatmapTelemetry(spec as AdaptiveHeatmapPlotSpec),
+      }
+    }
     case 'phase_portrait':
       return buildPhasePortrait(spec, session, theme, controls)
     case 'spectrum':
       return buildSpectrum(spec, session, theme, controls)
+    case 'reachability':
+      return buildReachabilityFigure(spec, theme)
+    case 'toleranceHeatmap':
+      return buildToleranceFigure(spec, resolveToleranceLayer(spec, controls.toleranceLayer), theme)
+    case 'regimeBoundary':
+      return buildRegimeBoundaryFigure(spec, theme)
+    case 'modeAlignment':
+      return buildModeAlignmentFigure(spec, theme)
     default:
       return null
   }

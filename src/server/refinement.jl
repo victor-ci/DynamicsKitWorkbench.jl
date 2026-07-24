@@ -5,6 +5,38 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
     diagnostics = _plain(get(session.data, "diagnostics", Dict{String, Any}()))
     current_family_metadata = !isnothing(session.current_snapshot) ? _snapshot_cached_branch_metadata(session, session.current_snapshot) : nothing
     preview_family_metadata = !isnothing(session.preview_snapshot) ? _snapshot_cached_branch_metadata(session, session.preview_snapshot) : nothing
+    source_session_id = let v = get(session.data, "source_session_id", nothing)
+        s = isnothing(v) ? "" : _as_string(v, "")
+        isempty(s) ? nothing : s
+    end
+    plot_payload = _plot_payload(
+        session;
+        omit_current_snapshot=omit_current_snapshot,
+        current_family_metadata=current_family_metadata,
+        preview_family_metadata=preview_family_metadata,
+    )
+    current_snapshot_payload = if isnothing(session.current_snapshot)
+        nothing
+    else
+        plotted_snapshot = plot_payload isa AbstractDict ?
+            get(plot_payload, "currentSnapshot", nothing) : nothing
+        if plotted_snapshot isa AbstractDict &&
+                get(plotted_snapshot, "branches", nothing) isa AbstractVector
+            Dict{String, Any}(
+                "id" => session.current_snapshot.id,
+                "label" => session.current_snapshot.label,
+                "createdAt" => string(session.current_snapshot.created_at),
+                "branches" => plotted_snapshot["branches"],
+                "refinementSummary" => copy(session.current_snapshot.refinement_summary),
+            )
+        else
+            _snapshot_metadata_payload(
+                session,
+                session.current_snapshot;
+                family_metadata=current_family_metadata,
+            )
+        end
+    end
     Dict(
         "id" => session.id,
         "analysisType" => session.analysis_type,
@@ -12,14 +44,15 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "systemLabel" => session.system_label,
         "paramNames" => [String(name) for name in session.system.param_names],
         "parameterDocs" => get(_workbench_system_spec(session.system_key), "parameterDocs", Dict{String, Any}()),
-        "plot" => _plot_payload(session; omit_current_snapshot=omit_current_snapshot, current_family_metadata=current_family_metadata, preview_family_metadata=preview_family_metadata),
-        "currentSnapshot" => isnothing(session.current_snapshot) ? nothing : _snapshot_metadata_payload(session, session.current_snapshot; family_metadata=current_family_metadata),
+        "plot" => plot_payload,
+        "currentSnapshot" => current_snapshot_payload,
         "previewSnapshot" => isnothing(session.preview_snapshot) ? nothing : _snapshot_metadata_payload(session, session.preview_snapshot; family_metadata=preview_family_metadata),
         "historyLength" => length(session.history),
         "history" => [_snapshot_summary(snapshot) for snapshot in session.history],
         "periods" => periods,
         "skeletonParams" => skeleton_params,
         "supportsRefinement" => session.analysis_type == "atlas",
+        "sourceSessionId" => source_session_id,
         "hasPriorDiscovery" => _session_has_prior_discovery(session),
         "savedFile" => session.saved_file,
         "analysisRuntimeMs" => _session_total_runtime_ms(session),
@@ -27,13 +60,68 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "resultFile" => session.result_file,
         "cacheKey" => session.cache_key,
         "cacheHit" => session.cache_hit,
+        "enrichment" => session.analysis_type == "atlas" ?
+            _plain(get(session.data, "enrichment", Dict{String, Any}())) : nothing,
+        "cacheWriteStatus" => let rf = session.result_file, e = isnothing(rf) ? nothing : _reported_cache_write_status(rf)
+            isnothing(e) ? nothing : Dict("status" => String(e.status), "error" => e.error_message, "fileSize" => e.file_size)
+        end,
         "runConfig" => copy(session.run_config),
         "diagnostics" => diagnostics,
+        "modeAssimilationView" => let alignment = get(session.data, "mode_assimilation", nothing)
+            alignment isa ModeSequenceAlignment ?
+                _mode_assimilation_view_payload(session, alignment) :
+                nothing
+        end,
         "uiState" => _plain(session.ui_state),
         "atlasCoverageSummary" => atlas_summary,
         "atlasGapCount" => session.analysis_type == "atlas" ? length(session.data["atlas_result"].gaps) : nothing,
         "atlasWindowCount" => session.analysis_type == "atlas" ? length(session.data["atlas_result"].windows) : nothing
     )
+end
+
+function _certificate_evidence_session_payload(
+    session::WorkbenchSession,
+    view::AbstractString,
+)
+    session.analysis_type == "robust_chaos" || error(
+        "Evidence views are available only for robust-chaos certificate sessions.")
+    analysis_type = get(
+        Dict("lyapunov" => "lyapunov_diagram", "atlas" => "atlas", "basins" => "basins"),
+        String(view),
+        nothing,
+    )
+    isnothing(analysis_type) && error(
+        "Unknown certificate evidence view '$view'. Choose lyapunov, atlas, or basins.")
+
+    payload = _session_payload(session)
+    payload["id"] = "$(session.id):evidence:$(view)"
+    payload["analysisType"] = analysis_type
+    payload["plot"] = _robust_chaos_evidence_plot_payload(session, view)
+    payload["supportsRefinement"] = false
+    payload["evidenceView"] = String(view)
+    payload["evidenceSourceSessionId"] = session.id
+
+    snapshot = view == "atlas" ?
+        get(session.data, "robust_chaos_atlas_snapshot", nothing) :
+        nothing
+    payload["currentSnapshot"] = snapshot isa WorkbenchSnapshot ?
+        _snapshot_metadata_payload(session, snapshot) :
+        nothing
+    payload["previewSnapshot"] = nothing
+    payload["history"] = Any[]
+    payload["historyLength"] = 0
+
+    evidence = get(session.data, "robust_chaos_evidence", nothing)
+    if view == "atlas" && evidence isa RobustChaosEvidence
+        payload["atlasCoverageSummary"] = _plain(evidence.atlas.coverage_summary)
+        payload["atlasGapCount"] = length(evidence.atlas.gaps)
+        payload["atlasWindowCount"] = length(evidence.atlas.windows)
+    else
+        payload["atlasCoverageSummary"] = nothing
+        payload["atlasGapCount"] = nothing
+        payload["atlasWindowCount"] = nothing
+    end
+    return payload
 end
 
 _session_total_runtime_ms(session::WorkbenchSession) = session.analysis_runtime_ms + session.preview_runtime_ms
@@ -48,6 +136,7 @@ function _apply_preview_snapshot!(session::WorkbenchSession)
     !isnothing(session.current_snapshot) && push!(session.history, session.current_snapshot)
     session.current_snapshot = session.preview_snapshot
     session.preview_snapshot = nothing
+    _invalidate_workbench_display_cache!(session)
     _prune_session_trace_cache!(session)
     session.analysis_runtime_ms += session.preview_runtime_ms
     session.preview_runtime_ms = 0.0
@@ -492,6 +581,9 @@ function _discover_selection_branches(session::WorkbenchSession,
         end
     else
         for (period_idx, item) in enumerate(period_jobs)
+            # Sequential discovery: check between periods so Stop is honored
+            # without waiting for every remaining period to be searched.
+            _check_workbench_abort()
             threaded_branches = threaded && length(item.skeleton_params) <= 1
             for (skeleton_idx, skeleton_param) in enumerate(item.skeleton_params)
                 candidate_results[period_idx][skeleton_idx] = _selection_discovery_candidate_set(

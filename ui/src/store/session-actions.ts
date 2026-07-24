@@ -1,4 +1,5 @@
-import type { SessionPayload } from '../api/types'
+import { getRunCacheStatus } from '../api/client'
+import type { CacheWriteStatusPayload, SessionPayload } from '../api/types'
 import { useCatalogStore } from './catalog'
 import { useConfigStore } from './config'
 import { usePlotControlsStore, type PlotControlsState } from './plot-controls'
@@ -20,6 +21,7 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     logX: s.logX,
     logY: s.logY,
     showLegend: s.showLegend,
+    toleranceLayer: s.toleranceLayer,
     showSpecialPoints: s.showSpecialPoints,
     showAtlasWindows: s.showAtlasWindows,
     showAtlasGaps: s.showAtlasGaps,
@@ -43,6 +45,8 @@ export function plotControlsSnapshot(): Record<string, unknown> {
     lineWidth: s.lineWidth,
     bruteForceOpacity: s.bruteForceOpacity,
     cloudLodTarget: s.cloudLodTarget,
+    showAdaptiveBoundarySegments: s.showAdaptiveBoundarySegments,
+    adaptiveBoundaryLimit: s.adaptiveBoundaryLimit,
   }
   return snapshot as unknown as Record<string, unknown>
 }
@@ -81,10 +85,41 @@ export function adoptSession(session: SessionPayload, sourceLabel: string) {
     useConfigStore
       .getState()
       .adoptRunConfig(system, (session.runConfig as Record<string, unknown>) ?? {}, catalog.optionSchema)
+    useConfigStore
+      .getState()
+      .adoptSystemOptions((session.systemOptions as Record<string, unknown> | undefined) ?? {})
   }
   restorePlotControls(session.uiState)
   const run = useRunStore.getState()
+  run.setPendingDerivedFrom(null)
   run.setSession(session)
   run.addLog(`Loaded session from ${sourceLabel}.`, 'success')
   useUiStore.getState().toast(`Loaded “${sourceLabel}”`)
+}
+
+
+export function startCacheStatusPoll(
+  sessionId: string,
+  onUpdate: (status: CacheWriteStatusPayload) => void,
+): () => void {
+  let active = true
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+
+  async function poll() {
+    if (!active) return
+    try {
+      const data = await getRunCacheStatus(sessionId)
+      if (!active) return
+      onUpdate(data)
+      if (data.status === 'pending') timeoutId = setTimeout(poll, 2000)
+    } catch {
+      if (active) timeoutId = setTimeout(poll, 5000)
+    }
+  }
+
+  void poll()
+  return () => {
+    active = false
+    if (timeoutId !== null) clearTimeout(timeoutId)
+  }
 }

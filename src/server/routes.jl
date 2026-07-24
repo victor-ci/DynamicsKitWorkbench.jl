@@ -39,7 +39,8 @@ function _api_handler(req::HTTP.Request)
         path == "/api/health" && return _api_response(Dict("ok" => true))
         path == "/api/analyses" && return _api_response(Dict(
             "items" => _workbench_analysis_specs(),
-            "optionSchema" => _workbench_analysis_option_schema()
+            "optionSchema" => _workbench_analysis_option_schema(),
+            "computeCapabilities" => _workbench_compute_capabilities()
         ))
         path == "/api/systems" && return _api_response(Dict("items" => _workbench_system_specs()))
         if req.method == "GET" && path == "/api/runs/active-progress"
@@ -104,7 +105,16 @@ function _api_handler(req::HTTP.Request)
             lock(_WORKBENCH_LOCK) do
                 _WORKBENCH_SESSIONS[session.id] = session
             end
-            return _api_response(Dict("session" => _session_payload(session)))
+            display_started_ns = time_ns()
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Preparing display")
+            response_payload = _session_payload(session)
+            isnothing(session.log_file) || _append_workbench_log(
+                session.log_file,
+                "Display payload ready in $(round((time_ns() - display_started_ns) / 1.0e6, digits=2)) ms.",
+            )
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Ready")
+            _start_atlas_enrichment!(session)
+            return _api_response(Dict("session" => response_payload))
         elseif req.method == "POST" && path == "/api/runs"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             local session
@@ -119,7 +129,116 @@ function _api_handler(req::HTTP.Request)
             lock(_WORKBENCH_LOCK) do
                 _WORKBENCH_SESSIONS[session.id] = session
             end
-            return _api_response(Dict("session" => _session_payload(session)))
+            display_started_ns = time_ns()
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Preparing display")
+            response_payload = _session_payload(session)
+            _store_workbench_display_cache!(session, response_payload["plot"]; async=true)
+            isnothing(session.log_file) || _append_workbench_log(
+                session.log_file,
+                "Display payload ready in $(round((time_ns() - display_started_ns) / 1.0e6, digits=2)) ms.",
+            )
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Ready")
+            _start_atlas_enrichment!(session)
+            return _api_response(Dict("session" => response_payload))
+        elseif req.method == "GET" && length(parts) == 5 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "evidence"
+            session = _session_from_path(parts)
+            return _api_response(Dict(
+                "session" => _certificate_evidence_session_payload(session, parts[5]),
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "regime-boundary"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            return _api_response(Dict("view" => _regime_boundary_route_payload(session, query)))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "cloud"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            return _api_response(Dict("cloud" => _workbench_cloud_payload(session, query)))
+        elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "mode-assimilation"
+            session = _session_from_path(parts)
+            payload = isempty(req.body) ? Dict{String, Any}() :
+                _plain(JSON3.read(String(req.body)))
+            return _api_response(Dict(
+                "view" => _mode_assimilation_route_payload(session, payload),
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "cache-status"
+            session = _session_from_path(parts)
+            rf = session.result_file
+            entry = isnothing(rf) ? nothing : _reported_cache_write_status(rf)
+            status_str = if !isnothing(entry)
+                String(entry.status)
+            elseif isnothing(rf)
+                "none"
+            elseif isfile(rf)
+                "complete"
+            else
+                "failed"
+            end
+            return _api_response(Dict(
+                "status" => status_str,
+                "error" => isnothing(entry) && status_str == "failed" ?
+                    "Cache artifact is unavailable." :
+                    (isnothing(entry) ? nothing : entry.error_message),
+                "fileSize" => isnothing(entry) ?
+                    (!isnothing(rf) && isfile(rf) ? filesize(rf) : nothing) :
+                    entry.file_size,
+                "durationMs" => isnothing(entry) || isnothing(entry.completed_at) ?
+                    nothing :
+                    (entry.completed_at - entry.queued_at) * 1000,
+                "resultFile" => rf
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "enrichment-status"
+            session = _session_from_path(parts)
+            return _api_response(Dict("enrichment" => _atlas_enrichment_status(session)))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "adaptive-view"
+            session = _session_from_path(parts)
+            session.analysis_type == "bifurcation_map" || error("adaptive-view is only available for bifurcation_map sessions.")
+            haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult ||
+                error("adaptive-view requires an adaptive session (mapSamplingMode: adaptive).")
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            raw_limit = get(query, "boundaryLimit", nothing)
+            n_total = length(session.data["adaptive_map"].boundary_segments)
+            boundary_limit = if isnothing(raw_limit) || isempty(raw_limit)
+                _ADAPTIVE_BOUNDARY_CAP
+            else
+                parsed = tryparse(Int, String(raw_limit))
+                isnothing(parsed) && error("boundaryLimit must be a positive integer.")
+                parsed < 1 && error("boundaryLimit must be >= 1.")
+                min(max(1, parsed), n_total)
+            end
+            return _api_response(Dict(
+                "plot" => _adaptive_heatmap_plot_payload(session; boundary_limit=boundary_limit)
+            ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "export-plot"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            format = lowercase(_as_string(get(query, "format", "png"), "png"))
+            format in ("png", "svg", "csv") || throw(ArgumentError(
+                "Export plot format must be png, svg, or csv."))
+            function export_dimension(name::String, default::Int)
+                raw = get(query, name, nothing)
+                isnothing(raw) && return default
+                value = tryparse(Int, String(raw))
+                isnothing(value) && throw(ArgumentError("$name must be a whole number."))
+                200 <= value <= 8000 || throw(ArgumentError("$name must be in 200:8000."))
+                return value
+            end
+            width = export_dimension("width", 1600)
+            height = export_dimension("height", 1000)
+            boundary_limit = format == "svg" ? _ADAPTIVE_BOUNDARY_CAP : typemax(Int)
+            return _api_response(Dict(
+                "plot" => _plot_payload(
+                    session;
+                    for_export=true,
+                    boundary_limit=boundary_limit,
+                    export_width=width,
+                    export_height=height,
+                )
+            ))
         elseif req.method == "GET" && length(parts) == 3 && parts[1] == "api" && parts[2] == "runs"
             session = _session_from_path(parts)
             return _api_response(Dict("session" => _session_payload(session)))
@@ -152,9 +271,16 @@ function _api_handler(req::HTTP.Request)
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "preview"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             session = _session_from_path(parts)
-            log = isnothing(session.log_file) ? nothing : _workbench_logger(session.log_file)
             preview_started_ns = time_ns()
-            preview = _create_preview_snapshot(session, payload; log=log)
+            local preview
+            try
+                preview = _create_preview_snapshot(session, payload)
+            catch err
+                # Clean abort: no preview is stored and the previous session
+                # state is left untouched on the client, matching POST /api/runs.
+                err isa WorkbenchAbortedError && return _api_response(Dict("aborted" => true))
+                rethrow()
+            end
             lock(_WORKBENCH_LOCK) do
                 session.preview_snapshot = preview
                 _record_preview_runtime!(session, (time_ns() - preview_started_ns) / 1.0e6)
@@ -192,9 +318,8 @@ function _api_handler(req::HTTP.Request)
         bt = catch_backtrace()
         detailed = sprint(io -> showerror(io, err, bt))
         # Best-effort: when the URL identifies a session, append the error to
-        # that session's per-run log so the per-session log file remains the
-        # authoritative progress/failure trail (as the development guide promises). The
-        # logging path must never mask the original error.
+        # that session's per-run log so it remains the authoritative
+        # progress/failure trail. The logging path must never mask the original error.
         try
             path = HTTP.URIs.URI(req.target).path
             parts = split(path, '/'; keepempty=false)

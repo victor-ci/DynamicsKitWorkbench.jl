@@ -219,6 +219,7 @@ kbd {
 .log,
 .modal-body,
 .table-wrap,
+.certificate-surface,
 textarea {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
@@ -230,6 +231,7 @@ textarea {
 .log:hover,
 .modal-body:hover,
 .table-wrap:hover,
+.certificate-surface:hover,
 textarea:hover {
   scrollbar-color: var(--axis) transparent;
 }

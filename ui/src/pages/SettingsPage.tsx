@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getCacheStats, postCacheClear } from '../api/client'
 import type { CacheStats } from '../api/types'
-import { useCatalogStore, selectedAnalysis, selectedSystem } from '../store/catalog'
+import { useCatalogStore, selectedAnalysis, selectedSystem, analysisLabel } from '../store/catalog'
 import { buildRunRequest } from '../store/run-action'
 import { useRunStore } from '../store/run'
 import { useUiStore, type Density, type ThemeChoice } from '../store/ui'
+import { gpuAvailabilityStatus, gpuEligibleAnalysesCopy } from '../schema/compute-backend'
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -155,7 +156,11 @@ export function SettingsPage() {
     setShowFieldHelp,
     threadedDefault,
     setThreadedDefault,
+    gpuDefault,
+    setGpuDefault,
   } = useUiStore()
+  const computeCapabilities = useCatalogStore((s) => s.computeCapabilities)
+  const optionSchema = useCatalogStore((s) => s.optionSchema)
 
   return (
     <main className="page-doc">
@@ -230,6 +235,24 @@ export function SettingsPage() {
           <p className="set-note">
             Applies to newly initialized run configurations. A per-run override lives in the
             Configure panel under Solver &amp; compute → Advanced.
+          </p>
+          <div className="field">
+            <label htmlFor="setGpu">Use GPU when available</label>
+            <label className="switch">
+              <input
+                id="setGpu"
+                type="checkbox"
+                checked={gpuDefault}
+                onChange={(e) => setGpuDefault(e.target.checked)}
+              />
+              <span className="track" />
+            </label>
+          </div>
+          <p className="set-note">{gpuAvailabilityStatus(computeCapabilities, optionSchema, analysisLabel)}</p>
+          <p className="set-note">
+            Applies to newly initialized run configurations for {gpuEligibleAnalysesCopy(optionSchema, analysisLabel)} —
+            the only analyses with a GPU-capable implementation. A per-run override (CPU, Auto, or a
+            specific detected vendor) lives in those analyses' Configure panel under Advanced.
           </p>
         </div>
         <CacheCard />

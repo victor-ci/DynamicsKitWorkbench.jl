@@ -15,6 +15,7 @@ const DENSITY_KEY = 'dkw.density'
 const MOTION_KEY = 'dkw.reducedMotion'
 const FIELD_HELP_KEY = 'dkw.fieldHelp'
 const THREADED_KEY = 'dkw.threadedDefault'
+const GPU_KEY = 'dkw.gpuDefault'
 
 function applyTheme(theme: ThemeChoice) {
   if (theme === 'system') delete document.documentElement.dataset.theme
@@ -51,6 +52,13 @@ interface UiState {
   /** Machine-level default for threaded runs (Settings → Compute defaults);
    * new run configurations inherit it, per-run override under Advanced. */
   threadedDefault: boolean
+  /** Global "Use GPU when available" preference (Settings → Compute defaults): new run
+   * configurations seed `computeBackend` as "auto" when true, "cpu" when false. Unlike
+   * `threadedDefault`, a per-run Advanced override still exists (see schema `computeBackend`
+   * descriptors) because a specific run can reasonably want a backend other than the global
+   * default. Stays selectable even when no GPU is currently detected — it is a portable
+   * preference, not gated on this machine's hardware. */
+  gpuDefault: boolean
   toasts: Toast[]
   toggleLeft: () => void
   toggleRight: () => void
@@ -62,6 +70,7 @@ interface UiState {
   setReducedMotion: (reduced: boolean) => void
   setShowFieldHelp: (show: boolean) => void
   setThreadedDefault: (threaded: boolean) => void
+  setGpuDefault: (gpu: boolean) => void
   toast: (message: string, kind?: ToastKind) => void
   dismissToast: (id: number) => void
 }
@@ -79,6 +88,7 @@ export const useUiStore = create<UiState>((set) => ({
   reducedMotion: readInitial(MOTION_KEY, ['true', 'false'] as const, 'false') === 'true',
   showFieldHelp: readInitial(FIELD_HELP_KEY, ['true', 'false'] as const, 'true') === 'true',
   threadedDefault: readInitial(THREADED_KEY, ['true', 'false'] as const, 'true') === 'true',
+  gpuDefault: readInitial(GPU_KEY, ['true', 'false'] as const, 'true') === 'true',
   toasts: [],
   toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
   toggleRight: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
@@ -127,6 +137,14 @@ export const useUiStore = create<UiState>((set) => ({
       /* non-fatal */
     }
     set({ threadedDefault })
+  },
+  setGpuDefault: (gpuDefault) => {
+    try {
+      localStorage.setItem(GPU_KEY, String(gpuDefault))
+    } catch {
+      /* non-fatal */
+    }
+    set({ gpuDefault })
   },
   toast: (message, kind = 'success') => {
     const id = ++toastId

@@ -1,5 +1,12 @@
 import { useRef, useState } from 'react'
 import { postImportSystems, postImportUpload } from '../api/client'
+import {
+  STARTER_CONSTRUCTOR_NAME,
+  STARTER_DESCRIPTION,
+  STARTER_LABEL,
+  STARTER_SOURCE,
+  buildSwitchingCircuitUploadPayload,
+} from '../import/switching-circuit-starter'
 import { useCatalogStore } from '../store/catalog'
 import { useRunStore } from '../store/run'
 import { useUiStore } from '../store/ui'
@@ -28,7 +35,7 @@ export function ImportModal() {
   const refresh = useCatalogStore((s) => s.refresh)
   const selectSystem = useCatalogStore((s) => s.selectSystem)
 
-  const [mode, setMode] = useState<'upload' | 'path'>('upload')
+  const [mode, setMode] = useState<'upload' | 'path' | 'switching'>('upload')
   const [files, setFiles] = useState<UploadFile[]>([])
   const [dragOver, setDragOver] = useState(false)
   const [filePath, setFilePath] = useState('')
@@ -36,6 +43,7 @@ export function ImportModal() {
   const [label, setLabel] = useState('')
   const [description, setDescription] = useState('')
   const [kwargsJson, setKwargsJson] = useState('')
+  const [switchingSource, setSwitchingSource] = useState(STARTER_SOURCE)
   const [errors, setErrors] = useState<ImportError[]>([])
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -47,6 +55,17 @@ export function ImportModal() {
     setOpen(false)
     setErrors([])
     setFormError(null)
+  }
+
+  // Seed blank metadata fields with starter defaults on first visiting the
+  // switching tab, without overwriting anything the user has already entered.
+  const handleModeChange = (newMode: 'upload' | 'path' | 'switching') => {
+    if (newMode === 'switching') {
+      if (!constructorName.trim()) setConstructorName(STARTER_CONSTRUCTOR_NAME)
+      if (!label.trim()) setLabel(STARTER_LABEL)
+      if (!description.trim()) setDescription(STARTER_DESCRIPTION)
+    }
+    setMode(newMode)
   }
 
   const addFiles = async (list: FileList | File[]) => {
@@ -67,7 +86,12 @@ export function ImportModal() {
     }
   }
 
-  const ready = mode === 'upload' ? files.length > 0 : filePath.trim() !== ''
+  const ready =
+    mode === 'upload'
+      ? files.length > 0
+      : mode === 'switching'
+        ? switchingSource.trim() !== '' && constructorName.trim() !== ''
+        : filePath.trim() !== ''
 
   const doImport = async () => {
     if (!ready || busy) return
@@ -103,7 +127,17 @@ export function ImportModal() {
       const data =
         mode === 'upload'
           ? await postImportUpload({ files, ...shared })
-          : await postImportSystems({ filePath: filePath.trim(), ...shared })
+          : mode === 'switching'
+            ? await postImportUpload(
+                buildSwitchingCircuitUploadPayload({
+                  source: switchingSource,
+                  constructorName: shared.constructorName,
+                  label: shared.label,
+                  description: shared.description,
+                  constructorKwargs,
+                }),
+              )
+            : await postImportSystems({ filePath: filePath.trim(), ...shared })
       const importedCount = Number(data.importedCount) || (data.system ? 1 : 0)
       const importErrors = Array.isArray(data.errors) ? data.errors : []
       const skippedCount = Number(data.skippedCount) || importErrors.length
@@ -156,7 +190,7 @@ export function ImportModal() {
               type="button"
               className={mode === 'upload' ? 'on' : undefined}
               aria-pressed={mode === 'upload'}
-              onClick={() => setMode('upload')}
+              onClick={() => handleModeChange('upload')}
             >
               Upload files
             </button>
@@ -164,9 +198,17 @@ export function ImportModal() {
               type="button"
               className={mode === 'path' ? 'on' : undefined}
               aria-pressed={mode === 'path'}
-              onClick={() => setMode('path')}
+              onClick={() => handleModeChange('path')}
             >
               Path on the server
+            </button>
+            <button
+              type="button"
+              className={mode === 'switching' ? 'on' : undefined}
+              aria-pressed={mode === 'switching'}
+              onClick={() => handleModeChange('switching')}
+            >
+              Switching circuit
             </button>
           </div>
           {mode === 'upload' ? (
@@ -225,7 +267,7 @@ export function ImportModal() {
                 itself.
               </span>
             </>
-          ) : (
+          ) : mode === 'path' ? (
             <>
               <div className="field wide">
                 <label htmlFor="impPath">Path on the server</label>
@@ -243,6 +285,27 @@ export function ImportModal() {
                 the constructor below), a <span className="mono">model.json</span> manifest, or a
                 catalog directory containing one or more manifests.
               </span>
+            </>
+          ) : (
+            <>
+              <span className="set-note">
+                Edit the Julia source below, then click{' '}
+                <strong>Create system</strong> to upload and register it. The template defines a
+                current-mode controlled buck converter — rename the constructor and adjust
+                parameters to describe your circuit. A companion manifest supplies useful analysis
+                defaults and parameter help while the Iref/Ein parameter names are retained.
+              </span>
+              <div className="field wide">
+                <label htmlFor="impSwitchingSrc">Julia source</label>
+                <textarea
+                  id="impSwitchingSrc"
+                  className="mono-input"
+                  rows={18}
+                  style={{ resize: 'vertical', minHeight: '14rem' }}
+                  value={switchingSource}
+                  onChange={(e) => setSwitchingSource(e.target.value)}
+                />
+              </div>
             </>
           )}
           <span className="micro">Direct .jl imports</span>
@@ -308,7 +371,15 @@ export function ImportModal() {
             Cancel
           </button>
           <button className="btn primary" disabled={!ready || busy} onClick={() => void doImport()}>
-            {busy ? 'Importing…' : mode === 'upload' ? 'Upload & import' : 'Import'}
+            {busy
+              ? mode === 'switching'
+                ? 'Creating…'
+                : 'Importing…'
+              : mode === 'upload'
+                ? 'Upload & import'
+                : mode === 'switching'
+                  ? 'Create system'
+                  : 'Import'}
           </button>
         </div>
       </div>

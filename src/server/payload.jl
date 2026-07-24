@@ -134,7 +134,8 @@ function _branch_metadata_with_defaults(branch::BranchResult;
                                          diagnostic_max_points::Int=0,
                                          solver=nothing,
                                          reltol::Float64=1e-8,
-                                         abstol::Float64=1e-8)
+                                         abstol::Float64=1e-8,
+                                         attach_numerics::Bool=true)
     merged = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
     merged["period"] = branch.period
     merged["source"] = source
@@ -142,18 +143,18 @@ function _branch_metadata_with_defaults(branch::BranchResult;
     merged["snapshotId"] = snapshot_id
     merged["generation"] = generation
     diagnostics = _jsonish_dict(get(merged, "diagnostics", _branch_diagnostics(branch, config)))
-    _attach_branch_numerics!(
-        diagnostics,
-        system,
-        branch,
-        base_params;
-        linked_param_indices=linked_param_indices,
-        diagnostic_max_points=diagnostic_max_points,
-        solver=solver,
-        reltol=reltol,
-        abstol=abstol,
-        ode_jacobian_method=isnothing(config) ? :finite_difference : config.ode_jacobian_method
-    )
+    attach_numerics && _attach_branch_numerics!(
+            diagnostics,
+            system,
+            branch,
+            base_params;
+            linked_param_indices=linked_param_indices,
+            diagnostic_max_points=diagnostic_max_points,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            ode_jacobian_method=isnothing(config) ? :finite_difference : config.ode_jacobian_method
+        )
     merged["diagnostics"] = diagnostics
     return merged
 end
@@ -302,7 +303,14 @@ function _matrix_column_values(mat::AbstractMatrix{<:Real}, idx::Int)
     return Float64[mat[:, idx]...]
 end
 
-_matrix_row_payload(mat::AbstractMatrix{<:Real}) = [collect(row) for row in eachrow(mat)]
+_matrix_row_payload(mat::AbstractMatrix) = [collect(row) for row in eachrow(mat)]
+
+# Special-float-preserving row payload: distances/margins carry meaning in their non-finite values
+# (Inf = no boundary along the grid line, NaN = invalid/unknown cell), which `_json_safe` would flatten
+# to a single `null`. Encode each cell as a finite number or one of the string tokens the frontend
+# decodes ("inf"/"-inf"/"nan"), matching the library's own special-float wire encoding.
+_encode_special_cell(v::Real) = isfinite(v) ? Float64(v) : (isnan(v) ? "nan" : (v > 0 ? "inf" : "-inf"))
+_special_float_row_payload(mat::AbstractMatrix) = [Any[_encode_special_cell(v) for v in row] for row in eachrow(mat)]
 
 function _transposed_matrix_row_payload(value)
     if value isa AbstractMatrix{<:Real}
@@ -350,23 +358,279 @@ function _map_lyapunov_plot_summary(lyapunov_diag)
     return summary
 end
 
-function _map_adaptive_plot_summary(adaptive_diag)
-    adaptive_diag isa AbstractDict || return nothing
-    _as_bool(get(adaptive_diag, "enabled", false), false) || return nothing
-    return Dict{String, Any}(
-        "enabled" => true,
-        "maxDepth" => _as_int(get(adaptive_diag, "maxDepth", 0), 0),
-        "budget" => _as_int(get(adaptive_diag, "budget", 0), 0),
-        "requestedBudget" => get(adaptive_diag, "requestedBudget", nothing),
-        "automaticBudget" => _as_bool(get(adaptive_diag, "automaticBudget", false), false),
-        "baseCellCount" => _as_int(get(adaptive_diag, "baseCellCount", 0), 0),
-        "flaggedBaseCells" => _as_int(get(adaptive_diag, "flaggedBaseCells", 0), 0),
-        "refinedCellCount" => _as_int(get(adaptive_diag, "refinedCellCount", 0), 0),
-        "sampleCount" => _as_int(get(adaptive_diag, "sampleCount", 0), 0),
-        "budgetExhausted" => _as_bool(get(adaptive_diag, "budgetExhausted", false), false),
-        "points" => _plain(get(adaptive_diag, "points", Any[])),
-        "cells" => _plain(get(adaptive_diag, "cells", Any[]))
+function _map_adaptive_summary_payload(summary_diag::AbstractDict)
+    # Converts the adaptiveSummary dict from _run_adaptive_bifurcation_map diagnostics
+    # into a concise status-strip-friendly form.
+    Dict{String, Any}(
+        "budgetUsed"       => _as_int(get(summary_diag, "budgetUsed", 0), 0),
+        "totalBudget"      => _as_int(get(summary_diag, "totalBudget", 0), 0),
+        "coarseEvals"      => _as_int(get(summary_diag, "coarseEvaluations", 0), 0),
+        "refinementEvals"  => _as_int(get(summary_diag, "refinementEvals", 0), 0),
+        "budgetExhausted"  => _as_bool(get(summary_diag, "budgetExhausted", false), false),
+        "uninspectedCells" => _as_int(get(summary_diag, "uninspectedCells", 0), 0),
+        "maxDepthReached"  => _as_int(get(summary_diag, "maxDepthReached", 0), 0),
+        "maxDepthAllowed"  => _as_int(get(summary_diag, "maxDepthAllowed", 0), 0),
+        "leafCells"        => _as_int(get(summary_diag, "leafCells", 0), 0),
+        "boundarySegments" => _as_int(get(summary_diag, "boundarySegments", 0), 0)
     )
+end
+
+const _ADAPTIVE_RASTER_MAX_DIM = 1024
+const _ADAPTIVE_RASTER_MIN_DIM = 32
+const _ADAPTIVE_BOUNDARY_CAP = 20_000
+
+function _leaf_classification(cell::AdaptiveMapLeafCell, samples::AbstractVector)::Tuple{Int, Int}
+    if cell.si_center > 0
+        s = samples[cell.si_center]
+        return (s.status_code, s.period)
+    end
+    corners = (samples[cell.si_sw], samples[cell.si_se], samples[cell.si_nw], samples[cell.si_ne])
+    counts = Dict{Tuple{Int, Int}, Int}()
+    for s in corners
+        key = (s.status_code, s.period)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    max_count = maximum(values(counts))
+    winners = sort!([key for (key, count) in counts if count == max_count])
+    return length(winners) == 1 ? only(winners) : (0, 0)
+end
+
+function _adaptive_category_label(sc::Int, period::Int)::String
+    if sc == 1 && period > 0
+        return "Period $(period)"
+    elseif sc == 0
+        return "Unknown / unresolved"
+    elseif sc == 2
+        return "Aperiodic / high-period"
+    elseif sc == 3
+        return "Diverged"
+    elseif sc == 4
+        return "Insufficient crossings"
+    elseif sc == 5
+        return "Integration failed"
+    elseif sc == 6
+        return "Invalid state"
+    else
+        return replace(_map_status_label(sc), '_' => ' ')
+    end
+end
+
+function _adaptive_status_category(sc::Int, period::Int)::String
+    if sc == 1 && period > 0
+        return "periodic"
+    elseif sc == 0
+        return "unknown"
+    elseif sc == 2
+        return "aperiodic"
+    elseif sc == 3
+        return "diverged"
+    elseif sc == 4
+        return "insufficient_crossings"
+    elseif sc == 5
+        return "integration_failed"
+    elseif sc == 6
+        return "invalid_state"
+    else
+        return "unknown"
+    end
+end
+
+function _build_category_table(classifications::AbstractVector{Tuple{Int, Int}})
+    unique_keys = sort!(unique(classifications))
+    table = Dict{Tuple{Int, Int}, Int}()
+    rows = Dict{String, Any}[]
+    if (0, 0) in unique_keys
+        table[(0, 0)] = 0
+        push!(rows, Dict{String, Any}(
+            "code" => 0,
+            "statusCode" => 0,
+            "period" => 0,
+            "label" => "Unknown / unresolved",
+            "statusCategory" => "unknown",
+        ))
+    end
+    code = 1
+    for (sc, period) in unique_keys
+        sc == 0 && period == 0 && continue
+        table[(sc, period)] = code
+        push!(rows, Dict{String, Any}(
+            "code" => code,
+            "statusCode" => sc,
+            "period" => period,
+            "label" => _adaptive_category_label(sc, period),
+            "statusCategory" => _adaptive_status_category(sc, period),
+        ))
+        code += 1
+    end
+    return table, rows
+end
+
+function _adaptive_raster_pixel_range(lo::Int, hi::Int, lattice_extent::Int, pixels::Int)
+    first_pixel = clamp(ceil(Int, lo * pixels / lattice_extent + 0.5), 1, pixels)
+    last_pixel = clamp(ceil(Int, hi * pixels / lattice_extent + 0.5) - 1, 0, pixels)
+    return first_pixel:last_pixel
+end
+
+function _adaptive_raster_payload(result::AdaptiveMapResult;
+                                  max_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                                  max_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    isempty(result.leaf_cells) && throw(ArgumentError(
+        "adaptive map result has no leaf cells to render"))
+    lat_w = maximum(cell.ia1 for cell in result.leaf_cells)
+    lat_h = maximum(cell.ib1 for cell in result.leaf_cells)
+    lat_w > 0 && lat_h > 0 || throw(ArgumentError(
+        "adaptive map result has invalid leaf-cell lattice dimensions"))
+
+    max_width >= _ADAPTIVE_RASTER_MIN_DIM || throw(ArgumentError(
+        "Adaptive raster width must be at least $(_ADAPTIVE_RASTER_MIN_DIM)."))
+    max_height >= _ADAPTIVE_RASTER_MIN_DIM || throw(ArgumentError(
+        "Adaptive raster height must be at least $(_ADAPTIVE_RASTER_MIN_DIM)."))
+    rw = clamp(lat_w, _ADAPTIVE_RASTER_MIN_DIM, max_width)
+    rh = clamp(lat_h, _ADAPTIVE_RASTER_MIN_DIM, max_height)
+    aggregated = rw < lat_w || rh < lat_h
+
+    n_cells = length(result.leaf_cells)
+    cell_class = Vector{Tuple{Int, Int}}(undef, n_cells)
+    for (i, cell) in enumerate(result.leaf_cells)
+        cell_class[i] = _leaf_classification(cell, result.samples)
+    end
+
+    cat_table, cat_rows = _build_category_table(cell_class)
+    z = zeros(Int, rh, rw)
+    for (cidx, cell) in enumerate(result.leaf_cells)
+        px = _adaptive_raster_pixel_range(cell.ia0, cell.ia1, lat_w, rw)
+        py = _adaptive_raster_pixel_range(cell.ib0, cell.ib1, lat_h, rh)
+        isempty(px) || isempty(py) || (z[py, px] .= get(cat_table, cell_class[cidx], 0))
+    end
+
+    coarse = result.coarse_result
+    a_min, a_max = coarse.a_grid[1], coarse.a_grid[end]
+    b_min, b_max = coarse.b_grid[1], coarse.b_grid[end]
+    x_coords = [a_min + (px - 0.5) * (a_max - a_min) / rw for px in 1:rw]
+    y_coords = [b_min + (py - 0.5) * (b_max - b_min) / rh for py in 1:rh]
+
+    return Dict{String, Any}(
+        "z" => _matrix_row_payload(z),
+        "x" => x_coords,
+        "y" => y_coords,
+        "categoryTable" => cat_rows,
+        "lodMeta" => Dict{String, Any}(
+            "rasterW" => rw,
+            "rasterH" => rh,
+            "originalLeafCount" => n_cells,
+            "maxDepthReached" => result.max_depth_reached,
+            "maxDepthAllowed" => result.max_depth_allowed,
+            "latticeW" => lat_w,
+            "latticeH" => lat_h,
+            "aggregated" => aggregated,
+            "storedResultStatus" => "complete",
+        ),
+    )
+end
+
+function _adaptive_boundary_sample(segments::AbstractVector, requested_limit::Int=_ADAPTIVE_BOUNDARY_CAP)
+    n = length(segments)
+    n == 0 && return (Int[], String[])
+    # Clamp requested_limit: values >= full count return every segment exactly.
+    limit = requested_limit >= n ? n : max(1, requested_limit)
+    group_keys = Dict{Tuple{Tuple{Int, Int}, Tuple{Int, Int}, Symbol}, Vector{Int}}()
+    for (i, seg) in enumerate(segments)
+        gk = (seg.key_a, seg.key_b, seg.ambiguity)
+        push!(get!(group_keys, gk, Int[]), i)
+    end
+    n <= limit && return (collect(1:n), String[])
+
+    selected = Int[]
+    for idxs in values(group_keys)
+        push!(selected, idxs[1])
+    end
+    remaining = limit - length(selected)
+    if remaining > 0
+        ordered_groups = sort!(collect(values(group_keys)); by=first)
+        for idxs in ordered_groups
+            length(idxs) <= 1 && continue
+            extra = min(length(idxs) - 1, max(1, round(Int, remaining * (length(idxs) - 1) / max(n - length(group_keys), 1))))
+            if extra > 0
+                step = max(1, fld(length(idxs) - 1, extra))
+                count = 0
+                for j in 2:step:length(idxs)
+                    push!(selected, idxs[j])
+                    count += 1
+                    (count >= extra || length(selected) >= limit) && break
+                end
+            end
+            length(selected) >= limit && break
+        end
+    end
+    sort!(unique!(selected))
+    if length(selected) > limit
+        resize!(selected, limit)
+    end
+    return (selected, String[])
+end
+
+function _adaptive_heatmap_plot_payload(session::WorkbenchSession;
+                                         boundary_limit::Int=_ADAPTIVE_BOUNDARY_CAP,
+                                         raster_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                                         raster_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    result = session.data["adaptive_map"]::AdaptiveMapResult
+    coarse = result.coarse_result
+    raster = _adaptive_raster_payload(
+        result; max_width=raster_width, max_height=raster_height)
+
+    segs = result.boundary_segments
+    sampled_indices, _ = _adaptive_boundary_sample(segs, boundary_limit)
+    n_rendered = length(sampled_indices)
+    n_original = length(segs)
+    seg_a = Vector{Union{Float64, Nothing}}(undef, n_rendered * 3)
+    seg_b = Vector{Union{Float64, Nothing}}(undef, n_rendered * 3)
+    seg_ambiguity = Vector{String}(undef, n_rendered)
+    seg_ka_code = Vector{Int}(undef, n_rendered)
+    seg_ka_period = Vector{Int}(undef, n_rendered)
+    seg_kb_code = Vector{Int}(undef, n_rendered)
+    seg_kb_period = Vector{Int}(undef, n_rendered)
+    for (out_i, seg_i) in enumerate(sampled_indices)
+        seg = segs[seg_i]
+        base_i = (out_i - 1) * 3 + 1
+        seg_a[base_i] = seg.a0
+        seg_a[base_i + 1] = seg.a1
+        seg_a[base_i + 2] = nothing
+        seg_b[base_i] = seg.b0
+        seg_b[base_i + 1] = seg.b1
+        seg_b[base_i + 2] = nothing
+        seg_ambiguity[out_i] = String(seg.ambiguity)
+        seg_ka_code[out_i] = seg.key_a[1]
+        seg_ka_period[out_i] = seg.key_a[2]
+        seg_kb_code[out_i] = seg.key_b[1]
+        seg_kb_period[out_i] = seg.key_b[2]
+    end
+
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    adaptive_diag = diagnostics isa AbstractDict ? get(diagnostics, "adaptiveSummary", nothing) : nothing
+    summary_payload = adaptive_diag isa AbstractDict ? _map_adaptive_summary_payload(adaptive_diag) : Dict{String, Any}()
+
+    payload = Dict{String, Any}(
+        "kind" => "adaptiveHeatmap",
+        "layout" => _plot_layout_payload(session),
+        "maxPeriod" => coarse.max_period,
+        "computeBackend" => String(result.compute_backend),
+        "statusLabels" => Dict(string(code) => _map_status_label(code) for code in 0:6),
+        "boundarySegments" => Dict{String, Any}(
+            "a" => seg_a,
+            "b" => seg_b,
+            "ambiguity" => seg_ambiguity,
+            "kaCode" => seg_ka_code,
+            "kaPeriod" => seg_ka_period,
+            "kbCode" => seg_kb_code,
+            "kbPeriod" => seg_kb_period,
+            "renderedCount" => n_rendered,
+            "originalCount" => n_original,
+            "capApplied" => n_rendered < n_original,
+        ),
+        "raster" => raster,
+        "summary" => summary_payload,
+    )
+    return payload
 end
 
 function _point_data_payload(params::AbstractVector{<:Real}, points::AbstractMatrix{<:Real})
@@ -378,6 +642,159 @@ function _point_data_payload(params::AbstractVector{<:Real}, points::AbstractMat
         payload[String(Symbol(:x, idx))] = Float64[points[:, idx]...]
     end
     return payload
+end
+
+function _brute_force_cloud_manifest(result::BruteForceResult)
+    labels = _state_axis_labels(size(result.points, 2))
+    Dict{String, Any}(
+        "lazy" => true,
+        "revision" => string(result.timestamp),
+        "totalCount" => length(result.params),
+        "availableProperties" => ["param", labels..., "pointIndex"],
+        "stateLabels" => labels,
+        "x" => Float64[],
+        "y" => Float64[],
+        "pointData" => Dict{String, Any}(),
+    )
+end
+
+function _brute_force_property(result::BruteForceResult, property::AbstractString)
+    key = String(property)
+    key == "param" && return result.params
+    key == "pointIndex" && return Base.OneTo(length(result.params))
+    match_result = match(r"^x([1-9][0-9]*)$", key)
+    isnothing(match_result) && throw(ArgumentError(
+        "Cloud property '$key' is unavailable. Choose param, pointIndex, or a state coordinate."))
+    index = parse(Int, only(match_result.captures))
+    1 <= index <= size(result.points, 2) || throw(ArgumentError(
+        "Cloud property '$key' is unavailable for this $(size(result.points, 2))-dimensional result."))
+    return @view result.points[:, index]
+end
+
+function _cloud_query_bound(query::AbstractDict, key::String)
+    raw = get(query, key, nothing)
+    (isnothing(raw) || isempty(String(raw))) && return nothing
+    value = tryparse(Float64, String(raw))
+    (isnothing(value) || !isfinite(value)) && throw(ArgumentError(
+        "$key must be a finite number."))
+    return value
+end
+
+function _cloud_sample_indices(
+    x_values::AbstractVector,
+    y_values::AbstractVector,
+    target::Int;
+    x_min::Union{Nothing, Float64}=nothing,
+    x_max::Union{Nothing, Float64}=nothing,
+    y_min::Union{Nothing, Float64}=nothing,
+    y_max::Union{Nothing, Float64}=nothing,
+)
+    n = min(length(x_values), length(y_values))
+    finite_indices = Int[
+        index for index in 1:n
+        if isfinite(Float64(x_values[index])) && isfinite(Float64(y_values[index]))
+    ]
+    isempty(finite_indices) && return Int[], 0
+
+    data_x_min, data_x_max = extrema(Float64(x_values[index]) for index in finite_indices)
+    data_y_min, data_y_max = extrema(Float64(y_values[index]) for index in finite_indices)
+    x_lo = isnothing(x_min) ? data_x_min : min(x_min, something(x_max, x_min))
+    x_hi = isnothing(x_max) ? data_x_max : max(x_max, something(x_min, x_max))
+    y_lo = isnothing(y_min) ? data_y_min : min(y_min, something(y_max, y_min))
+    y_hi = isnothing(y_max) ? data_y_max : max(y_max, something(y_min, y_max))
+
+    in_window = Int[
+        index for index in finite_indices
+        if x_lo <= Float64(x_values[index]) <= x_hi &&
+           y_lo <= Float64(y_values[index]) <= y_hi
+    ]
+    window_total = length(in_window)
+    window_total <= target && return in_window, window_total
+
+    budget = min(target, window_total)
+    grid_size = max(1, floor(Int, sqrt(budget)))
+    dx = x_hi - x_lo
+    dy = y_hi - y_lo
+    dx == 0 && (dx = 1.0)
+    dy == 0 && (dy = 1.0)
+    seen_cells = Set{Int}()
+    picked = falses(n)
+    selected = Int[]
+    sizehint!(selected, budget)
+
+    for index in in_window
+        cell_x = clamp(floor(Int, ((Float64(x_values[index]) - x_lo) / dx) * grid_size), 0, grid_size - 1)
+        cell_y = clamp(floor(Int, ((Float64(y_values[index]) - y_lo) / dy) * grid_size), 0, grid_size - 1)
+        cell = cell_x * grid_size + cell_y
+        cell in seen_cells && continue
+        push!(seen_cells, cell)
+        picked[index] = true
+        push!(selected, index)
+    end
+
+    if length(selected) < budget
+        needed = budget - length(selected)
+        remaining = window_total - length(selected)
+        stride = max(1, fld(remaining, needed))
+        non_picked = 0
+        added = 0
+        for index in in_window
+            picked[index] && continue
+            if non_picked % stride == 0
+                push!(selected, index)
+                added += 1
+                added >= needed && break
+            end
+            non_picked += 1
+        end
+    end
+    return selected, window_total
+end
+
+function _workbench_cloud_payload(session::WorkbenchSession, query::AbstractDict)
+    result = if session.analysis_type == "atlas"
+        session.data["brute_force"]
+    elseif session.analysis_type == "brute_force"
+        session.data["brute_force"]
+    else
+        throw(ArgumentError(
+            "Viewport cloud data is available only for atlas and brute-force sessions."))
+    end
+    result isa BruteForceResult || error("The session is missing its brute-force cloud result.")
+
+    x_property = _as_string(get(query, "x", "param"), "param")
+    y_property = _as_string(get(query, "y", "x1"), "x1")
+    x_values = _brute_force_property(result, x_property)
+    y_values = _brute_force_property(result, y_property)
+    target_raw = tryparse(Int, String(get(query, "target", "50000")))
+    isnothing(target_raw) && throw(ArgumentError("target must be a whole number."))
+    1_000 <= target_raw <= 600_000 || throw(ArgumentError(
+        "target must be between 1000 and 600000."))
+
+    indices, window_total = _cloud_sample_indices(
+        x_values,
+        y_values,
+        target_raw;
+        x_min=_cloud_query_bound(query, "xmin"),
+        x_max=_cloud_query_bound(query, "xmax"),
+        y_min=_cloud_query_bound(query, "ymin"),
+        y_max=_cloud_query_bound(query, "ymax"),
+    )
+    point_indices = copy(indices)
+    sampled_x = Float64[Float64(x_values[index]) for index in indices]
+    sampled_y = Float64[Float64(y_values[index]) for index in indices]
+    point_data = Dict{String, Any}("pointIndex" => point_indices)
+    return Dict{String, Any}(
+        "revision" => string(result.timestamp),
+        "xProperty" => x_property,
+        "yProperty" => y_property,
+        "x" => sampled_x,
+        "y" => sampled_y,
+        "pointData" => point_data,
+        "sampleCount" => length(indices),
+        "windowTotal" => window_total,
+        "totalCount" => length(result.params),
+    )
 end
 
 function _phase_point_data_payload(result::PhasePortraitResult)
@@ -696,7 +1113,6 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
         append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
     end
     available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex", family_props...]
-    diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
     run_payloads = Dict{String, Any}[]
     sizehint!(run_payloads, length(pieces))
     for (stability, selected, decimated, original_count) in pieces
@@ -711,7 +1127,6 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
             "columnRef" => column_ref,
             "columnIndices" => remapped,
             "availableProperties" => available_props,
-            "diagnostics" => diagnostics,
             "decimated" => decimated,
             "pointCount" => length(remapped),
             "originalPointCount" => original_count
@@ -813,7 +1228,10 @@ function _session_branch_phase_payloads_cached(session::WorkbenchSession, entry:
         get(cache, key, nothing)
     end
     isnothing(cached) || return cached
-    display_branch = try
+    canonical_atlas_branch =
+        _as_bool(get(entry.metadata, "atlasCanonicalTrim", false), false) &&
+        !startswith(entry.source, "preview")
+    display_branch = canonical_atlas_branch ? entry.branch : try
         trimmed = _trim_entry_to_period(session, entry.branch)
         isnothing(trimmed) ? entry.branch : trimmed
     catch
@@ -1048,7 +1466,10 @@ end
 _snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot) =
     _compute_snapshot_branch_metadata(session, snapshot)
 
-function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::AbstractDict=Dict{String, Dict{String, Any}}())
+function _snapshot_trace_payload(session::WorkbenchSession,
+                                 snapshot::WorkbenchSnapshot,
+                                 family_metadata::AbstractDict=Dict{String, Dict{String, Any}}();
+                                 for_export::Bool=false)
     period_counters = Dict{Int, Int}()
     payload = Dict{String, Any}[]
     trace_columns = Dict{String, Any}()
@@ -1059,14 +1480,25 @@ function _snapshot_trace_payload(session::WorkbenchSession, snapshot::WorkbenchS
     # fragmented into a noisy scatter.
     gap_threshold = cont_config isa ContinuationConfig ?
         max(4.0 * abs(cont_config.dsmax), 8.0 * abs(cont_config.ds)) : Inf
-    max_trace_points = _session_plot_max_trace_points(session)
+    max_trace_points = for_export ? 0 : _session_plot_max_trace_points(session)
+    branch_traces = Vector{Any}(undef, length(snapshot.branches))
+    if session.system isa ContinuousODE && Threads.nthreads() > 1 && length(snapshot.branches) > 1
+        @sync for (index, entry) in enumerate(snapshot.branches)
+            Threads.@spawn branch_traces[index] =
+                _session_branch_phase_payloads_cached(session, entry)
+        end
+    else
+        for (index, entry) in enumerate(snapshot.branches)
+            branch_traces[index] = _session_branch_phase_payloads_cached(session, entry)
+        end
+    end
 
-    for entry in snapshot.branches
+    for (entry_index, entry) in enumerate(snapshot.branches)
         br = entry.branch
         family = get(family_metadata, entry.id, nothing)
         period_counters[br.period] = get(period_counters, br.period, 0) + 1
         regime = period_counters[br.period]
-        traces = _session_branch_phase_payloads_cached(session, entry)
+        traces = branch_traces[entry_index]
         for (phase, trace) in enumerate(traces)
             column_ref, sliced_column, run_payloads = _trace_phase_payload(
                 trace, entry;
@@ -1156,6 +1588,29 @@ function _nearest_sorted_param_index(sorted_params::AbstractVector{<:Real}, sort
     return min(Int(sorted_order[lower]), Int(sorted_order[upper]))
 end
 
+function _matching_special_point_index(points::Vector{Dict{String, Any}},
+                                       item::AbstractDict{<:AbstractString, <:Any};
+                                       param_tol::Float64=1e-6)
+    item_type = lowercase(_as_string(get(item, "type", ""), ""))
+    item_branch_id = _as_string(get(item, "branchId", ""), "")
+    item_param = _as_float(get(item, "param", Inf), Inf)
+    return findfirst(points) do existing
+        lowercase(_as_string(get(existing, "type", ""), "")) == item_type || return false
+        _as_string(get(existing, "branchId", ""), "") == item_branch_id || return false
+        abs(_as_float(get(existing, "param", Inf), Inf) - item_param) <= param_tol || return false
+        item_type == "ns" || return true
+        existing_multiplier = get(existing, "criticalMultiplier", nothing)
+        candidate_multiplier = get(item, "criticalMultiplier", nothing)
+        existing_multiplier isa AbstractVector || return false
+        candidate_multiplier isa AbstractVector || return false
+        length(existing_multiplier) == 2 && length(candidate_multiplier) == 2 || return false
+        return hypot(
+            _as_float(existing_multiplier[1], Inf) - _as_float(candidate_multiplier[1], Inf),
+            _as_float(existing_multiplier[2], Inf) - _as_float(candidate_multiplier[2], Inf),
+        ) <= 1e-6
+    end
+end
+
 function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     points = Dict{String, Any}[]
     for entry in snapshot.branches
@@ -1189,23 +1644,26 @@ function _snapshot_special_points_payload(session::WorkbenchSession, snapshot::W
             for (label, values) in zip(raw.labels, raw.states)
                 item[label] = Float64(values[best])
             end
-            push!(points, item)
+            duplicate_index = _matching_special_point_index(points, item)
+            if isnothing(duplicate_index)
+                push!(points, item)
+            else
+                merge!(points[duplicate_index], item)
+            end
         end
     end
     _append_map_special_points!(points, session, snapshot)
+    _append_border_collision_points!(points, session, snapshot)
     return points
 end
 
-# Overlay map-native PD/fold points (computed at run time from the return-map multipliers) as
-# additional special-point markers. Stored aligned to the snapshot's branch order; each located
-# point is placed against its branch trace so its state coordinates match the plotted curve, exactly
-# as the BifurcationKit special points above. Only the current continuation snapshot carries these.
+# Overlay map fold/flip/NS points as additional special-point markers, keyed by
+# branch identity so atlas refinement cannot misassign annotations.
 function _append_map_special_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
     map_sets = get(session.data, "map_special_points", nothing)
-    isnothing(map_sets) && return points
-    for (i, entry) in enumerate(snapshot.branches)
-        i <= length(map_sets) || break
-        located = map_sets[i]
+    map_sets isa AbstractDict || return points
+    for entry in snapshot.branches
+        located = get(map_sets, entry.id, nothing)
         (located === nothing || isempty(located)) && continue
         traces = _session_branch_phase_payloads_cached(session, entry)
         isempty(traces) && continue
@@ -1215,7 +1673,7 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
         sorted_params, sorted_order = _sorted_param_lookup(raw.params)
         for sp in located
             sp_type = lowercase(_as_string(get(sp, "type", ""), ""))
-            sp_type in ("pd", "fold") || continue
+            sp_type in ("pd", "fold", "ns") || continue
             sp_param = _as_float(get(sp, "param", NaN), NaN)
             isfinite(sp_param) || continue
             best = _nearest_sorted_param_index(sorted_params, sorted_order, sp_param)
@@ -1228,8 +1686,124 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
                 "source" => "map",
                 "converged" => _as_bool(get(sp, "converged", true), true),
             )
+            normal_form = get(sp, "normalForm", nothing)
+            normal_form isa AbstractDict &&
+                (item["normalForm"] = _plain(normal_form))
+            critical_multiplier = get(sp, "criticalMultiplier", nothing)
+            critical_multiplier isa AbstractVector &&
+                (item["criticalMultiplier"] = _plain(critical_multiplier))
             for (label, values) in zip(raw.labels, raw.states)
                 item[label] = Float64(values[best])
+            end
+            duplicate_index = _matching_special_point_index(points, item)
+            if isnothing(duplicate_index)
+                push!(points, item)
+            else
+                merge!(points[duplicate_index], item)
+            end
+        end
+    end
+    return points
+end
+
+# Curated scalar view of a serialized `BorderCollisionClassification`. The library's wire dict also
+# carries Jacobians, spectra and raw invariants; the browser only needs the interpreted scalars for
+# hover/table, so heavy matrices and eigenvalue lists are intentionally dropped to keep the payload
+# lean. Non-`:ok` statuses (`:unavailable`, `:degenerate`, `:noncontinuous`, …) are preserved
+# verbatim so the frontend can report them honestly rather than fabricate a scenario.
+function _border_collision_classification_view(classification)
+    classification isa AbstractDict || return nothing
+    view = Dict{String, Any}(
+        "scenario" => _as_string(get(classification, "scenario", "undetermined"), "undetermined"),
+        "status" => _as_string(get(classification, "status", "unavailable"), "unavailable"),
+        "inference" => _as_string(get(classification, "inference", ""), ""),
+        "convention" => _as_string(get(classification, "convention", ""), ""),
+    )
+    haskey(classification, "period") && (view["period"] = _as_int(get(classification, "period", 0), 0))
+    for key in ("generic", "transversal", "continuous",
+                "companionExists", "companionAdmissible", "companionStable",
+                "stableL", "stableR")
+        val = get(classification, key, nothing)
+        val isa Bool && (view[key] = val)
+    end
+    for key in ("persistenceSign", "companionSign")
+        haskey(classification, key) && (view[key] = _as_int(get(classification, key, 0), 0))
+    end
+    for key in ("spectralRadiusL", "spectralRadiusR", "companionSpectralRadius",
+                "transversalityMeasure", "continuityResidual")
+        haskey(classification, key) || continue
+        val = _as_float(get(classification, key, NaN), NaN)
+        isfinite(val) && (view[key] = val)
+    end
+    warnings = get(classification, "warnings", nothing)
+    warnings isa AbstractVector &&
+        (view["warnings"] = String[_as_string(w, "") for w in warnings])
+    return view
+end
+
+# Overlay border-collision points as additional special-point markers of type `bcb`. Like
+# `_append_map_special_points!` these are keyed by branch identity (atlas refinement safe).
+# Every returned point — including
+# non-`:ok` classifications the library chose to surface — is emitted so the UI never hides an
+# `:unavailable`/`:degenerate` verdict.
+function _append_border_collision_points!(points::Vector{Dict{String, Any}}, session::WorkbenchSession, snapshot::WorkbenchSnapshot)
+    bcb_sets = get(session.data, "border_collision_points", nothing)
+    bcb_sets isa AbstractDict || return points
+    for entry in snapshot.branches
+        located = get(bcb_sets, entry.id, nothing)
+        (located === nothing || isempty(located)) && continue
+        traces = _session_branch_phase_payloads_cached(session, entry)
+        isempty(traces) && continue
+        raw = traces[1]
+        np = length(raw.params)
+        np == 0 && continue
+        sorted_params, sorted_order = _sorted_param_lookup(raw.params)
+        for pt in located
+            pt isa AbstractDict || continue
+            classification = _border_collision_classification_view(get(pt, "classification", nothing))
+            scenario = isnothing(classification) ? "undetermined" : get(classification, "scenario", "undetermined")
+            status = isnothing(classification) ? "unavailable" : get(classification, "status", "unavailable")
+            sp_param = _as_float(get(pt, "param", NaN), NaN)
+            # An `:unavailable`/`:degenerate` point can carry a non-finite locating parameter; anchor
+            # it to the branch start rather than dropping it so the honest verdict still reaches the UI.
+            # `parameterLocated` keeps that display anchor from being misreported as a collision location.
+            best = isfinite(sp_param) ?
+                   _nearest_sorted_param_index(sorted_params, sorted_order, sp_param) : 1
+            parameter_located = isfinite(sp_param)
+            display_param = parameter_located ? sp_param : Float64(raw.params[best])
+            item = Dict{String, Any}(
+                "type" => "bcb",
+                "param" => display_param,
+                "parameterLocated" => parameter_located,
+                "period" => _as_int(get(pt, "period", entry.branch.period), entry.branch.period),
+                "branchId" => entry.id,
+                "pointIndex" => best,
+                "source" => "bcb",
+                "converged" => _as_bool(get(pt, "converged", false), false),
+                "event" => _as_string(get(pt, "eventName", ""), ""),
+                "guardComponent" => _as_int(get(pt, "guardComponent", 1), 1),
+                "collidingPhase" => _as_int(get(pt, "collidingPhase", 0), 0),
+                "scenario" => scenario,
+                "status" => status,
+            )
+            itinerary = get(pt, "itinerary", nothing)
+            itinerary isa AbstractVector &&
+                (item["itinerary"] = Int[_as_int(v, 0) for v in itinerary])
+            isnothing(classification) || (item["classification"] = classification)
+            orbit = get(pt, "orbit", nothing)
+            colliding_phase = item["collidingPhase"]
+            colliding_state = if orbit isa AbstractVector &&
+                                 1 <= colliding_phase <= length(orbit) &&
+                                 orbit[colliding_phase] isa AbstractVector
+                orbit[colliding_phase]
+            else
+                nothing
+            end
+            for (state_index, (label, values)) in enumerate(zip(raw.labels, raw.states))
+                sampled = Float64(values[best])
+                refined = colliding_state isa AbstractVector && state_index <= length(colliding_state) ?
+                          _as_float(colliding_state[state_index], sampled) : sampled
+                item[label] = isfinite(refined) ? refined : sampled
             end
             push!(points, item)
         end
@@ -1237,10 +1811,14 @@ function _append_map_special_points!(points::Vector{Dict{String, Any}}, session:
     return points
 end
 
-function _snapshot_payload(session::WorkbenchSession, snapshot::WorkbenchSnapshot, family_metadata::Union{Nothing, AbstractDict}=nothing)
+function _snapshot_payload(session::WorkbenchSession,
+                           snapshot::WorkbenchSnapshot,
+                           family_metadata::Union{Nothing, AbstractDict}=nothing;
+                           for_export::Bool=false)
     state_labels = _state_axis_labels(session.system isa ContinuousODE ? state_dim(session.system) : session.system.dim)
     family_metadata = isnothing(family_metadata) ? _snapshot_cached_branch_metadata(session, snapshot) : family_metadata
-    traces, trace_columns = _snapshot_trace_payload(session, snapshot, family_metadata)
+    traces, trace_columns = _snapshot_trace_payload(
+        session, snapshot, family_metadata; for_export=for_export)
     family_props = isempty(family_metadata) ? String[] : String["familyId", "familyIndex", "familyLabel", "familyConfidence"]
     if any(metadata -> haskey(metadata, "basinId"), values(family_metadata))
         append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
@@ -1303,6 +1881,14 @@ function _plot_layout_payload(session::WorkbenchSession)
             "xTitle" => _as_string(get(orbit, "paramName", "parameter"), "parameter"),
             "yTitle" => "Orbit amplitude (x$(state_index) peak-to-peak)",
             "title" => "$(session.system_label) — Collocation orbits"
+        )
+    elseif analysis_type == "homoclinic"
+        branch = session.data["homoclinic_branch"]
+        names = get(branch, "paramNames", Any["primary", "secondary"])
+        return Dict(
+            "xTitle" => _as_string(names[2], "secondary"),
+            "yTitle" => _as_string(names[1], "primary"),
+            "title" => "$(session.system_label) — Homoclinic locus"
         )
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
@@ -1458,6 +2044,7 @@ function _collocation_plot_payload(session::WorkbenchSession)
             "markerColor" => color
         ))
     end
+
     point_data = Dict{String, Any}(
         "param" => params,
         "amplitude" => amplitude,
@@ -1470,7 +2057,105 @@ function _collocation_plot_payload(session::WorkbenchSession)
         "layout" => _plot_layout_payload(session),
         "series" => series,
         "pointData" => point_data,
+        "connectingOrbitSeedAvailable" => !isempty(_jsonish_dict(
+            get(orbit, "connectingOrbitSeed", Dict{String, Any}()))),
         "availableProperties" => ["param", "amplitude", "period", "stabilityCode", "pointIndex"]
+    )
+end
+
+function _homoclinic_plot_payload(session::WorkbenchSession)
+    branch = session.data["homoclinic_branch"]
+    primary = Float64[_as_float(value) for value in get(branch, "primaryValues", Any[])]
+    secondary = Float64[_as_float(value) for value in get(branch, "secondaryValues", Any[])]
+    return_times = Float64[_as_float(value) for value in get(branch, "returnTimes", Any[])]
+    epsilon_start = Float64[_as_float(value) for value in get(branch, "epsilonStartValues", Any[])]
+    epsilon_end = Float64[_as_float(value) for value in get(branch, "epsilonEndValues", Any[])]
+    saddle_rows = get(branch, "saddles", Any[])
+    target_saddle_rows = get(branch, "targetSaddles", Any[])
+    n = minimum((
+        length(primary), length(secondary), length(return_times),
+        length(epsilon_start), length(epsilon_end),
+    ))
+    primary = primary[1:n]
+    secondary = secondary[1:n]
+    return_times = return_times[1:n]
+    epsilon_start = epsilon_start[1:n]
+    epsilon_end = epsilon_end[1:n]
+    # Per-sample saddle norm: saddle_rows is a list of dim-many rows, each of length N.
+    # Norm at index i = sqrt(sum_j saddle_rows[j][i]^2).
+    saddle_norm = Float64[
+        sqrt(sum(
+            (_as_float(row[index], 0.0)^2 for row in saddle_rows if length(row) >= index);
+            init=0.0,
+        ))
+        for index in 1:n
+    ]
+    target_saddle_norm = Float64[
+        sqrt(sum(
+            (_as_float(row[index], 0.0)^2 for row in target_saddle_rows if length(row) >= index);
+            init=0.0,
+        ))
+        for index in 1:n
+    ]
+    raw_residuals = Float64[_as_float(value, NaN) for value in get(branch, "residuals", Any[])]
+    residuals = length(raw_residuals) >= n ? raw_residuals[1:n] :
+        vcat(raw_residuals, fill(NaN, n - length(raw_residuals)))
+    raw_paths = [_as_string(v, "") for v in get(branch, "correctorPaths", Any[])]
+    path_strings = length(raw_paths) >= n ? raw_paths[1:n] :
+        vcat(raw_paths, fill("", n - length(raw_paths)))
+    corrector_path_code = Float64[
+        v == "newton" ? 1.0 : v == "fallback" ? 2.0 : 0.0 for v in path_strings
+    ]
+    connection_kind = _as_string(get(branch, "connectionKind", "homoclinic"), "homoclinic")
+    series_name = connection_kind == "heteroclinic" ? "Heteroclinic locus" :
+                  connection_kind == "saddle_cycle" ? "Saddle-cycle homoclinic locus" :
+                  "Homoclinic locus"
+    series = Dict{String, Any}[
+        Dict(
+            "name" => series_name,
+            "x" => secondary,
+            "y" => primary,
+            "mode" => "lines+markers",
+            "markerRole" => "accent",
+        ),
+    ]
+    special_points = [_jsonish_dict(p) for p in get(branch, "specialPoints", Any[])]
+    test_functions = _jsonish_dict(get(branch, "testFunctions", Dict{String, Any}()))
+    test_statuses = _jsonish_dict(get(branch, "testStatuses", Dict{String, Any}()))
+    if !isempty(special_points)
+        push!(series, Dict(
+            "name" => "Connection events",
+            "x" => Float64[_as_float(get(item, "secondaryParam", NaN), NaN) for item in special_points],
+            "y" => Float64[_as_float(get(item, "primaryParam", NaN), NaN) for item in special_points],
+            "mode" => "markers",
+            "markerRole" => "critical",
+        ))
+    end
+    return Dict(
+        "kind" => "scatter",
+        "layout" => _plot_layout_payload(session),
+        "series" => series,
+        "connectionKind" => connection_kind,
+        "specialPoints" => special_points,
+        "testFunctions" => test_functions,
+        "testStatuses" => test_statuses,
+        "pointData" => Dict(
+            "primary" => primary,
+            "secondary" => secondary,
+            "returnTime" => return_times,
+            "epsilonStart" => epsilon_start,
+            "epsilonEnd" => epsilon_end,
+            "saddleNorm" => saddle_norm,
+            "targetSaddleNorm" => target_saddle_norm,
+            "residual" => residuals,
+            "correctorPathCode" => corrector_path_code,
+            "pointIndex" => Float64[Float64(index) for index in 1:n],
+        ),
+        "availableProperties" => [
+            "primary", "secondary", "returnTime", "epsilonStart",
+            "epsilonEnd", "saddleNorm", "targetSaddleNorm",
+            "residual", "correctorPathCode", "pointIndex",
+        ],
     )
 end
 
@@ -1488,6 +2173,48 @@ function _codim2_curve_overlay_payload(curve::Codim2ContinuationResult, index::I
         "lineDash" => _CODIM2_OVERLAY_DASHES[mod1(index, length(_CODIM2_OVERLAY_DASHES))]
     )
 end
+
+# Compact payload for a single codim-2 organising point.  Heavy fields (state, multipliers) are
+# intentionally dropped; the browser only needs coordinates, classification, and scalar diagnostics.
+# NaN test values arrive as JSON null (isfinite guard); the frontend must treat null as unavailable.
+function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
+    nf_payload = if !isnothing(pt.normal_form)
+        nf = pt.normal_form
+        Dict{String, Any}(
+            "kind" => String(nf.kind),
+            "coefficientName" => String(nf.coefficient_name),
+            "coefficient" => (!isnothing(nf.coefficient) && isfinite(nf.coefficient)) ? nf.coefficient : nothing,
+            "criticality" => String(nf.criticality),
+            "status" => String(nf.status),
+            "convention" => String(nf.convention)
+        )
+    else
+        nothing
+    end
+    return Dict{String, Any}(
+        "kind" => String(pt.kind),
+        "locusKind" => String(pt.locus_kind),
+        "primaryParam" => pt.primary_param,
+        "secondaryParam" => pt.secondary_param,
+        "period" => pt.period,
+        "converged" => pt.converged,
+        "status" => String(pt.status),
+        "testValue" => isfinite(pt.test_value) ? pt.test_value : nothing,
+        "curveIndex" => curve_index,
+        "normalForm" => nf_payload
+    )
+end
+
+function _codim2_special_points_payload(special_points_per_curve)
+    result = Dict{String, Any}[]
+    for (i, pts) in enumerate(special_points_per_curve)
+        for pt in pts
+            push!(result, _codim2_special_point_payload(pt, i))
+        end
+    end
+    return result
+end
+
 
 function _atlas_window_payload(window::AtlasWindow)
     Dict(
@@ -1537,44 +2264,477 @@ function _atlas_seed_point_payload(result::AtlasResult)
     return payload
 end
 
+function _lyapunov_diagram_plot_payload(
+    session::WorkbenchSession,
+    result::LyapunovDiagramResult;
+    title::AbstractString="$(session.system_label) — Lyapunov diagram",
+)
+    stable_indices = findall(
+        idx -> !(result.estimation_statuses[idx] == :ok &&
+                 isfinite(result.exponents[idx]) &&
+                 result.exponents[idx] > result.neutral_tolerance),
+        eachindex(result.params),
+    )
+    unstable_indices = findall(
+        idx -> result.estimation_statuses[idx] == :ok &&
+               isfinite(result.exponents[idx]) &&
+               result.exponents[idx] > result.neutral_tolerance,
+        eachindex(result.params),
+    )
+    return Dict(
+        "kind" => "scatter",
+        "layout" => Dict(
+            "xTitle" => String(result.param_name),
+            "yTitle" => "Largest Lyapunov exponent",
+            "title" => String(title),
+        ),
+        "series" => [
+            Dict(
+                "name" => "Non-positive / neutral exponent",
+                "x" => result.params[stable_indices],
+                "y" => result.exponents[stable_indices],
+                "mode" => "markers",
+                "markerColor" => "#60a5fa",
+            ),
+            Dict(
+                "name" => "Positive exponent",
+                "x" => result.params[unstable_indices],
+                "y" => result.exponents[unstable_indices],
+                "mode" => "markers",
+                "markerColor" => "#f87171",
+            ),
+        ],
+        "pointData" => _lyapunov_point_data_payload(result),
+        "availableProperties" => [
+            "param", "exponent", "sampleCount", "classificationCode",
+            "estimationStatusCode", "stabilityCode", "pointIndex",
+        ],
+    )
+end
+
+function _atlas_plot_payload(
+    session::WorkbenchSession,
+    result::AtlasResult,
+    snapshot::Union{Nothing, WorkbenchSnapshot};
+    title::AbstractString="$(session.system_label) — Branch atlas",
+    for_export::Bool=false,
+    snapshot_payload=nothing,
+    use_snapshot_payload::Bool=false,
+)
+    bf = result.brute_force
+    brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+    return Dict(
+        "kind" => "overlay",
+        "layout" => Dict(
+            "xTitle" => String(bf.param_name),
+            "yTitle" => "x (Poincaré section)",
+            "title" => String(title),
+        ),
+        "bruteForce" => for_export ? Dict(
+            "x" => copy(bf.params),
+            "y" => copy(bf.points[:, 1]),
+            "pointData" => _point_data_payload(bf.params, bf.points),
+            "availableProperties" => brute_force_properties,
+            "stateLabels" => _state_axis_labels(size(bf.points, 2)),
+            "totalCount" => length(bf.params),
+        ) : _brute_force_cloud_manifest(bf),
+        "currentSnapshot" => use_snapshot_payload ? snapshot_payload :
+            (isnothing(snapshot) ? nothing :
+             _snapshot_payload(session, snapshot; for_export=for_export)),
+        "previewSnapshot" => nothing,
+        "atlas" => Dict(
+            "windows" => [_atlas_window_payload(window) for window in result.windows],
+            "gaps" => [_atlas_gap_payload(gap) for gap in result.gaps],
+            "seedPoints" => _atlas_seed_point_payload(result),
+            "coverageSummary" => _plain(result.coverage_summary),
+        ),
+    )
+end
+
+function _robust_chaos_basin_evidence_plot_payload(
+    session::WorkbenchSession,
+    evidence::RobustChaosEvidence,
+)
+    classes = evidence.basin_classifications
+    code_by_class = Dict(
+        :unresolved => 0,
+        :chaotic => 1,
+        :non_chaotic => 2,
+        :periodic => 3,
+    )
+    codes = map(value -> get(code_by_class, value, 0), classes)
+    labels = map(value -> replace(String(value), '_' => ' '), classes)
+    state_labels = _state_axis_labels(session.system.dim)
+    x_label = get(state_labels, evidence.basins.x_index, "x$(evidence.basins.x_index)")
+    y_label = get(state_labels, evidence.basins.y_index, "x$(evidence.basins.y_index)")
+    return Dict(
+        "kind" => "heatmap",
+        "layout" => Dict(
+            "xTitle" => "Initial $x_label",
+            "yTitle" => "Initial $y_label",
+            "title" => "$(session.system_label) — Certificate basin classifications",
+        ),
+        "x" => copy(evidence.basins.x_grid),
+        "y" => copy(evidence.basins.y_grid),
+        "z" => _matrix_row_payload(permutedims(codes)),
+        "cellLabels" => _matrix_row_payload(permutedims(labels)),
+        "categoricalLabels" => ["Unresolved", "Chaotic", "Non-chaotic", "Periodic"],
+        "categoricalColors" => ["#64748b", "#f87171", "#60a5fa", "#a78bfa"],
+        "colorbarTitle" => "Certificate class",
+    )
+end
+
+function _robust_chaos_evidence_plot_payload(
+    session::WorkbenchSession,
+    view::AbstractString,
+)
+    evidence = get(session.data, "robust_chaos_evidence", nothing)
+    evidence isa RobustChaosEvidence || error(
+        "This certificate was saved without retained evidence views; rerun it to inspect the layers.")
+    if view == "lyapunov"
+        return _lyapunov_diagram_plot_payload(
+            session,
+            evidence.lyapunov;
+            title="$(session.system_label) — Certificate Lyapunov evidence",
+        )
+    elseif view == "atlas"
+        snapshot = get(session.data, "robust_chaos_atlas_snapshot", nothing)
+        snapshot isa WorkbenchSnapshot || error(
+            "The retained certificate atlas snapshot is unavailable; rerun the certificate.")
+        return _atlas_plot_payload(
+            session,
+            evidence.atlas,
+            snapshot;
+            title="$(session.system_label) — Certificate atlas evidence",
+        )
+    elseif view == "basins"
+        return _robust_chaos_basin_evidence_plot_payload(session, evidence)
+    end
+    error("Unknown certificate evidence view '$view'. Choose lyapunov, atlas, or basins.")
+end
+
+# Branch-reachability plot payload: one matched-fraction curve per source branch across the parameter
+# knots, plus a bounded per-knot census (seven category counts over the stated full seed denominator +
+# per-branch period/stable/covered/confidence/fraction). The heavy per-cell assignment/status/distance
+# matrices stay in the library-owned serialization; they are never expanded into the normal payload.
+function _reachability_plot_payload(session::WorkbenchSession)
+    result = session.data["branch_reachability"]
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    params = Float64[s.param for s in result.samples]
+    branch_ids = collect(result.branch_ids)
+    branch_periods = collect(result.branch_periods)
+
+    series = Vector{Dict{String, Any}}(undef, length(branch_ids))
+    for k in eachindex(branch_ids)
+        fractions = Float64[
+            get(_branch_reachability_fractions(s), branch_ids[k], NaN) for s in result.samples]
+        series[k] = Dict{String, Any}(
+            "branchId" => branch_ids[k],
+            "period" => k <= length(branch_periods) ? branch_periods[k] : 0,
+            "fractions" => fractions,
+        )
+    end
+
+    knots = Vector{Dict{String, Any}}(undef, length(result.samples))
+    for (i, s) in enumerate(result.samples)
+        counts = _reachability_category_counts(s)
+        fracs = _reachability_category_fractions(s)
+        branches = Vector{Dict{String, Any}}(undef, length(s.branch_ids))
+        for k in eachindex(s.branch_ids)
+            branches[k] = Dict{String, Any}(
+                "branchId" => s.branch_ids[k],
+                "period" => s.branch_periods[k],
+                "stable" => s.branch_stable[k],
+                "covered" => s.branch_covered[k],
+                "confidence" => s.branch_confidence[k],
+                "matchedCount" => s.matched_counts[k],
+                "matchedFraction" => s.matched_fractions[k],
+            )
+        end
+        knots[i] = Dict{String, Any}(
+            "param" => s.param,
+            "counts" => Dict{String, Any}(
+                "matched" => counts.matched,
+                "unmatched" => counts.unmatched,
+                "aperiodic" => counts.aperiodic,
+                "diverged" => counts.diverged,
+                "unresolved" => counts.unresolved,
+                "stabilityMismatch" => counts.stability_mismatch,
+                "outsideCoverage" => counts.outside_coverage,
+                "total" => counts.total,
+            ),
+            "fractions" => Dict{String, Any}(
+                "matched" => fracs.matched,
+                "unmatched" => fracs.unmatched,
+                "aperiodic" => fracs.aperiodic,
+                "diverged" => fracs.diverged,
+                "unresolved" => fracs.unresolved,
+                "stabilityMismatch" => fracs.stability_mismatch,
+                "outsideCoverage" => fracs.outside_coverage,
+            ),
+            "branches" => branches,
+        )
+    end
+
+    return Dict{String, Any}(
+        "kind" => "reachability",
+        "layout" => _plot_layout_payload(session),
+        "paramName" => String(result.param_name),
+        "params" => params,
+        "branchIds" => branch_ids,
+        "branchPeriods" => branch_periods,
+        "series" => series,
+        "knots" => knots,
+        "seedGrid" => get(diagnostics, "seedGrid", Dict{String, Any}()),
+        "sourceReuse" => get(diagnostics, "sourceReuse", Dict{String, Any}()),
+    )
+end
+
+# Tolerance-regime-map plot payload: the derived heatmap layers the UI can switch between. Unknown and
+# out-of-domain probabilities are shipped as *separate* layers (never combined), and the Wilson
+# interval bounds/standard error ride alongside for the nominal-probability confidence overlay.
+function _tolerance_map_plot_payload(session::WorkbenchSession)
+    result = session.data["tolerance_map"]
+    diagnostics = get(session.data, "diagnostics", Dict{String, Any}())
+    return Dict{String, Any}(
+        "kind" => "toleranceHeatmap",
+        "layout" => _plot_layout_payload(session),
+        "x" => copy(result.a_grid),
+        "y" => copy(result.b_grid),
+        "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
+        "regimeLabels" => collect(result.regime_labels),
+        "maxPeriod" => isempty(result.regime_labels) ? 0 : maximum(result.regime_labels),
+        "layers" => Dict{String, Any}(
+            "nominalProbability" => _matrix_row_payload(result.nominal_probability'),
+            "nominalRegime" => _matrix_row_payload(result.nominal_regime'),
+            "dominantRegime" => _matrix_row_payload(result.dominant_regime'),
+            "dominantProbability" => _matrix_row_payload(result.dominant_probability'),
+            "entropy" => _matrix_row_payload(result.entropy'),
+            "unknownProbability" => _matrix_row_payload(result.unknown_probability'),
+            "oodProbability" => _matrix_row_payload(result.out_of_domain_probability'),
+        ),
+        "nominalResolved" => _matrix_row_payload(result.nominal_resolved'),
+        "wilson" => Dict{String, Any}(
+            "lower" => _matrix_row_payload(result.nominal_ci_lower'),
+            "upper" => _matrix_row_payload(result.nominal_ci_upper'),
+            "standardError" => _matrix_row_payload(result.nominal_standard_error'),
+        ),
+        "nSamples" => result.n_samples,
+        "nEffective" => result.n_effective,
+        "seed" => string(result.seed),
+        "toleranceA" => _tolerance_descriptor(result.tolerance_a),
+        "toleranceB" => _tolerance_descriptor(result.tolerance_b),
+        "statusEvidence" => result.status_evidence,
+        "convention" => result.convention,
+        "summary" => _tolerance_summary_payload(result),
+        "sourceReuse" => get(diagnostics, "sourceReuse", Dict{String, Any}()),
+    )
+end
+
+_tolerance_descriptor(tol::UniformTolerance) = Dict{String, Any}("kind" => "uniform", "scale" => tol.half_width)
+_tolerance_descriptor(tol::GaussianTolerance) = Dict{String, Any}("kind" => "gaussian", "scale" => tol.std)
+_tolerance_descriptor(::AbstractTolerance) = Dict{String, Any}("kind" => "unknown", "scale" => 0.0)
+
+function _tolerance_summary_payload(result)
+    s = _tolerance_regime_summary(result)
+    return Dict{String, Any}(
+        "nCells" => s.n_cells,
+        "nRegimes" => s.n_regimes,
+        "nEffective" => s.n_effective,
+        "meanNominalProbability" => s.mean_nominal_probability,
+        "meanEntropy" => s.mean_entropy,
+        "meanOutOfDomainProbability" => s.mean_out_of_domain_probability,
+        "meanUnknownProbability" => s.mean_unknown_probability,
+    )
+end
+
+# Regime-boundary margin view (lazy /regime-boundary route). `mode` selects the margin surface:
+# "euclidean" (isotropic cell-centre distance), "a" (single-parameter drift along the A axis), or
+# "b" (along the B axis). Distances carry special-float meaning (Inf = no boundary on that grid line,
+# NaN = invalid/unknown cell), so they are wire-encoded with tokens the frontend decodes. Parallel
+# boolean masks let the UI blank unknown cells and annotate edge-censored (≥) lower bounds.
+const _REGIME_BOUNDARY_MODES = ("euclidean", "a", "b")
+
+function _regime_boundary_view_payload(session::WorkbenchSession, result, mode::AbstractString)
+    mode in _REGIME_BOUNDARY_MODES || throw(ArgumentError(
+        "Unknown regime-boundary mode '$mode'; choose euclidean, a, or b."))
+    distance = mode == "a" ? result.distance_a : (mode == "b" ? result.distance_b : result.distance)
+    summary = _regime_boundary_summary(result)
+    return Dict{String, Any}(
+        "kind" => "regimeBoundary",
+        "layout" => _plot_layout_payload(session),
+        "mode" => mode,
+        "x" => copy(result.a_grid),
+        "y" => copy(result.b_grid),
+        "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
+        "z" => _special_float_row_payload(distance'),
+        "labels" => _matrix_row_payload(result.labels'),
+        "valid" => _matrix_row_payload(result.valid'),
+        "resolved" => _matrix_row_payload(result.resolved'),
+        "boundaryMask" => _matrix_row_payload(result.boundary_mask'),
+        "boundaryKind" => _matrix_row_payload(result.boundary_kind'),
+        "edgeCensored" => _matrix_row_payload(result.edge_censored'),
+        "edgePolicy" => String(result.edge_policy),
+        "statusEvidence" => result.status_evidence,
+        "convention" => result.convention,
+        "summary" => Dict{String, Any}(
+            "nCells" => summary.n_cells,
+            "nValid" => summary.n_valid,
+            "nUnknown" => summary.n_unknown,
+            "nBoundary" => summary.n_boundary,
+            "nEdgeCensored" => summary.n_edge_censored,
+            "minMargin" => summary.min_margin,
+            "medianMargin" => summary.median_margin,
+        ),
+    )
+end
+
+function _regime_boundary_config_from_query(query::AbstractDict)
+    edge_policy = lowercase(_as_string(get(query, "edgePolicy", "censored"), "censored"))
+    edge_policy in ("censored", "boundary", "ignore") || throw(ArgumentError(
+        "Unknown regime-boundary edge policy '$edge_policy'; choose censored, boundary, or ignore."))
+    return RegimeBoundaryConfig(
+        edge_policy = Symbol(edge_policy),
+        aperiodic_is_regime = _as_bool(get(query, "aperiodicIsRegime", nothing), true),
+        diverged_is_regime = _as_bool(get(query, "divergedIsRegime", nothing), true),
+    )
+end
+
+# Lazily derive (and in-session cache) the regime-boundary margins for a bifurcation-map session.
+# This is a cheap deterministic transform of the existing periodicity grid: no new session, no result
+# file, and no on-disk cache write. Results are memoised per config on the live session object, so a
+# restored map session recomputes on first request but reuses thereafter. `_serialize_session_data`
+# ignores the cache key, so it never bloats saved sessions.
+function _regime_boundary_result_cached!(session::WorkbenchSession, map_result, config, config_key::AbstractString)
+    cached = lock(_WORKBENCH_LOCK) do
+        cache = get(session.data, "_regime_boundary_cache", nothing)
+        cache isa AbstractDict ? get(cache, config_key, nothing) : nothing
+    end
+    cached isa RegimeBoundaryResult && return cached
+    result = _regime_boundary_distances(map_result; config=config)
+    lock(_WORKBENCH_LOCK) do
+        cache = get(session.data, "_regime_boundary_cache", nothing)
+        if !(cache isa AbstractDict)
+            cache = Dict{String, Any}()
+            session.data["_regime_boundary_cache"] = cache
+        end
+        cache[config_key] = result
+    end
+    return result
+end
+
+function _regime_boundary_route_payload(session::WorkbenchSession, query::AbstractDict)
+    session.analysis_type == "bifurcation_map" || throw(ArgumentError(
+        "Regime-boundary margins are available only for bifurcation-map sessions; this is a '$(session.analysis_type)' session."))
+    map_result = get(session.data, "bifurcation_map", nothing)
+    map_result isa BifurcationMapResult || throw(ArgumentError(
+        "This session does not hold a bifurcation-map result to derive margins from."))
+    mode = lowercase(_as_string(get(query, "mode", "euclidean"), "euclidean"))
+    mode in _REGIME_BOUNDARY_MODES || throw(ArgumentError(
+        "Unknown regime-boundary mode '$mode'; choose euclidean, a, or b."))
+    config = _regime_boundary_config_from_query(query)
+    config_key = string(config.edge_policy, ':', config.aperiodic_is_regime, ':', config.diverged_is_regime)
+    result = _regime_boundary_result_cached!(session, map_result, config, config_key)
+    return _regime_boundary_view_payload(session, result, mode)
+end
+
+const _CHAOS_DESIGN_CANDIDATE_PAYLOAD_CAP = 100
+
+function _chaos_design_candidate_payload(c)
+    Dict{String, Any}(
+        "designValues" => collect(Float64, c.design_values),
+        "certificate" => Dict{String, Any}(
+            "overallVerdict" => String(c.certificate.overall_verdict),
+            "robustnessScore" => _plain(c.certificate.robustness_score),
+            "paramMin" => _plain(c.certificate.param_min),
+            "paramMax" => _plain(c.certificate.param_max),
+        ),
+        "signalStatus" => String(c.signal_status),
+        "amplitude" => isnothing(c.amplitude) ? nothing : _plain(c.amplitude),
+        "spectralFlatness" => isnothing(c.spectral_flatness_value) ? nothing : _plain(c.spectral_flatness_value),
+        "feasible" => c.feasible,
+        "amplitudeScore" => _plain(c.amplitude_score),
+        "flatnessScore" => _plain(c.flatness_score),
+        "objective" => _plain(c.objective),
+    )
+end
+
+function _chaos_design_plot_payload(session::WorkbenchSession, result)
+    variables = result.variables
+    operating_band = collect(result.operating_band)
+
+    op_param_name = _as_string(get(session.run_config, "bifurcationParam", ""), "")
+
+    design_param_name = isempty(variables) ? "" : String(variables[1].name)
+    design_param_bounds = isempty(variables) ? [0.0, 1.0] :
+        [variables[1].lower, variables[1].upper]
+
+    target = result.target
+    target_payload = Dict{String, Any}(
+        "minAmplitude" => _plain(target.min_amplitude),
+        "maxAmplitude" => isinf(target.max_amplitude) ? nothing : _plain(target.max_amplitude),
+        "minSpectralFlatness" => _plain(target.min_spectral_flatness),
+        "minRobustnessScore" => _plain(target.min_robustness_score),
+    )
+
+    ranked = result.ranked_candidates
+    total_candidates = length(ranked)
+    capped = ranked[1:min(_CHAOS_DESIGN_CANDIDATE_PAYLOAD_CAP, total_candidates)]
+
+    Dict{String, Any}(
+        "kind" => "chaos_design",
+        "layout" => _plot_layout_payload(session),
+        "systemName" => result.system_name,
+        "operatingBand" => operating_band,
+        "operatingParamName" => op_param_name,
+        "designParamName" => design_param_name,
+        "designParamBounds" => design_param_bounds,
+        "target" => target_payload,
+        "nEvaluated" => result.n_evaluated,
+        "nFeasible" => result.n_feasible,
+        "budgetReached" => result.budget_reached,
+        "refinementLevelsCompleted" => result.refinement_levels_completed,
+        "bestCandidate" => isnothing(result.best_candidate) ? nothing :
+            _chaos_design_candidate_payload(result.best_candidate),
+        "rankedCandidates" => [_chaos_design_candidate_payload(c) for c in capped],
+        "totalCandidates" => total_candidates,
+    )
+end
+
 function _plot_payload(session::WorkbenchSession;
                        omit_current_snapshot::Bool=false,
                        current_family_metadata::Union{Nothing, AbstractDict}=nothing,
-                       preview_family_metadata::Union{Nothing, AbstractDict}=nothing)
+                       preview_family_metadata::Union{Nothing, AbstractDict}=nothing,
+                       for_export::Bool=false,
+                       boundary_limit::Int=_ADAPTIVE_BOUNDARY_CAP,
+                       export_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
+                       export_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    if !for_export && !omit_current_snapshot && isnothing(session.preview_snapshot)
+        cached_plot = get(session.data, "_display_plot_payload", nothing)
+        cached_plot isa AbstractDict && return cached_plot
+    end
     current_payload = isnothing(session.current_snapshot) ? nothing :
         (omit_current_snapshot ? _omitted_snapshot_payload(session.current_snapshot)
-                               : _snapshot_payload(session, session.current_snapshot, current_family_metadata))
+                               : _snapshot_payload(
+                                   session, session.current_snapshot, current_family_metadata;
+                                   for_export=for_export))
     preview_payload = isnothing(session.preview_snapshot) ? nothing :
-        _snapshot_payload(session, session.preview_snapshot, preview_family_metadata)
+        _snapshot_payload(
+            session, session.preview_snapshot, preview_family_metadata;
+            for_export=for_export)
     analysis_type = session.analysis_type
     if analysis_type == "atlas"
-        bf = session.data["brute_force"]
         result = session.data["atlas_result"]
-        brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
-        return Dict(
-            "kind" => "overlay",
-            "layout" => _plot_layout_payload(session),
-            "bruteForce" => Dict(
-                "x" => copy(bf.params),
-                "y" => copy(bf.points[:, 1]),
-                "pointData" => _point_data_payload(bf.params, bf.points),
-                "availableProperties" => brute_force_properties,
-                "stateLabels" => _state_axis_labels(size(bf.points, 2))
-            ),
-            "currentSnapshot" => current_payload,
-            "previewSnapshot" => preview_payload,
-            "atlas" => Dict(
-                "windows" => [_atlas_window_payload(window) for window in result.windows],
-                "gaps" => [_atlas_gap_payload(gap) for gap in result.gaps],
-                "seedPoints" => _atlas_seed_point_payload(result),
-                "coverageSummary" => _plain(result.coverage_summary)
-                # `diagnostics` (per-window/per-gap debug info) is deliberately
-                # omitted from the default API payload — it can run 100–500 kB
-                # on large atlas sessions and the frontend never consumes it.
-                # If a future client needs it, expose via a dedicated endpoint
-                # rather than re-inflating every /api/runs/:id response.
-            )
+        payload = _atlas_plot_payload(
+            session,
+            result,
+            session.current_snapshot;
+            for_export=for_export,
+            snapshot_payload=current_payload,
+            use_snapshot_payload=true,
         )
+        payload["previewSnapshot"] = preview_payload
+        return payload
     elseif analysis_type == "continuation"
         return Dict(
             "kind" => "overlay",
@@ -1585,43 +2745,32 @@ function _plot_payload(session::WorkbenchSession;
         )
     elseif analysis_type == "brute_force"
         bf = session.data["brute_force"]
-        return Dict(
+        return for_export ? Dict(
             "kind" => "scatter",
             "layout" => _plot_layout_payload(session),
             "series" => [Dict("name" => "Brute force", "x" => copy(bf.params), "y" => copy(bf.points[:, 1]), "mode" => "markers")],
             "pointData" => _point_data_payload(bf.params, bf.points),
-            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"],
+            "totalCount" => length(bf.params),
+        ) : Dict(
+            "kind" => "scatter",
+            "layout" => _plot_layout_payload(session),
+            "series" => [Dict("name" => "Brute force", "x" => Float64[], "y" => Float64[], "mode" => "markers")],
+            "pointData" => Dict{String, Any}(),
+            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"],
+            "stateLabels" => _state_axis_labels(size(bf.points, 2)),
+            "lazyCloud" => _brute_force_cloud_manifest(bf),
+            "totalCount" => length(bf.params),
         )
     elseif analysis_type == "lyapunov_diagram"
         result = session.data["lyapunov_diagram"]
-        stable_indices = findall(idx -> !(result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance), eachindex(result.params))
-        unstable_indices = findall(idx -> result.estimation_statuses[idx] == :ok && isfinite(result.exponents[idx]) && result.exponents[idx] > result.neutral_tolerance, eachindex(result.params))
-        return Dict(
-            "kind" => "scatter",
-            "layout" => _plot_layout_payload(session),
-            "series" => [
-                Dict(
-                    "name" => "Non-positive / neutral exponent",
-                    "x" => result.params[stable_indices],
-                    "y" => result.exponents[stable_indices],
-                    "mode" => "markers",
-                    "markerColor" => "#60a5fa"
-                ),
-                Dict(
-                    "name" => "Positive exponent",
-                    "x" => result.params[unstable_indices],
-                    "y" => result.exponents[unstable_indices],
-                    "mode" => "markers",
-                    "markerColor" => "#f87171"
-                )
-            ],
-            "pointData" => _lyapunov_point_data_payload(result),
-            "availableProperties" => ["param", "exponent", "sampleCount", "classificationCode", "estimationStatusCode", "stabilityCode", "pointIndex"]
-        )
+        return _lyapunov_diagram_plot_payload(session, result)
     elseif analysis_type == "lyapunov_spectrum"
         return _lyapunov_spectrum_plot_payload(session)
     elseif analysis_type == "collocation"
         return _collocation_plot_payload(session)
+    elseif analysis_type == "homoclinic"
+        return _homoclinic_plot_payload(session)
     elseif analysis_type == "lyapunov_field"
         result = session.data["lyapunov_field"]
         layer = Dict(
@@ -1639,7 +2788,8 @@ function _plot_payload(session::WorkbenchSession;
             "colorbarTitle" => "Largest Lyapunov exponent",
             "maxPeriod" => 1,
             "zeroLabel" => "0",
-            "lyapunovLayer" => layer
+            "lyapunovLayer" => layer,
+            "computeBackend" => String(result.compute_backend)
         )
     elseif analysis_type == "codim2_curves"
         result = session.data["bifurcation_map"]
@@ -1649,10 +2799,13 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic",
-            "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))]
+            "zeroLabel" => "Unresolved / high-period",
+            "curveOverlays" => [_codim2_curve_overlay_payload(curve, idx) for (idx, curve) in enumerate(get(session.data, "codim2_curves", Codim2CurveResult[]))],
+            "codim2SpecialPoints" => _codim2_special_points_payload(
+                get(session.data, "codim2_special_points", Vector{Codim2SpecialPoint}[])),
+            "computeBackend" => String(result.compute_backend)
         )
         if !isnothing(result.lyapunov)
             payload["lyapunovLayer"] = Dict(
@@ -1756,11 +2909,21 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.x_grid),
             "y" => copy(result.y_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic"
+            "zeroLabel" => "Unresolved / high-period",
+            "computeBackend" => String(result.compute_backend)
         )
     elseif analysis_type == "bifurcation_map"
+        # Adaptive mode: emit adaptiveHeatmap payload when the session holds an AdaptiveMapResult.
+        if haskey(session.data, "adaptive_map") && session.data["adaptive_map"] isa AdaptiveMapResult
+            return _adaptive_heatmap_plot_payload(
+                session;
+                boundary_limit=boundary_limit,
+                raster_width=for_export ? export_width : _ADAPTIVE_RASTER_MAX_DIM,
+                raster_height=for_export ? export_height : _ADAPTIVE_RASTER_MAX_DIM,
+            )
+        end
         result = session.data["bifurcation_map"]
         payload = Dict(
             "kind" => "heatmap",
@@ -1768,9 +2931,10 @@ function _plot_payload(session::WorkbenchSession;
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
             "z" => _matrix_row_payload(result.periodicity'),
-            "colorbarTitle" => "Period",
+            "colorbarTitle" => "Classification",
             "maxPeriod" => result.max_period,
-            "zeroLabel" => "0 / chaotic"
+            "zeroLabel" => "Unresolved / high-period",
+            "computeBackend" => String(result.compute_backend)
         )
         if !isnothing(result.lyapunov)
             payload["lyapunovLayer"] = Dict(
@@ -1786,9 +2950,33 @@ function _plot_payload(session::WorkbenchSession;
         isnothing(status_summary) || (payload["classificationStatus"] = status_summary)
         lyapunov_summary = _map_lyapunov_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "lyapunov", nothing) : nothing)
         isnothing(lyapunov_summary) || (payload["lyapunovDiagnostics"] = lyapunov_summary)
-        adaptive_summary = _map_adaptive_plot_summary(grid_cache_diag isa AbstractDict ? get(grid_cache_diag, "adaptiveRefinement", nothing) : nothing)
-        isnothing(adaptive_summary) || (payload["adaptiveRefinement"] = adaptive_summary)
         return payload
+    end
+
+    if analysis_type == "robust_chaos"
+        cert = get(session.data, "robust_chaos_certificate", nothing)
+        isnothing(cert) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "certificate",
+            "layout" => _plot_layout_payload(session),
+            "certificate" => _serialize_robust_chaos_certificate(cert),
+            "evidenceViews" => get(session.data, "robust_chaos_evidence", nothing) isa RobustChaosEvidence ?
+                ["lyapunov", "atlas", "basins"] : String[],
+        )
+    end
+
+    if analysis_type == "chaos_design"
+        result = get(session.data, "chaos_design_result", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return _chaos_design_plot_payload(session, result)
+    end
+
+    if analysis_type == "branch_reachability"
+        return _reachability_plot_payload(session)
+    end
+
+    if analysis_type == "tolerance_map"
+        return _tolerance_map_plot_payload(session)
     end
 
     return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))

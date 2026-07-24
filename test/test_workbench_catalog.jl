@@ -36,7 +36,7 @@ using JSON3
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
         @test referenced_keys ⊆ schema_keys
 
-        @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema if get(item, "compatOnly", false) != true)
+        @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema)
 
         advanced_schema = filter(item -> get(item, "advanced", false) == true, schema)
         @test !isempty(advanced_schema)
@@ -46,9 +46,93 @@ using JSON3
         @test all(haskey(item, "inputId") for item in advanced_schema)
         @test all(haskey(item, "default") || haskey(item, "defaultByKind") for item in advanced_schema)
 
-        compat_only_schema = filter(item -> get(item, "compatOnly", false) == true, schema)
-        @test Set(String(item["key"]) for item in compat_only_schema) == Set(["mapReuseNeighborSeeds"])
+    end
 
+    @testset "Compute backend schema and capabilities" begin
+        schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
+        compute_backend_items = filter(item -> item["key"] == "computeBackend", schema)
+        @test length(compute_backend_items) == 2
+
+        map_basins_item = only(filter(item -> "bifurcation_map" in item["appliesTo"], compute_backend_items))
+        @test "basins" in map_basins_item["appliesTo"]
+        @test !("lyapunov_field" in map_basins_item["appliesTo"])
+        @test !haskey(map_basins_item, "systemKinds")
+        @test map_basins_item["type"] == "select"
+        @test map_basins_item["advanced"] == true
+        @test map_basins_item["default"] == "cpu"
+
+        lyapunov_field_item = only(filter(item -> "lyapunov_field" in item["appliesTo"], compute_backend_items))
+        @test lyapunov_field_item["systemKinds"] == ["discrete"]
+        @test lyapunov_field_item["advanced"] == true
+
+        # codim2_curves shares the map runner internally but never exposes the control:
+        # GPU is offered only for analyses whose implementation is actually GPU-capable.
+        @test !any(item -> "codim2_curves" in get(item, "appliesTo", String[]), compute_backend_items)
+
+        # options is generated from `available_gpu_backends()`; on a CPU-only test session it is
+        # exactly cpu + auto, never a vendor whose extension is not loaded.
+        options = DynamicsKitWorkbench._workbench_compute_backend_options()
+        option_values = [opt["value"] for opt in options]
+        @test option_values[1:2] == ["cpu", "auto"]
+        @test Set(option_values[3:end]) == Set(String.(available_gpu_backends()))
+        @test !("metal" in option_values)
+
+        for item in compute_backend_items
+            @test item["options"] == options
+        end
+
+        caps = DynamicsKitWorkbench._workbench_compute_capabilities()
+        @test caps["availableGpuBackends"] == String.(available_gpu_backends())
+        @test caps["gpuAvailable"] == !isempty(available_gpu_backends())
+
+        # This CI/dev session never has a real GPU vendor loaded.
+        @test isempty(available_gpu_backends())
+        @test caps["gpuAvailable"] == false
+        @test caps["availableGpuBackends"] == String[]
+
+        analyses = DynamicsKitWorkbench._workbench_analysis_specs()
+        for id in ("bifurcation_map", "basins", "lyapunov_field")
+            spec = only(filter(item -> item["id"] == id, analyses))
+            @test spec["capabilities"]["gpuCapable"] == true
+        end
+
+        response = DynamicsKitWorkbench._api_handler(DynamicsKitWorkbench.HTTP.Request("GET", "/api/analyses"))
+        body = JSON3.read(String(response.body))
+        @test haskey(body, :computeCapabilities)
+        @test body.computeCapabilities.gpuAvailable == false
+        @test collect(body.computeCapabilities.availableGpuBackends) == String[]
+
+        # `_workbench_compute_backend_applies` mirrors the client's `optionDescriptorApplies`
+        # against these same two descriptors, server-side — the single source of truth for
+        # "which (analysis, systemKind) combinations offer GPU" on both sides of the wire.
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "continuous")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "discrete")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "continuous")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "discrete")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "discrete")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "discrete")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("atlas", "continuous")
+        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("continuation", "discrete")
+
+        # `_workbench_normalize_compute_backend` strips a leftover explicit vendor pick back to the
+        # schema default wherever the (analysis, systemKind) pair never offers the field, and leaves
+        # an applicable request untouched — the general mechanism that replaced the analysis-specific
+        # "force cpu" workaround `_run_codim2_analysis` used to need.
+        eligible = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "bifurcation_map", "discrete", Dict{String, Any}("computeBackend" => "cuda"))
+        @test eligible["computeBackend"] == "cuda"
+        ineligible = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "atlas", "continuous", Dict{String, Any}("computeBackend" => "cuda", "threaded" => true))
+        @test ineligible["computeBackend"] == "cpu"
+        @test ineligible["threaded"] == true   # unrelated keys pass through untouched
+        continuous_lyapunov = DynamicsKitWorkbench._workbench_normalize_compute_backend(
+            "lyapunov_field", "continuous", Dict{String, Any}("computeBackend" => "cuda"))
+        @test continuous_lyapunov["computeBackend"] == "cpu"
+        # A run config with no computeBackend key at all is returned unchanged (no key introduced).
+        no_key = Dict{String, Any}("threaded" => false)
+        @test !haskey(DynamicsKitWorkbench._workbench_normalize_compute_backend("atlas", "continuous", no_key), "computeBackend")
     end
 
     @testset "Extended support normalization" begin
@@ -188,10 +272,14 @@ using JSON3
 
         # Every built-in system must ship at least one preset for every analysis
         # method it advertises, so the preset picker is never empty for a
-        # supported analysis.
+        # supported analysis. Derived-only analyses (entryPoint == "derived") are
+        # exempt because they are staged contextually rather than through the picker.
+        all_specs = DynamicsKitWorkbench._workbench_analysis_specs()
+        derived_only_ids = Set(item["id"] for item in all_specs if get(item, "entryPoint", "") == "derived")
         for spec in specs
             preset_types = Set(item["analysisType"] for item in get(spec, "analysisPresets", Any[]))
             for analysis in get(spec, "supportedAnalyses", String[])
+                analysis in derived_only_ids && continue
                 @test analysis in preset_types
             end
         end
@@ -1120,12 +1208,22 @@ end
         @test dense_trace["originalPointCount"] == length(dense_points)
         @test dense_trace["pointCount"] == length(dense_trace["columnIndices"])
         @test length(dense_trace["columnIndices"]) < length(dense_points)
+        @test !haskey(dense_trace, "diagnostics")
+        @test haskey(only(dense_snapshot_payload["branches"]), "diagnostics")
         @test dense_columns["param"][first(dense_trace["columnIndices"])] ≈ dense_points[1].param
         @test dense_columns["param"][last(dense_trace["columnIndices"])] ≈ dense_points[end].param
         dense_original_indices = [dense_columns["pointIndex"][idx] for idx in dense_trace["columnIndices"]]
         @test 11 in dense_original_indices
         @test maximum(getproperty.(dense_points, :x1)) in dense_selected_x1
         @test minimum(getproperty.(dense_points, :x1)) in dense_selected_x1
+
+        export_plot = DynamicsKitWorkbench._plot_payload(dense_session; for_export=true)
+        export_snapshot = export_plot["currentSnapshot"]
+        export_trace = only(export_snapshot["traces"])
+        export_columns = export_snapshot["traceColumns"][export_trace["columnRef"]]
+        @test export_trace["decimated"] == false
+        @test export_trace["pointCount"] == export_trace["originalPointCount"]
+        @test length(export_columns["param"]) == length(dense_points)
 
         legacy_branch_json = JSON3.write(Dict(
             "period" => dense_branch.period,
@@ -1487,5 +1585,141 @@ end
         # Path traversal stays refused.
         escape_response = DynamicsKitWorkbench._static_asset_response("/../Project.toml")
         @test escape_response.status in (403, 404)
+    end
+
+    @testset "Lazy brute-force cloud transport preserves exact export data" begin
+        point_count = 2_000
+        params = collect(range(0.0, 1.0; length=point_count))
+        points = hcat(sin.(20 .* params), cos.(20 .* params))
+        result = BruteForceResult(
+            params,
+            points,
+            "Mock",
+            :a,
+            DynamicsKitWorkbench.Dates.now(),
+        )
+        test_sys = DynamicsKitWorkbench.DiscreteMap(
+            (x, _p) -> SVector(x[1], x[2]),
+            2,
+            [:a],
+            "Mock map",
+        )
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "cloud-session",
+            "brute_force",
+            "henon",
+            "Mock map",
+            test_sys,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [0.3],
+            Dict{String, Any}(),
+            Dict{String, Any}("brute_force" => result),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            nothing,
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}(),
+        )
+
+        display_plot = DynamicsKitWorkbench._plot_payload(session)
+        @test isempty(only(display_plot["series"])["x"])
+        @test display_plot["lazyCloud"]["lazy"] == true
+        @test display_plot["lazyCloud"]["totalCount"] == point_count
+
+        cloud = DynamicsKitWorkbench._workbench_cloud_payload(session, Dict(
+            "x" => "param",
+            "y" => "x1",
+            "target" => "1000",
+        ))
+        @test cloud["sampleCount"] <= 1_000
+        @test cloud["sampleCount"] < point_count
+        @test cloud["windowTotal"] == point_count
+        @test cloud["totalCount"] == point_count
+        @test length(cloud["pointData"]["pointIndex"]) == cloud["sampleCount"]
+
+        zoomed = DynamicsKitWorkbench._workbench_cloud_payload(session, Dict(
+            "x" => "param",
+            "y" => "x1",
+            "target" => "1000",
+            "xmin" => "0.2",
+            "xmax" => "0.3",
+            "ymin" => "-1",
+            "ymax" => "1",
+        ))
+        @test zoomed["windowTotal"] < point_count
+        @test zoomed["sampleCount"] == zoomed["windowTotal"]
+        @test all(0.2 .<= zoomed["x"] .<= 0.3)
+
+        export_plot = DynamicsKitWorkbench._plot_payload(session; for_export=true)
+        export_series = only(export_plot["series"])
+        @test length(export_series["x"]) == point_count
+        @test length(export_series["y"]) == point_count
+        @test length(export_plot["pointData"]["param"]) == point_count
+        @test length(export_plot["pointData"]["x1"]) == point_count
+
+        mktempdir() do dir
+            result_file = joinpath(dir, "cloud-result.jld2")
+            session.result_file = result_file
+            DynamicsKitWorkbench._write_workbench_result_atomic(session, result_file)
+            DynamicsKitWorkbench._store_workbench_display_cache!(session, display_plot)
+            loaded = DynamicsKitWorkbench._load_workbench_result(result_file)
+            @test haskey(loaded.data, "_display_plot_payload")
+            cached_plot = DynamicsKitWorkbench._plot_payload(loaded)
+            @test cached_plot["lazyCloud"]["totalCount"] == point_count
+            @test isempty(only(cached_plot["series"])["x"])
+            exact_loaded_plot = DynamicsKitWorkbench._plot_payload(loaded; for_export=true)
+            @test length(only(exact_loaded_plot["series"])["x"]) == point_count
+        end
+    end
+
+    @testset "Robust-chaos certificate catalog and schema" begin
+        analyses = DynamicsKitWorkbench._workbench_analysis_specs()
+        ids = [item["id"] for item in analyses]
+        @test "robust_chaos" in ids
+
+        rc_spec = only(filter(item -> item["id"] == "robust_chaos", analyses))
+        @test rc_spec["label"] isa AbstractString && !isempty(rc_spec["label"])
+        @test get(rc_spec, "supportsRefinement", true) == false
+        @test get(rc_spec, "capabilities", Dict())["plotKind"] == "certificate"
+        # Derived-only entry point: should not appear in the primary picker.
+        @test get(rc_spec, "entryPoint", "") == "derived"
+
+        schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
+        schema_keys = Set(String(item["key"]) for item in schema)
+        @test "rcBasinsBifParam" in schema_keys
+        @test "rcMinLyapunovPositiveFraction" in schema_keys
+        @test "rcMinLyapunovResolvedFraction" in schema_keys
+        @test "rcMinChaoticBasinFraction" in schema_keys
+        @test "rcMinBasinResolvedFraction" in schema_keys
+
+        rc_schema = filter(item -> "robust_chaos" in get(item, "appliesTo", String[]), schema)
+        @test length(rc_schema) >= 5
+
+        specs = DynamicsKitWorkbench._workbench_system_specs()
+        henon_spec = only(filter(spec -> spec["id"] == "henon", specs))
+        @test "robust_chaos" in henon_spec["supportedAnalyses"]
+
+        # The standalone preset has been removed; contextual staging replaces it.
+        henon_preset_ids = Set(item["id"] for item in get(henon_spec, "analysisPresets", Any[]))
+        @test "henon-robust-chaos-quick" ∉ henon_preset_ids
+        @test all(
+            item -> item["analysisType"] != "robust_chaos",
+            filter(item -> item isa AbstractDict && haskey(item, "analysisType"), get(henon_spec, "analysisPresets", Any[]))
+        )
+
+        # All systems that declare basins support should also support robust_chaos.
+        for spec in specs
+            supported = get(spec, "supportedAnalyses", String[])
+            if "basins" in supported
+                @test "robust_chaos" in supported
+            end
+        end
     end
 end

@@ -5,6 +5,7 @@ import type {
   RunResponse,
   SystemsResponse,
 } from './types'
+import { clampCloudTarget } from './cloud-contract'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -52,7 +53,7 @@ export const postSkeletonParamSuggestion = (request: RunRequest) =>
   })
 
 export const postRefinementPreview = (sessionId: string, payload: Record<string, unknown>) =>
-  api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/preview`, {
+  api<import('./types').PreviewResponse>(`/api/runs/${sessionId}/preview`, {
     method: 'POST',
     body: JSON.stringify(payload),
   })
@@ -111,6 +112,93 @@ export const postCacheClear = (scope: 'matching' | 'all', payload: Record<string
 
 export const getRun = (sessionId: string) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}`)
+export const getRunCacheStatus = (sessionId: string) =>
+  api<import('./types').CacheWriteStatusPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/cache-status`,
+  )
+export const getRunEnrichmentStatus = (sessionId: string) =>
+  api<{ enrichment: import('./types').AtlasEnrichmentPayload }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/enrichment-status`,
+  )
+export const getAdaptiveView = (sessionId: string, boundaryLimit: number) =>
+  api<import('./types').AdaptiveViewPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/adaptive-view?boundaryLimit=${Math.max(1, Math.round(boundaryLimit))}`,
+  )
+export const getExportPlot = (
+  sessionId: string,
+  format: 'png' | 'svg' | 'csv',
+  width: number,
+  height: number,
+) =>
+  api<import('./types').ExportPlotPayload>(
+    `/api/runs/${encodeURIComponent(sessionId)}/export-plot` +
+      `?format=${format}&width=${Math.round(width)}&height=${Math.round(height)}`,
+  )
+export const getRunCloud = (
+  sessionId: string,
+  query: {
+    x: string
+    y: string
+    target: number
+    viewX?: [number, number] | null
+    viewY?: [number, number] | null
+  },
+  signal?: AbortSignal,
+) => {
+  const params = new URLSearchParams({
+    x: query.x,
+    y: query.y,
+    target: String(clampCloudTarget(query.target)),
+  })
+  if (query.viewX) {
+    params.set('xmin', String(Math.min(...query.viewX)))
+    params.set('xmax', String(Math.max(...query.viewX)))
+  }
+  if (query.viewY) {
+    params.set('ymin', String(Math.min(...query.viewY)))
+    params.set('ymax', String(Math.max(...query.viewY)))
+  }
+  return api<{ cloud: import('./types').CloudSamplePayload }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/cloud?${params.toString()}`,
+    { signal },
+  )
+}
+export const getCertificateEvidence = (
+  sessionId: string,
+  view: import('./types').CertificateEvidenceView,
+) =>
+  api<{ session: import('./types').SessionPayload }>(
+    `/api/runs/${sessionId}/evidence/${view}`,
+  )
+
+/** Lazy regime-boundary margins for a bifurcation_map session. Unset query
+ * values are omitted so the server applies its own defaults (no new session,
+ * no cache write). */
+export const getRegimeBoundary = (
+  sessionId: string,
+  query: import('./types').RegimeBoundaryQuery,
+) => {
+  const params = new URLSearchParams()
+  if (query.mode !== undefined) params.set('mode', query.mode)
+  if (query.edgePolicy !== undefined) params.set('edgePolicy', query.edgePolicy)
+  if (query.aperiodicIsRegime !== undefined)
+    params.set('aperiodicIsRegime', String(query.aperiodicIsRegime))
+  if (query.divergedIsRegime !== undefined)
+    params.set('divergedIsRegime', String(query.divergedIsRegime))
+  const qs = params.toString()
+  return api<import('./types').RegimeBoundaryResponse>(
+    `/api/runs/${sessionId}/regime-boundary${qs ? `?${qs}` : ''}`,
+  )
+}
+
+export const postModeAssimilation = (
+  sessionId: string,
+  request: import('./types').ModeAssimilationRequest,
+) =>
+  api<{ view: import('./types').ModeAssimilationView }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/mode-assimilation`,
+    { method: 'POST', body: JSON.stringify(request) },
+  )
 
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (

@@ -790,12 +790,9 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
     full_transient = _map_transient_budget(cfg)
     seed_mode = _map_seed_mode(cfg, full_transient)
     tile_sizes = _map_effective_tile_sizes(cfg, cfg.a_steps + 1, cfg.b_steps + 1, seed_mode)
-    # Continuous 2D maps only collect/store the per-cell classification + crossing
-    # diagnostics when adaptive refinement (their sole consumer) is enabled. Tagging
-    # the cache family with the diagnostics version only in that case keeps lean
-    # (periodicity-only) caches in a separate family from rich ones, so an
-    # adaptive-on run never reuses a lean cache that lacks the arrays it needs.
-    collect_diagnostics = !(sys isa ContinuousODE) || cfg.adaptive_refinement_enabled
+    # Partial cache hits and later adaptive runs need the original status, closure,
+    # and crossing evidence for reused cells; periodicity alone would turn reused
+    # classifications into unknowns.
     metadata = Dict(
         "schema" => _WORKBENCH_GRID_CACHE_SCHEMA,
         "algorithmVersion" => _WORKBENCH_GRID_CACHE_ALGORITHM_VERSION,
@@ -841,7 +838,7 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
         "abstol" => sys isa ContinuousODE ? abstol : nothing,
         "minCrossingTime" => sys isa ContinuousODE ? cfg.min_crossing_time : nothing
     )
-    collect_diagnostics && (metadata["classificationDiagnosticsVersion"] = 1)
+    metadata["classificationDiagnosticsVersion"] = 1
     if _map_lyapunov_enabled(cfg)
         metadata["lyapunovDiagnosticsVersion"] = 1
         metadata["lyapunovEnabled"] = true
@@ -1042,20 +1039,20 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
                                       cfg::BifurcationMapConfig,
                                       cache_spec::AbstractDict{<:AbstractString, <:Any};
                                       initial_point::Union{Nothing, AbstractVector}=nothing,
+                                      backend::ComputeBackend=CPUBackend(),
                                       log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
     na, nb = length(a_vals), length(b_vals)
 
     if _map_seed_mode(cfg) != :fixed || _map_multistability_enabled(cfg)
-        result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point)
+        result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, backend=backend)
         diagnostics = _grid_cache_diagnostics(cache_spec; computed_cells=length(a_vals) * length(b_vals))
         diagnostics["neighborSeed"] = map_diag
         haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
         haskey(map_diag, "switching") && (diagnostics["switching"] = map_diag["switching"])
         haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
         haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
         _log_grid_cache_summary("2D map", diagnostics; log=log)
         return result, diagnostics
     end
@@ -1088,7 +1085,7 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
         end
     end
 
-    result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, cells=cells)
+    result, map_diag = _bifurcation_map(sys, cfg; initial_point=initial_point, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1125,7 +1122,6 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
     haskey(map_diag, "switching") && (diagnostics["switching"] = map_diag["switching"])
     haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
     haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-    haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
     _log_grid_cache_summary("2D map", diagnostics; log=log)
     return result, diagnostics
 end
@@ -1137,6 +1133,7 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
                                       solver=Tsit5(),
                                       reltol::Float64=1e-8,
                                       abstol::Float64=1e-8,
+                                      backend::ComputeBackend=CPUBackend(),
                                       log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1149,7 +1146,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
             initial_point=initial_point,
             solver=solver,
             reltol=reltol,
-            abstol=abstol
+            abstol=abstol,
+            backend=backend
         )
         diagnostics = _grid_cache_diagnostics(cache_spec; computed_cells=length(a_vals) * length(b_vals))
         diagnostics["neighborSeed"] = map_diag
@@ -1157,7 +1155,6 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
         haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
         haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
         haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
         _log_grid_cache_summary("2D map", diagnostics; log=log)
         return result, diagnostics
     end
@@ -1197,7 +1194,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
         solver=solver,
         reltol=reltol,
         abstol=abstol,
-        cells=cells
+        cells=cells,
+        backend=backend
     )
     _check_workbench_abort()
 
@@ -1231,14 +1229,8 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
     diagnostics["neighborSeed"] = map_diag
-    # The per-cell `status`/`crossing` payloads are consumed only by adaptive refinement; omit
-    # them from the frontend diagnostics on the lean render path to keep the payload small
-    # (test_workbench_cache.jl guards this shape).
-    if cfg.adaptive_refinement_enabled
-        haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
-        haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
-        haskey(map_diag, "adaptiveRefinement") && (diagnostics["adaptiveRefinement"] = map_diag["adaptiveRefinement"])
-    end
+    haskey(map_diag, "status") && (diagnostics["status"] = map_diag["status"])
+    haskey(map_diag, "crossing") && (diagnostics["crossing"] = map_diag["crossing"])
     haskey(map_diag, "multistability") && (diagnostics["multistability"] = map_diag["multistability"])
     haskey(map_diag, "lyapunov") && (diagnostics["lyapunov"] = map_diag["lyapunov"])
     _log_grid_cache_summary("2D map", diagnostics; log=log)
@@ -1249,6 +1241,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
                                      cfg::BifurcationMapConfig,
                                      cache_spec::AbstractDict{<:AbstractString, <:Any};
                                      initial_point::Union{Nothing, AbstractVector}=nothing,
+                                     backend::ComputeBackend=CPUBackend(),
                                      log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1276,7 +1269,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
         end
     end
 
-    result = lyapunov_field(sys, cfg; initial_point=initial_point, cells=cells)
+    result = lyapunov_field(sys, cfg; initial_point=initial_point, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1314,6 +1307,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
                                      solver=Tsit5(),
                                      reltol::Float64=1e-8,
                                      abstol::Float64=1e-8,
+                                     backend::ComputeBackend=CPUBackend(),
                                      log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
@@ -1341,7 +1335,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
         end
     end
 
-    result = lyapunov_field(sys, cfg; initial_point=initial_point, solver=solver, reltol=reltol, abstol=abstol, cells=cells)
+    result = lyapunov_field(sys, cfg; initial_point=initial_point, solver=solver, reltol=reltol, abstol=abstol, cells=cells, backend=backend)
     _check_workbench_abort()
 
     computed_cells = na * nb - reused_cells
@@ -1375,6 +1369,7 @@ end
 function _grid_cached_basins(sys::DiscreteMap,
                              cfg::BasinsConfig,
                              cache_spec::AbstractDict{<:AbstractString, <:Any};
+                             backend::ComputeBackend=CPUBackend(),
                              log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
@@ -1392,7 +1387,7 @@ function _grid_cached_basins(sys::DiscreteMap,
         end
     end
 
-    result = basins_of_attraction(sys, cfg; cells=cells)
+    result = basins_of_attraction(sys, cfg; cells=cells, backend=backend)
 
     computed_cells = nx * ny - reused_cells
     stored_file = nothing
@@ -1415,6 +1410,7 @@ function _grid_cached_basins(sys::ContinuousODE,
                              solver=Tsit5(),
                              reltol::Float64=1e-8,
                              abstol::Float64=1e-8,
+                             backend::ComputeBackend=CPUBackend(),
                              log::Union{Nothing, Function}=nothing)
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
@@ -1434,7 +1430,7 @@ function _grid_cached_basins(sys::ContinuousODE,
         end
     end
 
-    result = basins_of_attraction(sys, cfg; solver=solver, reltol=reltol, abstol=abstol, cells=cells)
+    result = basins_of_attraction(sys, cfg; solver=solver, reltol=reltol, abstol=abstol, cells=cells, backend=backend)
 
     computed_cells = nx * ny - reused_cells
     stored_file = nothing
@@ -1598,4 +1594,3 @@ function _cached_brute_force_diagram(sys::ContinuousODE,
     _log_grid_cache_summary("Brute-force", diagnostics; log=log)
     return result, diagnostics
 end
-

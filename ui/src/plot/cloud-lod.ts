@@ -1,19 +1,21 @@
-/** Viewport level-of-detail for dense brute-force clouds, ported from the
- * legacy app. The full cloud stays in memory; only the points inside the
- * current axis window render, sampled to a detail target in two passes:
+/** Viewport level-of-detail for dense brute-force clouds. Legacy/session
+ * payloads can still be sampled locally; current sessions fetch an already
+ * bounded viewport sample from the server. Both use the same detail target:
  * coverage (one representative per occupied grid cell, so no populated region
  * can vanish or alias away) then density fill (stride over the remaining
  * in-window points up to the budget). Zooming resamples, so detail grows
  * where you look. */
-import type { SessionPayload } from '../api/types'
+import type { CloudSamplePayload, SessionPayload } from '../api/types'
 import type { PlotControlsState } from '../store/plot-controls'
 import { periodColor } from './color-utils'
 import { plotAvailableProperties } from './build-figure'
 import type { OverlayPlotSpec, PlotSpec, ScatterPlotSpec } from './types'
 
-export const CLOUD_LOD_DEFAULT_TARGET = 50_000
-export const CLOUD_LOD_MIN_TARGET = 1_000
-export const CLOUD_LOD_MAX_TARGET = 600_000
+export {
+  CLOUD_LOD_DEFAULT_TARGET,
+  CLOUD_LOD_MAX_TARGET,
+  CLOUD_LOD_MIN_TARGET,
+} from '../api/cloud-contract'
 
 export const CLOUD_GREY = 'rgba(148, 163, 184, 0.55)'
 
@@ -30,6 +32,8 @@ export interface CloudLODSource {
   periodFull: number[] | null
   colorByPeriod: boolean
   baseOpacity: number
+  totalCount?: number
+  remote?: boolean
 }
 
 export interface CloudSample {
@@ -39,6 +43,18 @@ export interface CloudSample {
   periods: number[]
   count: number
   windowTotal: number
+}
+
+export interface RemoteCloudRequest {
+  x: string
+  y: string
+  revision: string
+  totalCount: number
+}
+
+function requiredManifestRevision(manifest: Record<string, unknown>): string | null {
+  const revision = typeof manifest.revision === 'string' ? manifest.revision.trim() : ''
+  return revision || null
 }
 
 export function cloudCountNote(rendered: number, windowTotal: number, total: number): string {
@@ -185,13 +201,16 @@ export function extractCloudSource(
       periodFull,
       colorByPeriod: controls.colorBy === 'period' && !!periodFull,
       baseOpacity: controls.bruteForceOpacity,
+      totalCount: Number(overlay.bruteForce?.totalCount) || xFull.length,
+      remote: overlay.bruteForce?.lazy === true,
     }
   }
 
   if (spec.kind === 'scatter' && session.analysisType === 'brute_force') {
     const scatter = spec as ScatterPlotSpec
-    // Property overrides rebuild from pointData through the normal path.
-    if (controls.xProperty || controls.yProperty) return null
+    const remote = !!scatter.lazyCloud
+    // Legacy full-payload property overrides rebuild through the normal path.
+    if (!remote && (controls.xProperty || controls.yProperty)) return null
     const series = scatter.series ?? []
     if (series.length !== 1) return null
     const xFull = series[0].x ?? []
@@ -203,8 +222,122 @@ export function extractCloudSource(
       periodFull: null,
       colorByPeriod: false,
       baseOpacity: controls.bruteForceOpacity,
+      totalCount: Number(scatter.totalCount) || xFull.length,
+      remote,
     }
   }
 
   return null
+}
+
+export function remoteCloudRequest(
+  session: SessionPayload,
+  controls: Pick<PlotControlsState, 'xProperty' | 'yProperty'>,
+): RemoteCloudRequest | null {
+  const spec = session.plot as PlotSpec | undefined
+  if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
+  const available = plotAvailableProperties(session)
+  const x = controls.xProperty && available.includes(controls.xProperty) ? controls.xProperty : 'param'
+  const y = controls.yProperty && available.includes(controls.yProperty) ? controls.yProperty : 'x1'
+  if (spec.kind === 'overlay') {
+    const manifest = (spec as OverlayPlotSpec).bruteForce
+    if (manifest?.lazy !== true) return null
+    const revision = requiredManifestRevision(manifest)
+    if (!revision) return null
+    const manifestProperties = Array.isArray(manifest.availableProperties)
+      ? (manifest.availableProperties as string[])
+      : available
+    const remoteX = controls.xProperty && manifestProperties.includes(controls.xProperty)
+      ? controls.xProperty
+      : 'param'
+    const remoteY = controls.yProperty && manifestProperties.includes(controls.yProperty)
+      ? controls.yProperty
+      : 'x1'
+    return {
+      x: remoteX,
+      y: remoteY,
+      revision,
+      totalCount: Number(manifest.totalCount) || 0,
+    }
+  }
+  if (spec.kind === 'scatter' && session.analysisType === 'brute_force') {
+    const scatter = spec as ScatterPlotSpec
+    const manifest = scatter.lazyCloud as Record<string, unknown> | undefined
+    if (manifest?.lazy !== true) return null
+    const revision = requiredManifestRevision(manifest)
+    if (!revision) return null
+    return {
+      x,
+      y,
+      revision,
+      totalCount: Number(manifest.totalCount) || 0,
+    }
+  }
+  return null
+}
+
+export function applyRemoteCloudSample(
+  session: SessionPayload,
+  sample: CloudSamplePayload | null,
+  expected?: Pick<RemoteCloudRequest, 'x' | 'y' | 'revision'> | null,
+): SessionPayload {
+  if (!sample) return session
+  const spec = session.plot as PlotSpec | undefined
+  if (!spec || typeof spec !== 'object' || !('kind' in spec)) return session
+  if (spec.kind === 'overlay') {
+    const overlay = spec as OverlayPlotSpec
+    const manifest = overlay.bruteForce
+    if (!manifest || requiredManifestRevision(manifest) !== sample.revision) return session
+    if (expected && (
+      expected.revision !== sample.revision ||
+      expected.x !== sample.xProperty ||
+      expected.y !== sample.yProperty
+    )) return session
+    return {
+      ...session,
+      plot: {
+        ...overlay,
+        bruteForce: {
+          ...overlay.bruteForce,
+          x: sample.x,
+          y: sample.y,
+          pointData: {
+            ...sample.pointData,
+            [sample.xProperty]: sample.x,
+            [sample.yProperty]: sample.y,
+          },
+          sampleCount: sample.sampleCount,
+          windowTotal: sample.windowTotal,
+          totalCount: sample.totalCount,
+        },
+      },
+    }
+  }
+  if (spec.kind === 'scatter' && session.analysisType === 'brute_force') {
+    const scatter = spec as ScatterPlotSpec
+    const manifest = scatter.lazyCloud as Record<string, unknown> | undefined
+    if (!manifest || requiredManifestRevision(manifest) !== sample.revision) return session
+    if (expected && (
+      expected.revision !== sample.revision ||
+      expected.x !== sample.xProperty ||
+      expected.y !== sample.yProperty
+    )) return session
+    const first = scatter.series?.[0] ?? { name: 'Brute force', mode: 'markers' }
+    return {
+      ...session,
+      plot: {
+        ...scatter,
+        series: [{ ...first, x: sample.x, y: sample.y }],
+        pointData: {
+          ...sample.pointData,
+          [sample.xProperty]: sample.x,
+          [sample.yProperty]: sample.y,
+        },
+        sampleCount: sample.sampleCount,
+        windowTotal: sample.windowTotal,
+        totalCount: sample.totalCount,
+      },
+    }
+  }
+  return session
 }

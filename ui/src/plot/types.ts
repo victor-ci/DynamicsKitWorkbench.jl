@@ -1,5 +1,11 @@
 /** Shapes of `session.plot` served by `_plot_payload` (src/server/payload.jl).
  * Typed loosely: the builder reads defensively and unknown fields pass through. */
+import type {
+  ReachabilityPlotPayload,
+  RegimeBoundaryView,
+  ToleranceMapPlotPayload,
+  ModeAssimilationView,
+} from '../api/types'
 
 export interface PlotLayoutSpec {
   xTitle?: string
@@ -25,12 +31,72 @@ export interface BranchTraceSpec {
   [extra: string]: unknown
 }
 
+export interface MapNormalFormSpec {
+  kind?: string
+  coefficientName?: string
+  coefficient?: number | null
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
+/** Curated scalar view of a `BorderCollisionClassification`, shaped by
+ * `_border_collision_classification_view` (src/server/payload.jl). Heavy
+ * matrices/spectra are intentionally dropped server-side. */
+export interface BorderCollisionClassificationSpec {
+  scenario?: string
+  status?: string
+  period?: number
+  generic?: boolean
+  transversal?: boolean
+  continuous?: boolean
+  companionExists?: boolean
+  companionAdmissible?: boolean
+  companionStable?: boolean
+  stableL?: boolean
+  stableR?: boolean
+  persistenceSign?: number
+  companionSign?: number
+  spectralRadiusL?: number
+  spectralRadiusR?: number
+  companionSpectralRadius?: number
+  transversalityMeasure?: number
+  continuityResidual?: number
+  inference?: string
+  convention?: string
+  warnings?: string[]
+  [extra: string]: unknown
+}
+
+export interface SpecialPointSpec {
+  type?: string
+  param?: number
+  period?: number
+  branchId?: string
+  pointIndex?: number
+  source?: string
+  converged?: boolean
+  criticalMultiplier?: number[]
+  normalForm?: MapNormalFormSpec | null
+  /** Border-collision (BCB) fields, present only when `type === 'bcb'`. */
+  event?: string
+  guardComponent?: number
+  collidingPhase?: number
+  itinerary?: number[]
+  scenario?: string
+  status?: string
+  parameterLocated?: boolean
+  classification?: BorderCollisionClassificationSpec | null
+  [extra: string]: unknown
+}
+
 export interface SnapshotPlotSpec {
   id?: string
   label?: string
   traces?: BranchTraceSpec[]
   traceColumns?: Record<string, Record<string, unknown>> | null
-  specialPoints?: Record<string, unknown>[]
+  specialPoints?: SpecialPointSpec[]
   branches?: Record<string, unknown>[]
   [extra: string]: unknown
 }
@@ -42,6 +108,9 @@ export interface OverlayPlotSpec {
     x?: number[]
     y?: number[]
     pointData?: Record<string, unknown>
+    lazy?: boolean
+    revision?: string
+    totalCount?: number
     [extra: string]: unknown
   }
   currentSnapshot?: SnapshotPlotSpec | null
@@ -100,6 +169,7 @@ export interface ScatterSeriesSpec {
   y?: number[]
   mode?: string
   markerColor?: string
+  markerRole?: 'accent' | 'critical'
   [extra: string]: unknown
 }
 
@@ -108,6 +178,11 @@ export interface ScatterPlotSpec {
   layout?: PlotLayoutSpec
   series?: ScatterSeriesSpec[]
   pointData?: Record<string, unknown>
+  availableProperties?: string[]
+  connectingOrbitSeedAvailable?: boolean
+  connectionKind?: string
+  specialPoints?: unknown[]
+  testStatuses?: Record<string, unknown>
   [extra: string]: unknown
 }
 
@@ -120,6 +195,10 @@ export interface HeatmapPlotSpec {
   colorbarTitle?: string
   maxPeriod?: number
   zeroLabel?: string
+  /** Optional categorical mode used by certificate basin evidence. */
+  categoricalLabels?: string[]
+  categoricalColors?: string[]
+  cellLabels?: string[][]
   lyapunovLayer?: {
     z: (number | null)[][]
     neutralTolerance?: number
@@ -135,6 +214,44 @@ export interface HeatmapPlotSpec {
     lineDash?: string
     bifurcationKind?: string
   }[]
+  /** Codim-2 organising points detected along defining-system loci.
+   * Present (possibly empty) on newly built codim2_curves payloads. */
+  codim2SpecialPoints?: Codim2SpecialPointSpec[]
+  /** Actual compute backend that produced this grid ("cpu" or a GPU vendor, e.g. "cuda") —
+   * provenance from the result's `computeBackend`, not the requested run-config value. Absent
+   * on plot kinds without a GPU-capable implementation. */
+  computeBackend?: string
+  [extra: string]: unknown
+}
+
+/** Normal-form wire data attached to a Codim2SpecialPoint when available. */
+export interface Codim2SpecialPointNormalForm {
+  kind?: string
+  coefficientName?: string
+  coefficient?: number | null
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
+/** Single codim-2 organising point as shaped by _codim2_special_point_payload.
+ * Statuses are :sampled / :interpolated / :unavailable — never "classified". */
+export interface Codim2SpecialPointSpec {
+  kind?: string
+  locusKind?: string
+  primaryParam?: number
+  secondaryParam?: number
+  period?: number
+  converged?: boolean
+  /** 'sampled' | 'interpolated' | 'unavailable' */
+  status?: string
+  /** Scalar test-function value at the located point; null when NaN (unavailable). */
+  testValue?: number | null
+  /** 1-based index into the session's curveOverlays array. */
+  curveIndex?: number
+  /** Normal-form wire data when available (generalized_flip / bautin only). */
+  normalForm?: Codim2SpecialPointNormalForm | null
   [extra: string]: unknown
 }
 
@@ -169,9 +286,92 @@ export interface SpectrumPlotSpec {
   [extra: string]: unknown
 }
 
+export interface AdaptiveRasterLayer {
+  /** Category code z matrix (row-major: z[b_index][a_index]), 0 = unknown. */
+  z: (number | null)[][]
+  /** Physical a-axis coordinates at pixel centers. */
+  x: number[]
+  /** Physical b-axis coordinates at pixel centers. */
+  y: number[]
+  /** Category table: maps code → {code, statusCode, period, label}. */
+  categoryTable: AdaptiveCategoryEntry[]
+  /** Level-of-detail metadata. */
+  lodMeta: AdaptiveLodMeta
+  [extra: string]: unknown
+}
+
+export interface AdaptiveCategoryEntry {
+  code: number
+  statusCode: number
+  period: number
+  label: string
+  /** Stable semantic category for color/filtering: 'periodic' | 'unknown' | 'aperiodic' |
+   * 'diverged' | 'insufficient_crossings' | 'integration_failed' | 'invalid_state' */
+  statusCategory?: string
+}
+
+export interface AdaptiveLodMeta {
+  rasterW: number
+  rasterH: number
+  originalLeafCount: number
+  maxDepthReached: number
+  maxDepthAllowed: number
+  latticeW: number
+  latticeH: number
+  aggregated: boolean
+  storedResultStatus: string
+  [extra: string]: unknown
+}
+
+export interface AdaptiveSegmentArrays {
+  a: (number | null)[]
+  b: (number | null)[]
+  ambiguity: string[]
+  kaCode: number[]
+  kaPeriod: number[]
+  kbCode: number[]
+  kbPeriod: number[]
+  renderedCount: number
+  originalCount: number
+  capApplied: boolean
+  [extra: string]: unknown
+}
+
+export interface AdaptiveMapSummary {
+  budgetUsed?: number
+  totalBudget?: number
+  coarseEvals?: number
+  refinementEvals?: number
+  budgetExhausted?: boolean
+  uninspectedCells?: number
+  maxDepthReached?: number
+  maxDepthAllowed?: number
+  leafCells?: number
+  boundarySegments?: number
+  [extra: string]: unknown
+}
+
+export interface AdaptiveHeatmapPlotSpec {
+  kind: 'adaptiveHeatmap'
+  layout?: PlotLayoutSpec
+  maxPeriod?: number
+  computeBackend?: string
+  statusLabels?: Record<string, string>
+  /** Categorical raster layer — required for this kind. */
+  raster: AdaptiveRasterLayer
+  boundarySegments: AdaptiveSegmentArrays
+  summary?: AdaptiveMapSummary
+  [extra: string]: unknown
+}
+
 export type PlotSpec =
   | OverlayPlotSpec
   | ScatterPlotSpec
   | HeatmapPlotSpec
+  | AdaptiveHeatmapPlotSpec
   | PhasePlotSpec
   | SpectrumPlotSpec
+  | ReachabilityPlotPayload
+  | ToleranceMapPlotPayload
+  | RegimeBoundaryView
+  | ModeAssimilationView

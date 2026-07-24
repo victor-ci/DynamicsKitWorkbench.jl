@@ -13,13 +13,18 @@ export const SECTION_ORDER: { group: string; title: string }[] = [
   { group: 'atlas', title: 'Windows & recovery' },
   { group: 'continuation', title: 'Continuation numerics' },
   { group: 'collocation', title: 'Orbit collocation' },
+  { group: 'homoclinic', title: 'Connecting-orbit locus' },
   { group: 'brute_force', title: 'Parameter sweep' },
   { group: 'lyapunov', title: 'Exponent sweep' },
   { group: 'codim2', title: 'Curve tracing' },
   { group: 'spectrum', title: 'Signal & FFT' },
   { group: 'basins', title: 'State-space grid' },
   { group: 'map', title: 'Parameter plane' },
+  { group: 'branch_reachability', title: 'Seed grid & knots' },
+  { group: 'tolerance_map', title: 'Tolerance & sampling' },
   { group: 'phase', title: 'Trajectory & section' },
+  { group: 'chaos_design', title: 'Design target & search' },
+  { group: 'robust_chaos', title: 'Certificate thresholds' },
   { group: 'solver', title: 'Solver & tolerances' },
 ]
 
@@ -43,11 +48,23 @@ export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: strin
 
 /** Schema keys that stay in run payloads but never render in Configure:
  * `threaded` is owned by Settings → Compute defaults (a per-run field would
- * duplicate it), and `cacheSalt` is a scripting concern with no UI value. */
-export const HIDDEN_OPTION_KEYS = new Set(['threaded', 'cacheSalt'])
+ * duplicate it), `cacheSalt` is a scripting concern with no UI value, and
+ * `rcSourceSessionId` is set programmatically when staging a certificate from
+ * a compatible source session and has no user-editable representation. The
+ * `br`/`tmSourceSessionId` keys are the same programmatic-provenance concern for
+ * the two derived analyses (set when staging basin reachability / a tolerance
+ * map from a source session). */
+export const HIDDEN_OPTION_KEYS = new Set([
+  'threaded',
+  'cacheSalt',
+  'rcSourceSessionId',
+  'brSourceSessionId',
+  'tmSourceSessionId',
+  'homoclinicSourceSessionId',
+])
 
 /** Selects whose options are the selected system's parameter names. */
-export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'mapAParam', 'mapBParam'])
+export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam', 'cdDesignParam'])
 
 /** Multi-selects offering the system's parameter names minus the linked
  * primary parameter (a parameter cannot be linked to itself). */

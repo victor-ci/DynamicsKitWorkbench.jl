@@ -213,6 +213,9 @@ with_temp_workbench_dirs() do _paths
         @test atlas_session.data["atlas_result"] isa AtlasResult
         @test atlas_session.data["brute_force"] isa BruteForceResult
         @test !isempty(atlas_session.current_snapshot.branches)
+        @test atlas_session.data["map_special_points"] isa AbstractDict
+        @test Set(keys(atlas_session.data["map_special_points"])) ==
+              Set(entry.id for entry in atlas_session.current_snapshot.branches)
 
         atlas_payload_out = DynamicsKitWorkbench._session_payload(atlas_session)
         @test atlas_payload_out["supportsRefinement"] == true
@@ -285,6 +288,8 @@ with_temp_workbench_dirs() do _paths
         @test restored.current_snapshot.branches[1].metadata["windowId"] == branch_entry.metadata["windowId"]
         @test restored.current_snapshot.branches[1].metadata["coverageScore"] == branch_entry.metadata["coverageScore"]
         @test restored.data["diagnostics"]["branchSwitchingRequested"] == atlas_session.data["diagnostics"]["branchSwitchingRequested"]
+        @test Set(keys(restored.data["map_special_points"])) ==
+              Set(entry.id for entry in restored.current_snapshot.branches)
 
         branch_points = atlas_session.current_snapshot.branches[1].branch.branch.branch
         pmin = minimum(pt.param for pt in branch_points)
@@ -300,6 +305,7 @@ with_temp_workbench_dirs() do _paths
         @test preview isa DynamicsKitWorkbench.WorkbenchSnapshot
         @test length(preview.branches) == length(atlas_session.current_snapshot.branches)
         @test all(get(item, "paramName", "") == "a" for item in preview.refinement_summary)
+        @test all(haskey(atlas_session.data["map_special_points"], entry.id) for entry in preview.branches)
     end
 
     @testset "Preview discovery can add branches in a selected region without existing intersections" begin
@@ -384,13 +390,17 @@ with_temp_workbench_dirs() do _paths
             )
             threaded_session.run_config["threaded"] = true
             threaded_session.run_config["discoveryMaxConcurrentJobs"] = 2
-            threaded_logs = String[]
             threaded_preview = DynamicsKitWorkbench._create_preview_snapshot(threaded_session, Dict(
                 "selection" => Dict("xMin" => 0.05, "xMax" => 0.20, "yMin" => -2.0, "yMax" => 2.0),
                 "periods" => [1, 2],
                 "autoFactor" => false,
                 "factor" => 4.0
-            ); log=msg -> push!(threaded_logs, String(msg)))
+            ))
+            # _create_preview_snapshot derives its own logger from the session's
+            # log_file (so preview runs are registered with the same
+            # active-log/abort mechanism as a full run); read the file back
+            # instead of injecting a log collector.
+            threaded_logs = readlines(threaded_session.log_file)
 
             serial_multi_period_session = DynamicsKitWorkbench._run_workbench_analysis(payload)
             serial_multi_period_session.current_snapshot = DynamicsKitWorkbench.WorkbenchSnapshot(
@@ -400,13 +410,13 @@ with_temp_workbench_dirs() do _paths
                 DynamicsKitWorkbench.Dates.now(),
                 Dict{String, Any}[]
             )
-            serial_multi_period_logs = String[]
             serial_multi_period_preview = DynamicsKitWorkbench._create_preview_snapshot(serial_multi_period_session, Dict(
                 "selection" => Dict("xMin" => 0.05, "xMax" => 0.20, "yMin" => -2.0, "yMax" => 2.0),
                 "periods" => [1, 2],
                 "autoFactor" => false,
                 "factor" => 4.0
-            ); log=msg -> push!(serial_multi_period_logs, String(msg)))
+            ))
+            serial_multi_period_logs = readlines(serial_multi_period_session.log_file)
 
             @test any(msg -> occursin("Selection discovery execution plan:", msg) && occursin("threadedJobs=true", msg) && occursin("workerCount=2", msg), threaded_logs)
             @test any(msg -> occursin("Selection discovery execution plan:", msg) && occursin("threadedJobs=false", msg) && occursin("workerCount=1", msg), serial_multi_period_logs)
@@ -568,6 +578,65 @@ with_temp_workbench_dirs() do _paths
         DynamicsKitWorkbench._discard_preview_snapshot!(branch_session)
         @test isnothing(branch_session.preview_snapshot)
         @test branch_session.preview_runtime_ms == 0.0
+    end
+
+    @testset "Preview registers the same busy/abort/progress mechanism as a full run" begin
+        atlas_payload = henon_atlas_payload()
+        session = DynamicsKitWorkbench._run_workbench_analysis(atlas_payload)
+        branch_points = session.current_snapshot.branches[1].branch.branch.branch
+        pmin = minimum(pt.param for pt in branch_points)
+        pmax = maximum(pt.param for pt in branch_points)
+        selection_payload = Dict(
+            "selection" => Dict("xMin" => pmin, "xMax" => min(pmax, pmin + max((pmax - pmin) / 4, 1e-3))),
+            "periods" => [1],
+            "autoFactor" => true
+        )
+
+        DynamicsKitWorkbench._clear_workbench_active_log()
+        DynamicsKitWorkbench._reset_workbench_abort()
+
+        other_log = joinpath(_paths.logs, "other-active.log")
+        mkpath(dirname(other_log))
+        write(other_log, "")
+        @test DynamicsKitWorkbench._begin_workbench_active_log(other_log)
+        try
+            busy_error = try
+                DynamicsKitWorkbench._create_preview_snapshot(session, selection_payload)
+                nothing
+            catch err
+                err
+            end
+            @test busy_error isa DynamicsKitWorkbench.WorkbenchBusyError
+            busy_message = busy_error isa DynamicsKitWorkbench.WorkbenchBusyError ?
+                           sprint(showerror, busy_error) : ""
+            @test occursin("run or preview", busy_message)
+        finally
+            DynamicsKitWorkbench._clear_workbench_active_log(other_log)
+            DynamicsKitWorkbench._reset_workbench_abort()
+        end
+
+        seen_active = false
+        preview = DynamicsKitWorkbench._create_preview_snapshot(session, selection_payload; on_active=() -> begin
+            seen_active = DynamicsKitWorkbench._get_workbench_active_log() == session.log_file
+        end)
+        @test seen_active
+        @test preview isa DynamicsKitWorkbench.WorkbenchSnapshot
+        preview_logs = readlines(session.log_file)
+        @test any(msg -> occursin("[PHASE] Starting preview", msg), preview_logs)
+        @test any(msg -> occursin("[PHASE] Finalising", msg), preview_logs)
+        @test isempty(DynamicsKitWorkbench._get_workbench_active_log())
+        @test DynamicsKitWorkbench._workbench_abort_requested() == false
+
+        # Abort: requesting a stop mid-preview raises WorkbenchAbortedError
+        # (translated by the route into {"aborted": true}, exactly like a full
+        # run) and still leaves the busy/abort bookkeeping clean afterward.
+        @test_throws DynamicsKitWorkbench.WorkbenchAbortedError DynamicsKitWorkbench._create_preview_snapshot(
+            session, selection_payload; on_active=() -> DynamicsKitWorkbench._request_workbench_abort()
+        )
+        abort_logs = readlines(session.log_file)
+        @test any(msg -> occursin("[PHASE] Aborted", msg), abort_logs)
+        @test isempty(DynamicsKitWorkbench._get_workbench_active_log())
+        @test DynamicsKitWorkbench._workbench_abort_requested() == false
     end
 
     @testset "Atlas presets are available and the Hénon preset runs" begin

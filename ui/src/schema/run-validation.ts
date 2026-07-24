@@ -17,7 +17,11 @@ export const RUN_VALIDATION_OPTIONAL_TYPES = new Set([
   'string',
 ])
 
-export const RUN_VALIDATION_OPTIONAL_CSV_KEYS = new Set(['highPeriodSkeletons', 'spectrumParamValues'])
+export const RUN_VALIDATION_OPTIONAL_CSV_KEYS = new Set([
+  'highPeriodSkeletons',
+  'spectrumParamValues',
+  'brParamSamples',
+])
 export const RUN_VALIDATION_POSITIVE_CSV_INT_KEYS = new Set(['periods', 'codim2Periods'])
 
 export function parseFiniteList(rawValue: string, separators = /[,;\s]+/): number[] | null {
@@ -141,7 +145,6 @@ export function validateRunConfig(
   }
 
   for (const descriptor of schema) {
-    if (descriptor.compatOnly) continue
     if (!optionDescriptorApplies(descriptor, analysisType, systemKind, runConfig)) continue
     const message = validateSchemaValue(
       descriptor,
@@ -150,7 +153,7 @@ export function validateRunConfig(
     if (message) issues.push(message)
   }
 
-  if (['atlas', 'continuation', 'brute_force', 'lyapunov_diagram', 'skeleton'].includes(analysisType)) {
+  if (['atlas', 'continuation', 'brute_force', 'lyapunov_diagram', 'skeleton', 'robust_chaos', 'chaos_design'].includes(analysisType)) {
     pair('paramMin', 'paramMax', 'Parameter range')
   }
   if (['atlas', 'brute_force'].includes(analysisType)) {
@@ -196,13 +199,74 @@ export function validateRunConfig(
   if (analysisType === 'phase_portrait') {
     pair('phaseTimeStart', 'phaseTimeStop', 'Phase time range')
   }
-  if (analysisType === 'power_spectrum') {
+  if (analysisType === 'power_spectrum' || (analysisType === 'chaos_design' && systemKind === 'continuous')) {
     pair('spectrumTimeStart', 'spectrumTimeStop', 'Spectrum time range')
     const start = finite('spectrumTimeStart')
     const stop = finite('spectrumTimeStop')
     const dt = finite('spectrumDt')
     if (start !== null && stop !== null && dt !== null && dt >= stop - start) {
       issues.push('Spectrum sample dt must be smaller than the time span.')
+    }
+    const tailFraction = finite('spectrumTailFraction')
+    if (tailFraction !== null && (tailFraction <= 0 || tailFraction > 1)) {
+      issues.push('Spectrum tail fraction must be greater than 0 and at most 1.')
+    }
+  }
+
+  if (analysisType === 'chaos_design') {
+    pair('cdDesignMin', 'cdDesignMax', 'Design parameter range')
+    if (applies('cdDesignParam') && applies('bifurcationParam')) {
+      const message = validateDistinctValues(
+        runConfig.cdDesignParam,
+        runConfig.bifurcationParam,
+        'Design parameter must differ from the operating bifurcation parameter.',
+      )
+      if (message) issues.push(message)
+    }
+    const linked = Array.isArray(runConfig.linkedBifurcationParams)
+      ? runConfig.linkedBifurcationParams
+      : []
+    if (linked.includes(runConfig.cdDesignParam)) {
+      issues.push('Design parameter must differ from every linked bifurcation parameter.')
+    }
+    if (applies('cdMinAmplitude') && applies('cdMaxAmplitude')) {
+      const minAmp = finite('cdMinAmplitude')
+      const maxAmp = finite('cdMaxAmplitude')
+      if (minAmp !== null && maxAmp !== null && maxAmp <= minAmp) {
+        issues.push('Design target: max amplitude must be greater than min amplitude.')
+      }
+    }
+    const minAmplitude = finite('cdMinAmplitude')
+    if (minAmplitude !== null && minAmplitude < 0) {
+      issues.push('Design target: min amplitude must be at least 0.')
+    }
+    for (const [key, label] of [
+      ['cdMinSpectralFlatness', 'Min spectral flatness'],
+      ['cdMinRobustnessScore', 'Min robustness score'],
+    ] as const) {
+      const value = finite(key)
+      if (value !== null && (value < 0 || value > 1)) {
+        issues.push(`${label} must be between 0 and 1.`)
+      }
+    }
+    for (const [key, minimum, label] of [
+      ['cdSamplesPerAxis', 2, 'Coarse samples'],
+      ['cdRefinementLevels', 0, 'Refinement levels'],
+      ['cdSurvivorsPerLevel', 1, 'Survivors per level'],
+      ['cdMaxEvaluations', 1, 'Max evaluations'],
+      ['cdStateIndex', 1, 'Signal state index'],
+      ['cdDiscreteTransient', 0, 'Discrete transient'],
+      ['cdDiscreteSamples', 4, 'Discrete samples'],
+      ['cdDiscreteSampleInterval', 1, 'Sample interval'],
+    ] as const) {
+      const value = finite(key)
+      if (value !== null && value < minimum) {
+        issues.push(`${label} must be at least ${minimum}.`)
+      }
+    }
+    const divergenceCutoff = finite('cdDivergenceCutoff')
+    if (divergenceCutoff !== null && divergenceCutoff <= 0) {
+      issues.push('Signal divergence cutoff must be greater than 0.')
     }
   }
 

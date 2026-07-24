@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { getExportPlot } from '../api/client'
+import type { PlotSpec } from '../plot/types'
 import {
   buildExportFigure,
   buildServerExportPayload,
@@ -112,8 +114,8 @@ export function ExportModal() {
 
   const serverEligible = session ? serverRenderEligible(session, options.format) : false
 
-  // Debounced live preview: the same decimated on-screen figure, re-laid-out
-  // at the export aspect/theme — nothing is recomputed.
+  // Debounced live preview: the display-LOD on-screen figure rebuilt at the
+  // export aspect/theme — full-res export plot is not used for preview.
   useEffect(() => {
     if (!open || !session) return
     if (previewTimer.current) clearTimeout(previewTimer.current)
@@ -175,7 +177,19 @@ export function ExportModal() {
         if (!response.ok) throw new Error(`Export failed with ${response.status}`)
         downloadBlob(filename, await response.blob())
       } else {
-        const figure = buildExportFigure(session, controls, branchView, options)
+        // Ensure the full-resolution export plot is available before exporting.
+        addLog('Fetching export plot data from the complete stored result…')
+        const rasterWidth = options.format === 'png'
+          ? Math.min(options.width * options.scale, 8000)
+          : options.width
+        const rasterHeight = options.format === 'png'
+          ? Math.min(options.height * options.scale, 8000)
+          : options.height
+        const data = await getExportPlot(
+          session.id, options.format, rasterWidth, rasterHeight,
+        )
+        const resolvedPlot = data.plot as PlotSpec
+        const figure = buildExportFigure(session, controls, branchView, options, resolvedPlot)
         if (!figure) throw new Error('This plot kind cannot be exported yet.')
         const Plotly = (await loadPlotly()) as unknown as PlotlyWithToImage
         const url = await Plotly.toImage(
@@ -201,12 +215,23 @@ export function ExportModal() {
     }
   }
 
-  const doCsv = () => {
-    const figure = buildExportFigure(session, controls, branchView, options)
-    if (!figure) return
-    downloadText(`${exportFileStem(session)}.csv`, figureToCsv(figure.data))
-    addLog('Exported plot data as CSV.', 'success')
-    toast('CSV exported')
+  const doCsv = async () => {
+    try {
+      const data = await getExportPlot(session.id, 'csv', options.width, options.height)
+      const resolvedPlot = data.plot as PlotSpec
+      const exportSession: import('../api/types').SessionPayload = { ...session, plot: resolvedPlot }
+      const figure = buildExportFigure(
+        exportSession, controls, branchView, { ...options, format: 'png' }, resolvedPlot,
+      )
+      if (!figure) return
+      downloadText(`${exportFileStem(session)}.csv`, figureToCsv(figure.data))
+      addLog('Exported plot data as CSV.', 'success')
+      toast('CSV exported')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      addLog(message, 'error')
+      toast('CSV export failed — see the activity log', 'warn')
+    }
   }
 
   return (
@@ -392,13 +417,14 @@ export function ExportModal() {
               </span>
               <span className="preview-note">
                 Layers, colors, and visibility match the plot — adjust them in the View and Branches
-                tabs.{options.format === 'svg' ? ' Dense clouds are thinned to 80k points in vector output.' : ''}
+                tabs. Preview is representative. PNG and CSV use complete stored data; SVG keeps the
+                vector safety cap to avoid impractically large files.
               </span>
             </div>
           </div>
         </div>
         <div className="modal-foot">
-          <button className="btn ghost" onClick={doCsv}>
+          <button className="btn ghost" onClick={() => void doCsv()}>
             Data (CSV)
           </button>
           <div className="grow" />

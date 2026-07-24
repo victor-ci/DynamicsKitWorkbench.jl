@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { getSessions } from '../../api/client'
-import type { SessionListItem } from '../../api/types'
+import { useEffect, useRef, useState } from 'react'
+import { getAdaptiveView, getSessions } from '../../api/client'
+import type { SessionListItem, SessionPayload } from '../../api/types'
 import { canOverlayReference } from '../../plot/overlay-reference'
 import { useCatalogStore } from '../../store/catalog'
 import { useReferenceStore } from '../../store/reference'
@@ -23,6 +23,12 @@ const LINE_STYLES: { value: LineStyleChoice; label: string }[] = [
 ]
 import { lyapunovDisplayFromControls, plotAvailableProperties } from '../../plot/build-figure'
 import { resolveHeatmapView } from '../../plot/heatmap-utils'
+import { TOLERANCE_LAYERS } from '../../plot/tolerance-figure'
+import {
+  useRegimeBoundaryStore,
+  type RegimeBoundaryControls,
+} from '../../store/regime-boundary'
+import type { RegimeBoundaryEdgePolicy, RegimeBoundaryMode } from '../../api/types'
 import { availableColorPropertiesForPlot, plotPropertyLabel } from '../../plot/plot-property-utils'
 import { parseOptionalNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
@@ -60,16 +66,21 @@ function NumberControl({
   min,
   max,
   onCommit,
+  doc,
 }: {
   label: string
   value: number
   min: number
   max: number
   onCommit: (value: number) => void
+  doc?: string
 }) {
   return (
     <div className="field">
-      <label>{label}</label>
+      <label>
+        {label}
+        <DocDot doc={doc} />
+      </label>
       <DraftInput
         formatted={String(value)}
         commit={(raw) => {
@@ -142,11 +153,6 @@ function ReferenceControl() {
           )}
         </select>
       </div>
-      {reference.session && (
-        <span className="set-note">
-          “{reference.label}” renders behind the plot at low opacity{reference.busy ? ' (loading…)' : ''}.
-        </span>
-      )}
     </>
   )
 }
@@ -377,15 +383,188 @@ function LyapunovDisplayControls({ heatmap, analysisType }: { heatmap: HeatmapPl
   )
 }
 
-export function ViewTab() {
-  const session = useRunStore((s) => s.session)
+const REGIME_EDGE_POLICIES: { value: RegimeBoundaryEdgePolicy; label: string }[] = [
+  { value: 'censored', label: 'Censored (edge = lower bound)' },
+  { value: 'boundary', label: 'Treat edge as boundary' },
+  { value: 'ignore', label: 'Ignore edge cells' },
+]
+
+/** Lazy regime-boundary margin loader for a bifurcation_map session (View tab).
+ * Drives the regime-boundary store; the plot area renders the loaded view. */
+function RegimeMarginControls({ session }: { session: SessionPayload }) {
+  const mode = useRegimeBoundaryStore((s) => s.mode)
+  const edgePolicy = useRegimeBoundaryStore((s) => s.edgePolicy)
+  const aperiodicIsRegime = useRegimeBoundaryStore((s) => s.aperiodicIsRegime)
+  const divergedIsRegime = useRegimeBoundaryStore((s) => s.divergedIsRegime)
+  const activeConfigKey = useRegimeBoundaryStore((s) => s.activeConfigKey)
+  const loading = useRegimeBoundaryStore((s) => s.loading)
+  const error = useRegimeBoundaryStore((s) => s.error)
+  const loadMargins = useRegimeBoundaryStore((s) => s.loadMargins)
+  const clearActive = useRegimeBoundaryStore((s) => s.clearActive)
+  const [aName, bName] = session.paramNames && session.paramNames.length >= 2
+    ? [session.paramNames[0], session.paramNames[1]]
+    : ['A', 'B']
+
+  const current: RegimeBoundaryControls = {
+    mode,
+    edgePolicy,
+    aperiodicIsRegime,
+    divergedIsRegime,
+  }
+  const showingMargins = activeConfigKey != null
+
+  const modes: { value: RegimeBoundaryMode; label: string }[] = [
+    { value: 'euclidean', label: 'Euclidean' },
+    { value: 'a', label: `${aName} axis` },
+    { value: 'b', label: `${bName} axis` },
+  ]
+
+  const load = (patch: Partial<RegimeBoundaryControls>) => {
+    void loadMargins({ ...current, ...patch })
+  }
+
+  return (
+    <>
+      <span className="micro">
+        Regime-boundary margins
+        <DocDot doc="Cell-centre distance to the nearest classified-regime boundary. Computed on demand from this map with no new run or cache entry. Unknown cells are blank; ∞ means no boundary along that line; edge-censored cells are lower bounds (≥)." />
+      </span>
+      <div className="field">
+        <label>Mode</label>
+        <div className="chip-row">
+          {modes.map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              className={'ctx-chip' + (showingMargins && current.mode === m.value ? ' active' : '')}
+              aria-pressed={showingMargins && current.mode === m.value}
+              disabled={loading}
+              onClick={() => load({ mode: m.value })}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="regimeEdgePolicy">Edge policy</label>
+        <select
+          id="regimeEdgePolicy"
+          value={current.edgePolicy}
+          disabled={loading}
+          onChange={(e) => {
+            const policy = REGIME_EDGE_POLICIES.find((candidate) => candidate.value === e.target.value)
+            if (policy) load({ edgePolicy: policy.value })
+          }}
+        >
+          {REGIME_EDGE_POLICIES.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Toggle
+        label="Aperiodic is a regime"
+        checked={current.aperiodicIsRegime}
+        onChange={(v) => load({ aperiodicIsRegime: v })}
+      />
+      <Toggle
+        label="Diverged is a regime"
+        checked={current.divergedIsRegime}
+        onChange={(v) => load({ divergedIsRegime: v })}
+      />
+      {loading && <p className="set-note">Computing margins…</p>}
+      {error && !loading && (
+        <p className="set-note" role="alert">
+          Could not compute margins: {error}
+        </p>
+      )}
+      {showingMargins && !loading && !error && (
+        <p className="set-note">
+          Showing {modes.find((m) => m.value === current.mode)?.label} margins.
+        </p>
+      )}
+      <button
+        className="btn ghost"
+        disabled={!showingMargins}
+        onClick={clearActive}
+      >
+        Show base map
+      </button>
+    </>
+  )
+}
+
+export function ViewTab({
+  session: sessionOverride,
+  emptyMessage = 'Run an analysis to unlock plot controls.',
+}: {
+  session?: SessionPayload | null
+  emptyMessage?: string
+} = {}) {
+  const storeSession = useRunStore((s) => s.session)
+  const session = sessionOverride === undefined ? storeSession : sessionOverride
+  const setSession = useRunStore((s) => s.setSession)
   const controls = usePlotControlsStore()
   const setExportOpen = useUiStore((s) => s.setExportOpen)
+  const toast = useUiStore((s) => s.toast)
+
+  // Race-safe adaptive boundary refetch: only fetch when the limit changes
+  // and the session holds an adaptive result. Uses a ref keyed to session+limit
+  // so a stale response never overwrites a newer state.
+  const adaptiveFetchRef = useRef<{ sessionId: string; limit: number } | null>(null)
+  useEffect(() => {
+    if (!session) return
+    const spec = session.plot as { kind?: string; boundarySegments?: { originalCount?: number } } | undefined
+    if (spec?.kind !== 'adaptiveHeatmap') return
+    const originalCount = spec.boundarySegments?.originalCount ?? 0
+    if (originalCount < 1) return
+    if (controls.adaptiveBoundaryLimit > originalCount) {
+      controls.set({ adaptiveBoundaryLimit: originalCount })
+      return
+    }
+    const limit = Math.max(1, controls.adaptiveBoundaryLimit)
+    const key = { sessionId: session.id, limit }
+    // Skip if we already fetched this exact combination.
+    if (
+      adaptiveFetchRef.current?.sessionId === key.sessionId &&
+      adaptiveFetchRef.current?.limit === key.limit
+    )
+      return
+    // Skip if the current plot already has the right boundary count.
+    const renderedCount = spec.boundarySegments?.originalCount != null
+      ? Math.min(limit, originalCount)
+      : limit
+    const currentRendered = (spec.boundarySegments as { renderedCount?: number } | undefined)?.renderedCount
+    if (currentRendered === renderedCount) return
+    adaptiveFetchRef.current = key
+    void getAdaptiveView(session.id, limit).then((data) => {
+      // Discard stale responses: only apply if session and limit still match.
+      const currentSession = useRunStore.getState().session
+      if (!currentSession || currentSession.id !== key.sessionId) return
+      if (
+        adaptiveFetchRef.current?.sessionId !== key.sessionId ||
+        adaptiveFetchRef.current?.limit !== key.limit
+      )
+        return
+      setSession({ ...currentSession, plot: data.plot })
+    }).catch((error) => {
+      if (
+        adaptiveFetchRef.current?.sessionId !== key.sessionId ||
+        adaptiveFetchRef.current?.limit !== key.limit
+      )
+        return
+      adaptiveFetchRef.current = null
+      if (useRunStore.getState().session?.id !== key.sessionId) return
+      toast(`Could not update boundary detail: ${error instanceof Error ? error.message : String(error)}`, 'warn')
+    })
+  }, [session?.id, session?.plot, controls.adaptiveBoundaryLimit, controls.set, setSession, toast])
 
   if (!session) {
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Run an analysis to unlock plot controls.</span>
+        <span>{emptyMessage}</span>
       </div>
     )
   }
@@ -397,12 +576,69 @@ export function ViewTab() {
   const isOverlay = kind === 'overlay'
   const overlay = isOverlay ? (spec as OverlayPlotSpec) : null
   const heatmap = kind === 'heatmap' ? (spec as HeatmapPlotSpec) : null
+  const isToleranceMap = kind === 'toleranceHeatmap'
+  const isAdaptiveHeatmap = kind === 'adaptiveHeatmap'
+  const isBifurcationMap = session.analysisType === 'bifurcation_map'
   const colorChoices = isOverlay
     ? availableColorPropertiesForPlot(session).filter((c) => ['period', 'stability', 'branchId'].includes(c))
     : []
 
   return (
     <>
+      {isToleranceMap && (
+        <>
+          <span className="micro">
+            Tolerance layer
+            <DocDot doc="Finite classified-map surrogate estimate using Monte-Carlo nearest-cell lookup, not model reruns. Unknown and out-of-domain remain distinct layers." />
+          </span>
+          <div className="field">
+            <label htmlFor="toleranceLayer">Layer</label>
+            <select
+              id="toleranceLayer"
+              value={controls.toleranceLayer}
+              onChange={(e) => {
+                const layer = TOLERANCE_LAYERS.find((candidate) => candidate.key === e.target.value)
+                if (layer) controls.set({ toleranceLayer: layer.key })
+              }}
+            >
+              {TOLERANCE_LAYERS.map((layer) => (
+                <option key={layer.key} value={layer.key}>
+                  {layer.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+      {isBifurcationMap && <RegimeMarginControls session={session} />}
+      {isAdaptiveHeatmap && (
+        <>
+          <span className="micro">Adaptive map overlays</span>
+          <Toggle
+            label="Regime boundaries"
+            checked={controls.showAdaptiveBoundarySegments}
+            onChange={(v) => controls.set({ showAdaptiveBoundarySegments: v })}
+            doc="Boundary segments between neighboring raster categories with differing period or status classifications."
+          />
+          {controls.showAdaptiveBoundarySegments && (() => {
+            const bs = (spec as { boundarySegments?: { renderedCount?: number; originalCount?: number } } | undefined)?.boundarySegments
+            const rendered = bs?.renderedCount ?? 0
+            const original = bs?.originalCount ?? 0
+            return (
+              <NumberControl
+                label="Boundary segments"
+                value={controls.adaptiveBoundaryLimit}
+                min={1}
+                max={Number.MAX_SAFE_INTEGER}
+                onCommit={(v) => controls.set({
+                  adaptiveBoundaryLimit: Math.min(Math.max(1, Math.round(v)), Math.max(original, 1)),
+                })}
+                doc={`Rendered boundary segments (${rendered.toLocaleString()} of ${original.toLocaleString()} total). Set to ${original.toLocaleString()} or higher to render all.`}
+              />
+            )
+          })()}
+        </>
+      )}
       {hasProperties && (
         <>
           <span className="micro">Axes &amp; data</span>
@@ -454,7 +690,7 @@ export function ViewTab() {
           </select>
         </div>
       )}
-      {kind !== 'heatmap' && (
+      {kind !== 'heatmap' && kind !== 'adaptiveHeatmap' && (
         <>
           <Toggle label={kind === 'spectrum' ? 'Log frequency' : 'Log X'} checked={controls.logX} onChange={(v) => controls.set({ logX: v })} />
           <Toggle label={kind === 'spectrum' ? 'Log power' : 'Log Y'} checked={controls.logY} onChange={(v) => controls.set({ logY: v })} />
@@ -495,7 +731,7 @@ export function ViewTab() {
             label="Bifurcation points"
             checked={controls.showSpecialPoints}
             onChange={(v) => controls.set({ showSpecialPoints: v })}
-            doc="Fold, period-doubling, and Hopf markers on the current branches, with their legend entries."
+            doc="Fold, period-doubling, Neimark–Sacker/Hopf, and border-collision markers on the current branches, with their legend entries."
           />
           {overlay?.atlas && (
             <>

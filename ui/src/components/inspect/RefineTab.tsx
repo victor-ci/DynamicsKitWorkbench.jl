@@ -1,10 +1,9 @@
-import { analysisCapabilities } from '../../store/catalog'
 import { useRunStore } from '../../store/run'
 import { useRefineStore, type SelectionMode } from '../../store/refine'
 import { AtlasInsights } from './AtlasInsights'
-import { SliceTab } from './SliceTab'
 import { parseOptionalNumber, parseOptionalPositiveInteger, parseOptionalPositiveNumber } from '../../schema/form-utils'
 import { DraftInput } from '../configure/DraftInput'
+import { DocDot } from '../configure/OptionField'
 import type { OverlayPlotSpec, PlotSpec } from '../../plot/types'
 
 const MODES: { value: SelectionMode; label: string }[] = [
@@ -21,6 +20,7 @@ function formatBound(value: number, digits = 6): string {
 
 export function RefineTab() {
   const session = useRunStore((s) => s.session)
+  const runPhase = useRunStore((s) => s.phase)
   const refine = useRefineStore()
 
   if (!session) {
@@ -31,12 +31,9 @@ export function RefineTab() {
     )
   }
   if (!session.supportsRefinement) {
-    if (analysisCapabilities(session.analysisType)?.supportsSlice) {
-      return <SliceTab />
-    }
     return (
       <div className="empty-state" style={{ margin: '18px auto' }}>
-        <span>Selection-based refinement is available for atlas sessions; bifurcation maps slice to 1D here.</span>
+        <span>Selection-based refinement is available for branch-atlas sessions.</span>
       </div>
     )
   }
@@ -47,10 +44,17 @@ export function RefineTab() {
   const allPeriods = Array.isArray(session.periods) ? (session.periods as number[]) : []
   const activePeriods = refine.periods ?? allPeriods
   const busy = refine.busy
+  // A preview shares the run store's single-flight phase, so a running
+  // analysis (or another in-flight preview) disables these the same way the
+  // top-bar Run button does.
+  const runBusy = runPhase !== 'idle'
 
   return (
     <>
-      <span className="micro">Selection mode</span>
+      <span className="micro">
+        Selection mode
+        <DocDot doc="Choose Box, Range, or Click to arm the plot's drag interaction, or drag Plotly's own box-select tool directly — either way the region stages below as the selection to refine. Zoom leaves drag-to-zoom on. A parameter interval can also be entered manually below." />
+      </span>
       <div className="seg" role="group" aria-label="Selection mode">
         {MODES.map((mode) => (
           <button
@@ -80,7 +84,7 @@ export function RefineTab() {
         </div>
       )}
 
-      {refine.selection ? (
+      {refine.selection && (
         <div className="sel-card">
           <span className="micro" style={{ color: 'var(--accent)' }}>
             Staged selection
@@ -94,16 +98,6 @@ export function RefineTab() {
           <button className="btn sm ghost" onClick={() => refine.setSelection(null)}>
             Clear selection
           </button>
-        </div>
-      ) : (
-        <div className="sel-card">
-          <span style={{ color: 'var(--ink-3)', fontSize: 12 }}>
-            {refine.mode === 'off'
-              ? 'Pick Box, Range, or Click, then select a region on the plot — or enter an interval below.'
-              : refine.mode === 'click'
-                ? 'Click a branch point on the plot to stage an interval around it.'
-                : 'Drag on the plot to stage a selection.'}
-          </span>
         </div>
       )}
 
@@ -263,7 +257,7 @@ export function RefineTab() {
 
       <button
         className="btn primary"
-        disabled={!refine.selection || busy !== null}
+        disabled={!refine.selection || busy !== null || runBusy}
         onClick={() => void refine.preview()}
       >
         {busy === 'preview' ? 'Previewing…' : 'Preview refinement'}
@@ -272,7 +266,7 @@ export function RefineTab() {
         <button
           className="btn"
           style={{ flex: 1 }}
-          disabled={!hasPreview || busy !== null}
+          disabled={!hasPreview || busy !== null || runBusy}
           onClick={() => void refine.applyPreview()}
         >
           {busy === 'apply' ? 'Applying…' : 'Apply'}
@@ -280,19 +274,12 @@ export function RefineTab() {
         <button
           className="btn ghost"
           style={{ flex: 1 }}
-          disabled={!hasPreview || busy !== null}
+          disabled={!hasPreview || busy !== null || runBusy}
           onClick={() => void refine.discardPreview()}
         >
           {busy === 'discard' ? 'Discarding…' : 'Discard'}
         </button>
       </div>
-      {hasPreview && (
-        <span className="set-note">
-          Preview branches render at full opacity over the muted current snapshot; toggle layers in
-          the View tab to compare.
-        </span>
-      )}
-
       {overlay?.atlas && <AtlasInsights atlas={overlay.atlas} />}
     </>
   )

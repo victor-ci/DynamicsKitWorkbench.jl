@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ToleranceLayerKey } from '../api/types'
 import type { PeriodLabelAnchor, PeriodLabelOffset } from '../plot/period-label-utils'
 
 /** View-tab plot controls. Defaults mirror the legacy resetPlotControlState;
@@ -51,6 +52,9 @@ export interface PlotControlsState {
   logX: boolean
   logY: boolean
   showLegend: boolean
+  /** Selected layer for the tolerance regime-map heatmap (View-tab layer
+   * selector). One of the six switchable views; defaults to nominal probability. */
+  toleranceLayer: ToleranceLayerKey
   /** Fold / period-doubling / Hopf markers on the current branches (and
    * their legend entries) in continuation and atlas overlays. */
   showSpecialPoints: boolean
@@ -83,6 +87,10 @@ export interface PlotControlsState {
   bruteForceOpacity: number
   /** Viewport-LOD detail target for dense brute-force clouds. */
   cloudLodTarget: number
+  /** Adaptive heatmap view controls. */
+  showAdaptiveBoundarySegments: boolean
+  /** Max boundary segments to render. Default 20 000; values ≥ originalCount return every segment. */
+  adaptiveBoundaryLimit: number
 }
 
 interface PlotControlsStore extends PlotControlsState {
@@ -113,6 +121,7 @@ const DEFAULTS: PlotControlsState = {
   logX: false,
   logY: false,
   showLegend: true,
+  toleranceLayer: 'nominalProbability',
   showSpecialPoints: true,
   showAtlasWindows: true,
   showAtlasGaps: true,
@@ -136,6 +145,8 @@ const DEFAULTS: PlotControlsState = {
   lineWidth: 2.1,
   bruteForceOpacity: 0.35,
   cloudLodTarget: 50_000,
+  showAdaptiveBoundarySegments: true,
+  adaptiveBoundaryLimit: 20_000,
 }
 
 export const usePlotControlsStore = create<PlotControlsStore>((set) => ({

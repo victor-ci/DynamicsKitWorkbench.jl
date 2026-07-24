@@ -210,7 +210,15 @@ function _workbench_runtime_fingerprint()
             "dynamicsKit" => _workbench_pkg_version_string(DynamicsKit),
             "bifurcationKit" => _workbench_pkg_version_string(BifurcationKit),
             "differentialEquations" => _workbench_pkg_version_string(DifferentialEquations),
-            "forwardDiff" => _workbench_pkg_version_string(ForwardDiff)
+            "forwardDiff" => _workbench_pkg_version_string(ForwardDiff),
+            # Mixed in so an `auto`/explicit-vendor `computeBackend` request that resolves to a GPU
+            # on one environment and CPU-only on another can never share a result-cache entry: the
+            # requested backend string alone (already part of `runConfig` in the cache key) cannot
+            # tell those two outcomes apart on its own. "none" (rather than "") keeps every
+            # fingerprint value a non-empty string, matching this dict's existing invariant.
+            "gpuBackends" => let vendors = sort(String.(available_gpu_backends()))
+                isempty(vendors) ? "none" : join(vendors, ",")
+            end
         )
         _WORKBENCH_RUNTIME_FINGERPRINT_REF[] = computed
         return computed

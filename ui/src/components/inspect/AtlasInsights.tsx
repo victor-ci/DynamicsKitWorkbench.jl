@@ -1,6 +1,7 @@
 import { formatCompactNumber } from '../../format-utils'
 import type { AtlasGapSpec, AtlasOverlaySpec, AtlasWindowSpec } from '../../plot/types'
 import { useRefineStore } from '../../store/refine'
+import { DocDot } from '../configure/OptionField'
 
 /** Coverage summary plus the windows/gaps tables for atlas sessions (legacy
  * #atlasInsightsSection). "Select interval" stages the window's or gap's
@@ -25,7 +26,7 @@ export function AtlasInsights({ atlas }: { atlas: AtlasOverlaySpec }) {
     [gaps.length, 'Gaps'],
   ]
 
-  const followUp = unresolvedCount
+  const guidance = unresolvedCount
     ? gaps.length
       ? 'Use “Select interval” on a window or gap to stage it for a manual refinement pass.'
       : `${unresolvedCount} window${unresolvedCount === 1 ? '' : 's'} remain non-recovered with no retryable gaps left — use “Select interval” on a failed or partial window to continue manually.`
@@ -43,7 +44,10 @@ export function AtlasInsights({ atlas }: { atlas: AtlasOverlaySpec }) {
 
   return (
     <>
-      <span className="micro">Atlas coverage &amp; gaps</span>
+      <span className="micro">
+        Atlas coverage &amp; gaps
+        <DocDot doc={guidance} />
+      </span>
       <div className="atlas-stats num">
         {stats.map(([value, label]) => (
           <div className="atlas-stat" key={label}>
@@ -52,10 +56,6 @@ export function AtlasInsights({ atlas }: { atlas: AtlasOverlaySpec }) {
           </div>
         ))}
       </div>
-      <span className="set-note" style={unresolvedCount ? { color: 'var(--accent)' } : undefined}>
-        {followUp}
-      </span>
-
       {windows.length > 0 && (
         <div className="atlas-list">
           {windows.map((window, index) => (
