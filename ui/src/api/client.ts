@@ -5,6 +5,7 @@ import type {
   RunResponse,
   SystemsResponse,
 } from './types'
+import { clampCloudTarget } from './cloud-contract'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -115,6 +116,10 @@ export const getRunCacheStatus = (sessionId: string) =>
   api<import('./types').CacheWriteStatusPayload>(
     `/api/runs/${encodeURIComponent(sessionId)}/cache-status`,
   )
+export const getRunEnrichmentStatus = (sessionId: string) =>
+  api<{ enrichment: import('./types').AtlasEnrichmentPayload }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/enrichment-status`,
+  )
 export const getAdaptiveView = (sessionId: string, boundaryLimit: number) =>
   api<import('./types').AdaptiveViewPayload>(
     `/api/runs/${encodeURIComponent(sessionId)}/adaptive-view?boundaryLimit=${Math.max(1, Math.round(boundaryLimit))}`,
@@ -129,6 +134,35 @@ export const getExportPlot = (
     `/api/runs/${encodeURIComponent(sessionId)}/export-plot` +
       `?format=${format}&width=${Math.round(width)}&height=${Math.round(height)}`,
   )
+export const getRunCloud = (
+  sessionId: string,
+  query: {
+    x: string
+    y: string
+    target: number
+    viewX?: [number, number] | null
+    viewY?: [number, number] | null
+  },
+  signal?: AbortSignal,
+) => {
+  const params = new URLSearchParams({
+    x: query.x,
+    y: query.y,
+    target: String(clampCloudTarget(query.target)),
+  })
+  if (query.viewX) {
+    params.set('xmin', String(Math.min(...query.viewX)))
+    params.set('xmax', String(Math.max(...query.viewX)))
+  }
+  if (query.viewY) {
+    params.set('ymin', String(Math.min(...query.viewY)))
+    params.set('ymax', String(Math.max(...query.viewY)))
+  }
+  return api<{ cloud: import('./types').CloudSamplePayload }>(
+    `/api/runs/${encodeURIComponent(sessionId)}/cloud?${params.toString()}`,
+    { signal },
+  )
+}
 export const getCertificateEvidence = (
   sessionId: string,
   view: import('./types').CertificateEvidenceView,

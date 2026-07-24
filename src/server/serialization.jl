@@ -416,6 +416,11 @@ function _serialize_session_data(session::WorkbenchSession)
             "periods" => copy(session.data["periods"]),
             "map_special_points" => map_points,
             "border_collision_points" => border_points,
+            "enrichment" => _plain(get(session.data, "enrichment", Dict{String, Any}(
+                "mode" => "eager",
+                "status" => "complete",
+                "revision" => 1,
+            ))),
             "coverage_summary" => _plain(session.data["coverage_summary"]),
             "diagnostics" => _plain(get(session.data, "diagnostics", session.data["atlas_result"].diagnostics))
         )
@@ -563,6 +568,30 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
     elseif analysis_type == "atlas"
         brute_force = _deserialize_bruteforce_result(data["brute_force"])
         atlas_result = _deserialize_atlas_result(_jsonish_dict(data["atlas_result"]); brute_force=brute_force)
+        map_special_points = _deserialize_map_special_points(data["map_special_points"])
+        enrichment = if haskey(data, "enrichment")
+            _jsonish_dict(data["enrichment"])
+        elseif isempty(map_special_points)
+            Dict{String, Any}(
+                "mode" => "background",
+                "status" => "pending",
+                "revision" => 0,
+            )
+        else
+            Dict{String, Any}(
+                "mode" => "eager",
+                "status" => "complete",
+                "revision" => 1,
+            )
+        end
+        if get(enrichment, "status", "") == "running"
+            # A serialized task cannot survive process/session reload. Restart
+            # from the last committed enrichment revision instead of leaving
+            # the client polling a worker that no longer exists.
+            enrichment["status"] = "pending"
+            enrichment["startedAt"] = nothing
+            enrichment["completedBranchCount"] = 0
+        end
         return Dict(
             "brute_force" => brute_force,
             "atlas_result" => atlas_result,
@@ -570,8 +599,9 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "search_min" => _as_float_vector(data["search_min"], Float64[]),
             "search_max" => _as_float_vector(data["search_max"], Float64[]),
             "periods" => _as_int_vector(data["periods"], Int[]),
-            "map_special_points" => _deserialize_map_special_points(data["map_special_points"]),
+            "map_special_points" => map_special_points,
             "border_collision_points" => _deserialize_border_collision_points(data["border_collision_points"]),
+            "enrichment" => enrichment,
             "coverage_summary" => _jsonish_dict(data["coverage_summary"]),
             "diagnostics" => _jsonish_dict(data["diagnostics"])
         )
@@ -853,6 +883,85 @@ function _write_workbench_result_payload_atomic(payload::AbstractDict, file_path
     return filesize(file_path)
 end
 
+_workbench_display_cache_path(result_file::AbstractString) =
+    string(result_file, ".display-cache")
+
+function _write_workbench_display_cache_atomic(
+    plot::AbstractDict,
+    result_file::String,
+    snapshot_id::Union{Nothing, String},
+    enrichment_revision::Int,
+)
+    file_path = _workbench_display_cache_path(result_file)
+    tmp_path = string(file_path, ".tmp.", Base.Libc.getpid(), ".", rand(UInt32))
+    try
+        jldsave(
+            tmp_path;
+            format="workbench-display-v1",
+            snapshot_id=snapshot_id,
+            enrichment_revision=enrichment_revision,
+            plot=plot,
+        )
+        mv(tmp_path, file_path; force=true)
+    catch
+        isfile(tmp_path) && rm(tmp_path; force=true)
+        rethrow()
+    end
+    return filesize(file_path)
+end
+
+function _store_workbench_display_cache!(
+    session::WorkbenchSession,
+    plot::AbstractDict;
+    async::Bool=false,
+)
+    session.data["_display_plot_payload"] = plot
+    target = session.result_file
+    isnothing(target) && return nothing
+    snapshot_id = isnothing(session.current_snapshot) ? nothing : session.current_snapshot.id
+    enrichment = get(session.data, "enrichment", Dict{String, Any}())
+    enrichment_revision = enrichment isa AbstractDict ?
+        _as_int(get(enrichment, "revision", 0), 0) : 0
+    if async
+        let cached_plot = deepcopy(plot),
+                result_file = target,
+                cached_snapshot_id = snapshot_id,
+                cached_enrichment_revision = enrichment_revision,
+                log_file = session.log_file
+            Threads.@spawn try
+                _write_workbench_display_cache_atomic(
+                    cached_plot,
+                    result_file,
+                    cached_snapshot_id,
+                    cached_enrichment_revision,
+                )
+            catch err
+                isnothing(log_file) || _append_workbench_log(
+                    log_file,
+                    "Display cache persistence failed: $(sprint(showerror, err))",
+                )
+            end
+        end
+    else
+        _write_workbench_display_cache_atomic(
+            plot,
+            target,
+            snapshot_id,
+            enrichment_revision,
+        )
+    end
+    return nothing
+end
+
+function _invalidate_workbench_display_cache!(session::WorkbenchSession; remove_file::Bool=false)
+    pop!(session.data, "_display_plot_payload", nothing)
+    if remove_file && !isnothing(session.result_file)
+        file_path = _workbench_display_cache_path(session.result_file)
+        isfile(file_path) && rm(file_path; force=true)
+    end
+    return nothing
+end
+
 function _write_workbench_result_atomic(session::WorkbenchSession, file_path::String)
     payload = _workbench_result_payload(session, file_path)
     return _write_workbench_result_payload_atomic(payload, file_path)
@@ -868,6 +977,29 @@ function _load_workbench_result(file_path::String; log_file::Union{Nothing, Stri
     session.log_file = isnothing(log_file) ? get(raw, "log_file", nothing) : log_file
     session.result_file = file_path
     session.cache_hit = true
+    display_file = _workbench_display_cache_path(file_path)
+    if isfile(display_file)
+        try
+            display = JLD2.load(display_file)
+            expected_snapshot_id = isnothing(session.current_snapshot) ?
+                nothing : session.current_snapshot.id
+            enrichment = get(session.data, "enrichment", Dict{String, Any}())
+            expected_revision = enrichment isa AbstractDict ?
+                _as_int(get(enrichment, "revision", 0), 0) : 0
+            if get(display, "format", "") == "workbench-display-v1" &&
+                    get(display, "snapshot_id", nothing) == expected_snapshot_id &&
+                    _as_int(get(display, "enrichment_revision", -1), -1) == expected_revision
+                raw_plot = get(display, "plot", nothing)
+                raw_plot isa AbstractDict &&
+                    (session.data["_display_plot_payload"] = _jsonish_dict(raw_plot))
+            end
+        catch err
+            isnothing(log_file) || _append_workbench_log(
+                log_file,
+                "WARNING: Failed to load display cache '$display_file': $(sprint(showerror, err))",
+            )
+        end
+    end
     _ensure_session_log_file!(session, "Loaded result cache from $(file_path).")
     return session
 end
@@ -1000,6 +1132,7 @@ function _restore_snapshot!(session::WorkbenchSession, snapshot_id::String)
     _hydrate_history_snapshot!(target)
     !isnothing(session.current_snapshot) && push!(session.history, session.current_snapshot)
     session.current_snapshot = target
+    _invalidate_workbench_display_cache!(session; remove_file=true)
     deleteat!(session.history, idx)
     session.preview_snapshot = nothing
     session.preview_runtime_ms = 0.0

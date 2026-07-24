@@ -9,6 +9,34 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         s = isnothing(v) ? "" : _as_string(v, "")
         isempty(s) ? nothing : s
     end
+    plot_payload = _plot_payload(
+        session;
+        omit_current_snapshot=omit_current_snapshot,
+        current_family_metadata=current_family_metadata,
+        preview_family_metadata=preview_family_metadata,
+    )
+    current_snapshot_payload = if isnothing(session.current_snapshot)
+        nothing
+    else
+        plotted_snapshot = plot_payload isa AbstractDict ?
+            get(plot_payload, "currentSnapshot", nothing) : nothing
+        if plotted_snapshot isa AbstractDict &&
+                get(plotted_snapshot, "branches", nothing) isa AbstractVector
+            Dict{String, Any}(
+                "id" => session.current_snapshot.id,
+                "label" => session.current_snapshot.label,
+                "createdAt" => string(session.current_snapshot.created_at),
+                "branches" => plotted_snapshot["branches"],
+                "refinementSummary" => copy(session.current_snapshot.refinement_summary),
+            )
+        else
+            _snapshot_metadata_payload(
+                session,
+                session.current_snapshot;
+                family_metadata=current_family_metadata,
+            )
+        end
+    end
     Dict(
         "id" => session.id,
         "analysisType" => session.analysis_type,
@@ -16,8 +44,8 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "systemLabel" => session.system_label,
         "paramNames" => [String(name) for name in session.system.param_names],
         "parameterDocs" => get(_workbench_system_spec(session.system_key), "parameterDocs", Dict{String, Any}()),
-        "plot" => _plot_payload(session; omit_current_snapshot=omit_current_snapshot, current_family_metadata=current_family_metadata, preview_family_metadata=preview_family_metadata),
-        "currentSnapshot" => isnothing(session.current_snapshot) ? nothing : _snapshot_metadata_payload(session, session.current_snapshot; family_metadata=current_family_metadata),
+        "plot" => plot_payload,
+        "currentSnapshot" => current_snapshot_payload,
         "previewSnapshot" => isnothing(session.preview_snapshot) ? nothing : _snapshot_metadata_payload(session, session.preview_snapshot; family_metadata=preview_family_metadata),
         "historyLength" => length(session.history),
         "history" => [_snapshot_summary(snapshot) for snapshot in session.history],
@@ -32,6 +60,8 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "resultFile" => session.result_file,
         "cacheKey" => session.cache_key,
         "cacheHit" => session.cache_hit,
+        "enrichment" => session.analysis_type == "atlas" ?
+            _plain(get(session.data, "enrichment", Dict{String, Any}())) : nothing,
         "cacheWriteStatus" => let rf = session.result_file, e = isnothing(rf) ? nothing : _reported_cache_write_status(rf)
             isnothing(e) ? nothing : Dict("status" => String(e.status), "error" => e.error_message, "fileSize" => e.file_size)
         end,
@@ -106,6 +136,7 @@ function _apply_preview_snapshot!(session::WorkbenchSession)
     !isnothing(session.current_snapshot) && push!(session.history, session.current_snapshot)
     session.current_snapshot = session.preview_snapshot
     session.preview_snapshot = nothing
+    _invalidate_workbench_display_cache!(session)
     _prune_session_trace_cache!(session)
     session.analysis_runtime_ms += session.preview_runtime_ms
     session.preview_runtime_ms = 0.0

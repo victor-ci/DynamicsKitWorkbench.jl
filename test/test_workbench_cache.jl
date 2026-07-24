@@ -673,7 +673,8 @@ with_temp_workbench_dirs() do _paths
                 "analysisParams" => Dict{String, Any}("a" => 0.3, "b" => 0.3),
                 "bifurcationParam" => "a", "paramMin" => 0.0, "paramMax" => 0.55,
                 "periods" => [1, 2], "bfSteps" => 64, "bfIterations" => 120, "bfTransient" => 80,
-                "detectMapSpecialPoints" => true, "threaded" => false, "fileCache" => false,
+                "detectMapSpecialPoints" => true, "atlasEnrichmentMode" => "eager",
+                "threaded" => false, "fileCache" => false,
             ),
         )
         atlas_normal_form = DynamicsKitWorkbench._run_workbench_analysis(atlas_normal_form_payload)
@@ -686,8 +687,64 @@ with_temp_workbench_dirs() do _paths
         restored_atlas = DynamicsKitWorkbench._deserialize_workbench_session(
             DynamicsKitWorkbench._serialize_workbench_session(atlas_normal_form)
         )
+        @test restored_atlas.data["enrichment"]["status"] == "complete"
+        @test restored_atlas.data["enrichment"]["revision"] == 1
         restored_atlas_specials = DynamicsKitWorkbench._session_payload(restored_atlas)["plot"]["currentSnapshot"]["specialPoints"]
         @test count(p -> lowercase(String(get(p, "type", ""))) == "pd" && String(get(p, "source", "")) == "map", restored_atlas_specials) == 1
+
+        background_atlas = deepcopy(atlas_normal_form)
+        background_atlas.id = "background-enrichment-$(time_ns())"
+        background_atlas.run_config["atlasEnrichmentMode"] = "background"
+        background_atlas.data["map_special_points"] = Dict{String, Any}()
+        background_atlas.data["enrichment"] = Dict{String, Any}(
+            "mode" => "background",
+            "status" => "pending",
+            "revision" => 0,
+            "branchCount" => length(background_atlas.current_snapshot.branches),
+            "completedBranchCount" => 0,
+            "startedAt" => nothing,
+            "completedAt" => nothing,
+            "durationMs" => nothing,
+            "error" => nothing,
+        )
+        for entry in background_atlas.current_snapshot.branches
+            diagnostics = entry.metadata["diagnostics"]
+            pop!(diagnostics, "numerics", nothing)
+        end
+        pending_roundtrip = DynamicsKitWorkbench._deserialize_workbench_session(
+            DynamicsKitWorkbench._serialize_workbench_session(background_atlas)
+        )
+        @test pending_roundtrip.data["enrichment"]["status"] == "pending"
+        @test pending_roundtrip.data["enrichment"]["revision"] == 0
+        stale_running = deepcopy(background_atlas)
+        stale_running.data["enrichment"]["status"] = "running"
+        stale_running.data["enrichment"]["startedAt"] =
+            string(DynamicsKitWorkbench.Dates.now())
+        restarted_roundtrip = DynamicsKitWorkbench._deserialize_workbench_session(
+            DynamicsKitWorkbench._serialize_workbench_session(stale_running)
+        )
+        @test restarted_roundtrip.data["enrichment"]["status"] == "pending"
+        @test isnothing(restarted_roundtrip.data["enrichment"]["startedAt"])
+        @test DynamicsKitWorkbench._start_atlas_enrichment!(background_atlas)
+        @test !DynamicsKitWorkbench._start_atlas_enrichment!(background_atlas)
+        @test timedwait(
+            () -> get(background_atlas.data["enrichment"], "status", "") in
+                  ("complete", "partial", "failed"),
+            30.0,
+        ) == :ok
+        @test background_atlas.data["enrichment"]["status"] == "complete"
+        @test background_atlas.data["enrichment"]["revision"] == 1
+        @test all(
+            haskey(entry.metadata["diagnostics"], "numerics")
+            for entry in background_atlas.current_snapshot.branches
+        )
+        @test Set(keys(background_atlas.data["map_special_points"])) ==
+              Set(entry.id for entry in background_atlas.current_snapshot.branches)
+        completed_roundtrip = DynamicsKitWorkbench._deserialize_workbench_session(
+            DynamicsKitWorkbench._serialize_workbench_session(background_atlas)
+        )
+        @test completed_roundtrip.data["enrichment"]["status"] == "complete"
+        @test completed_roundtrip.data["enrichment"]["revision"] == 1
 
         # A failed seed is a candidate-level diagnostic, not a reason to discard every
         # successful period in a multi-period request.

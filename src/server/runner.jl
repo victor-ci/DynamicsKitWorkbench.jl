@@ -283,7 +283,8 @@ function _clear_workbench_cache(payload::Dict{String, Any}; scope::AbstractStrin
         error("Unknown cache clear scope '$scope'.")
     end
 
-    removed_results = _remove_files(result_files)
+    display_files = String[_workbench_display_cache_path(file) for file in result_files]
+    removed_results = _remove_files(vcat(result_files, display_files))
     removed_skeletons = _remove_files(skeleton_files)
     removed_grids = _remove_files(grid_files)
     return Dict(
@@ -402,33 +403,20 @@ function _atlas_branch_entries_for_snapshot(result::AtlasResult, snapshot_id::St
                                             solver=nothing,
                                             reltol::Float64=1e-8,
                                             abstol::Float64=1e-8,
-                                            diagnostic_max_points::Int=0)
+                                            diagnostic_max_points::Int=0,
+                                            attach_numerics::Bool=true)
     window_lookup = Dict(window.id => window for window in result.windows)
     entries = WorkbenchBranchEntry[]
     for record in result.branch_records
-        # Drop the lower-period stretch from every Pᴺ branch: continuation traces a
-        # `Fᴺ(x) = x` curve, which also passes through every Pᵈ orbit (d | N), so a
-        # period-N atlas branch can drift onto a period-1/period-2 curve at the
-        # window edges. Without trimming, the spurious tail renders on top of the
-        # genuine lower-period branch with the wrong color (e.g. blue P2 painting
-        # over the green P1 fixed-point line). `_trim_branch_to_period` returns
-        # `nothing` when the entire branch is a lower-period alias — in which case
-        # we drop it entirely.
-        trim_diag_ref = Ref{Any}(nothing)
-        trimmed = if sys isa ContinuousODE
-            _trim_branch_to_period(sys, record.branch, base_params,
-                                   copy(config.linked_param_indices);
-                                   solver=solver, reltol=reltol, abstol=abstol,
-                                   trim_diagnostics=trim_diag_ref)
-        else
-            _trim_branch_to_period(sys, record.branch, base_params,
-                                   copy(config.linked_param_indices);
-                                   trim_diagnostics=trim_diag_ref)
-        end
-        isnothing(trimmed) && continue
-        branch = trimmed
+        # DynamicsKit trims every recovered branch before coverage accounting
+        # and before constructing AtlasBranchRecord. Treat that library-owned
+        # branch as canonical instead of repeating hundreds of return-map solves.
+        branch = record.branch
         source = _as_string(get(record.diagnostics, "source", "atlas-initial"), "atlas-initial")
         window = get(window_lookup, record.window_id, nothing)
+        recovery_diagnostics = get(record.diagnostics, "recoveryDiagnostics", Dict{String, Any}())
+        trim_diagnostics = recovery_diagnostics isa AbstractDict ?
+            get(recovery_diagnostics, "minimalPeriodTrim", nothing) : nothing
         metadata = _branch_metadata_with_defaults(
             branch;
             source=source,
@@ -442,7 +430,8 @@ function _atlas_branch_entries_for_snapshot(result::AtlasResult, snapshot_id::St
                 "seedParam" => record.seed_param,
                 "reconConfidence" => isnothing(window) ? nothing : window.mean_confidence,
                 "attemptId" => get(record.diagnostics, "attemptIndex", nothing),
-                "minimalPeriodTrim" => trim_diag_ref[]
+                "minimalPeriodTrim" => trim_diagnostics,
+                "atlasCanonicalTrim" => true,
             )),
             system=sys,
             base_params=base_params,
@@ -450,7 +439,8 @@ function _atlas_branch_entries_for_snapshot(result::AtlasResult, snapshot_id::St
             solver=solver,
             reltol=reltol,
             abstol=abstol,
-            diagnostic_max_points=diagnostic_max_points
+            diagnostic_max_points=diagnostic_max_points,
+            attach_numerics=attach_numerics,
         )
         push!(entries, _branch_entry(branch; source=source, metadata=metadata))
     end
@@ -1031,6 +1021,7 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         )
     end
     !isnothing(log) && log("Atlas analysis complete: $(length(atlas_result.branch_records)) branch record(s), $(length(atlas_result.windows)) window(s), $(length(atlas_result.gaps)) gap(s) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    !isnothing(log) && log("[PHASE] Assembling atlas")
 
     search_min, search_max = if sys isa ContinuousODE
         explicit_min, explicit_max = _explicit_search_bounds(run_config)
@@ -1040,26 +1031,49 @@ function _run_atlas_analysis(sys::DynamicalSystem,
     end
 
     snapshot_id = string(uuid4())
+    enrichment_mode = lowercase(_as_string(
+        get(run_config, "atlasEnrichmentMode", "background"),
+        "background",
+    ))
+    enrichment_mode in ("background", "eager", "off") || error(
+        "Atlas enrichment mode must be background, eager, or off.")
+    eager_enrichment = enrichment_mode == "eager"
+    eager_enrichment && !isnothing(log) && log("[PHASE] Enriching atlas branches")
     entries = _atlas_branch_entries_for_snapshot(
         atlas_result, snapshot_id, cont_config, sys, base_params;
         solver=solver_obj,
         reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
         abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
-        diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config)
+        diagnostic_max_points=_branch_diagnostic_max_points(sys, run_config),
+        attach_numerics=eager_enrichment,
     )
     snapshot = WorkbenchSnapshot(snapshot_id, "Initial atlas", entries, now(), Dict{String, Any}[])
-    map_special_points = _continuation_map_special_points(
-        sys,
-        entries,
-        base_params,
-        cont_config,
-        run_config;
-        solver=solver_obj,
-        reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
-        abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
-        log=log,
-    )
+    map_special_points = eager_enrichment ? _continuation_map_special_points(
+            sys,
+            entries,
+            base_params,
+            cont_config,
+            run_config;
+            solver=solver_obj,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+            log=log,
+        ) : Dict{String, Any}()
     border_collision_points = _continuation_border_collision_points(sys, entries, base_params, cont_config; log=log)
+    enrichment = Dict{String, Any}(
+        "mode" => enrichment_mode,
+        "status" => enrichment_mode == "background" ? "pending" :
+                    (enrichment_mode == "eager" ? "complete" : "disabled"),
+        "revision" => eager_enrichment ? 1 : 0,
+        "branchCount" => length(entries),
+        "completedBranchCount" => eager_enrichment ? length(entries) : 0,
+        "startedAt" => nothing,
+        "completedAt" => eager_enrichment ? string(now()) : nothing,
+        "durationMs" => eager_enrichment ? 0.0 : nothing,
+        "error" => nothing,
+    )
+    enrichment_mode == "background" && !isnothing(log) &&
+        log("Exact branch diagnostics, map special points, and normal forms will continue as background enrichment after the first display is ready.")
     return Dict(
         "brute_force" => atlas_result.brute_force,
         "atlas_result" => atlas_result,
@@ -1069,9 +1083,182 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         "periods" => periods,
         "map_special_points" => map_special_points,
         "border_collision_points" => border_collision_points,
+        "enrichment" => enrichment,
         "coverage_summary" => atlas_result.coverage_summary,
         "diagnostics" => atlas_result.diagnostics
     ), snapshot
+end
+
+function _atlas_enrichment_status(session::WorkbenchSession)
+    session.analysis_type == "atlas" || return Dict{String, Any}(
+        "mode" => "off",
+        "status" => "disabled",
+        "revision" => 0,
+    )
+    return _plain(get(session.data, "enrichment", Dict{String, Any}(
+        "mode" => "eager",
+        "status" => "complete",
+        "revision" => 1,
+    )))
+end
+
+function _persist_atlas_enrichment_cache!(session::WorkbenchSession; log::Union{Nothing, Function}=nothing)
+    target = session.result_file
+    isnothing(target) && return nothing
+    pending = _cache_write_status(target)
+    if !isnothing(pending) && pending.status == :pending
+        !isnothing(log) && log("Waiting for the initial cache write before storing atlas enrichment.")
+        _wait_for_cache_write(target)
+    end
+    payload = _workbench_result_payload(session, target)
+    generation = _register_cache_write(target, session.id)
+    started_ns = time_ns()
+    try
+        size = _write_workbench_result_payload_atomic(payload, target)
+        _complete_cache_write(target, generation; file_size=size)
+        !isnothing(log) && log(
+            "Atlas enrichment cache update complete in $(round((time_ns() - started_ns) / 1.0e6, digits=2)) ms: stored $(size) bytes.")
+    catch err
+        bt = catch_backtrace()
+        message = sprint(io -> showerror(io, err, bt))
+        _complete_cache_write(target, generation; error_msg=message)
+        !isnothing(log) && log("Atlas enrichment cache update failed: $message")
+    end
+    return nothing
+end
+
+function _start_atlas_enrichment!(session::WorkbenchSession)
+    session.analysis_type == "atlas" || return false
+    should_start = lock(_WORKBENCH_LOCK) do
+        status = get(session.data, "enrichment", nothing)
+        status isa AbstractDict || return false
+        get(status, "mode", "") == "background" || return false
+        get(status, "status", "") == "pending" || return false
+        status["status"] = "running"
+        status["startedAt"] = string(now())
+        status["error"] = nothing
+        true
+    end
+    should_start || return false
+
+    Threads.@spawn begin
+        started_ns = time_ns()
+        log = isnothing(session.log_file) ? nothing : _workbench_logger(session.log_file)
+        isnothing(log) || log("[PHASE] Enriching atlas branches")
+        entries = isnothing(session.current_snapshot) ?
+            WorkbenchBranchEntry[] : copy(session.current_snapshot.branches)
+        cont_config = session.data["cont_config"]
+        solver = session.system isa ContinuousODE ? _session_solver(session) : nothing
+        reltol = _session_reltol(session)
+        abstol = _session_abstol(session)
+        diagnostic_max_points = _branch_diagnostic_max_points(session.system, session.run_config)
+        completed = Threads.Atomic{Int}(0)
+
+        tasks = map(entries) do entry
+            Threads.@spawn begin
+                numerics = try
+                    _branch_numerical_diagnostics(
+                        session.system,
+                        entry.branch,
+                        session.base_params;
+                        linked_param_indices=cont_config.linked_param_indices,
+                        diagnostic_max_points=diagnostic_max_points,
+                        solver=solver,
+                        reltol=reltol,
+                        abstol=abstol,
+                        ode_jacobian_method=cont_config.ode_jacobian_method,
+                    )
+                catch err
+                    err isa InterruptException && rethrow()
+                    Dict{String, Any}(
+                        "version" => 1,
+                        "status" => "failed",
+                        "warnings" => [
+                            "branch numerical diagnostics failed: $(_continuation_error_message(err))",
+                        ],
+                        "pointCount" => length(_branch_points(entry.branch)),
+                        "evaluatedPointCount" => 0,
+                        "sampled" => false,
+                        "evaluatedIndices" => Int[],
+                        "odeJacobianMethod" => string(cont_config.ode_jacobian_method),
+                    )
+                end
+                special_sets = _continuation_map_special_points(
+                    session.system,
+                    [entry],
+                    session.base_params,
+                    cont_config,
+                    session.run_config;
+                    solver=solver,
+                    reltol=reltol,
+                    abstol=abstol,
+                    log=log,
+                )
+                count = Threads.atomic_add!(completed, 1) + 1
+                isnothing(log) || log(
+                    "Atlas enrichment completed branch $count/$(length(entries)) (P$(entry.branch.period)).")
+                return (
+                    id=entry.id,
+                    numerics=numerics,
+                    special_points=get(special_sets, entry.id, Dict{String, Any}[]),
+                )
+            end
+        end
+
+        try
+            results = fetch.(tasks)
+            lock(_WORKBENCH_LOCK) do
+                entry_by_id = Dict(entry.id => entry for entry in entries)
+                special_sets = Dict{String, Any}()
+                failed_count = 0
+                for result in results
+                    entry = entry_by_id[result.id]
+                    diagnostics = _jsonish_dict(get(
+                        entry.metadata,
+                        "diagnostics",
+                        _branch_diagnostics(entry.branch, cont_config),
+                    ))
+                    diagnostics["numerics"] = result.numerics
+                    entry.metadata["diagnostics"] = diagnostics
+                    special_sets[result.id] = result.special_points
+                    get(result.numerics, "status", "failed") == "failed" && (failed_count += 1)
+                end
+                session.data["map_special_points"] = special_sets
+                status = session.data["enrichment"]
+                status["status"] = failed_count == 0 ? "complete" : "partial"
+                status["revision"] = _as_int(get(status, "revision", 0), 0) + 1
+                status["completedBranchCount"] = length(results)
+                status["completedAt"] = string(now())
+                status["durationMs"] = (time_ns() - started_ns) / 1.0e6
+                status["error"] = failed_count == 0 ? nothing :
+                    "$failed_count branch diagnostic computation(s) failed."
+            end
+            _invalidate_workbench_display_cache!(session)
+            try
+                refreshed_plot = _plot_payload(session)
+                _store_workbench_display_cache!(session, refreshed_plot)
+            catch err
+                isnothing(log) || log(
+                    "Atlas enrichment display cache update failed: $(sprint(showerror, err))")
+            end
+            isnothing(log) || log(
+                "Atlas enrichment complete in $(round((time_ns() - started_ns) / 1.0e6, digits=2)) ms.")
+            _persist_atlas_enrichment_cache!(session; log=log)
+        catch err
+            bt = catch_backtrace()
+            message = sprint(io -> showerror(io, err, bt))
+            lock(_WORKBENCH_LOCK) do
+                status = session.data["enrichment"]
+                status["status"] = "failed"
+                status["completedBranchCount"] = completed[]
+                status["completedAt"] = string(now())
+                status["durationMs"] = (time_ns() - started_ns) / 1.0e6
+                status["error"] = message
+            end
+            isnothing(log) || log("Atlas enrichment failed: $message")
+        end
+    end
+    return true
 end
 
 function _run_bruteforce_analysis(sys::DynamicalSystem,

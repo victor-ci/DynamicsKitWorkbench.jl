@@ -102,6 +102,28 @@ export interface ExportPlotPayload {
   plot: import('../plot/types').PlotSpec
 }
 
+export interface CloudSamplePayload {
+  revision: string
+  xProperty: string
+  yProperty: string
+  x: number[]
+  y: number[]
+  pointData: Record<string, unknown>
+  sampleCount: number
+  windowTotal: number
+  totalCount: number
+}
+
+export interface AtlasEnrichmentPayload {
+  mode: 'background' | 'eager' | 'off'
+  status: 'pending' | 'running' | 'complete' | 'partial' | 'failed' | 'disabled'
+  revision: number
+  branchCount?: number
+  completedBranchCount?: number
+  durationMs?: number | null
+  error?: string | null
+}
+
 /** Subset of `_session_payload` (src/server/refinement.jl) the UI consumes so
  * far; the full plot payload is typed with the plot-rendering phase. */
 export interface SessionPayload {
@@ -113,6 +135,7 @@ export interface SessionPayload {
   analysisRuntimeMs?: number
   cacheHit?: boolean
   cacheWriteStatus?: CacheWriteStatusPayload | null
+  enrichment?: AtlasEnrichmentPayload | null
   historyLength?: number
   history?: Record<string, unknown>[]
   supportsRefinement?: boolean

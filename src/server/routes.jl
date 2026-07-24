@@ -105,7 +105,16 @@ function _api_handler(req::HTTP.Request)
             lock(_WORKBENCH_LOCK) do
                 _WORKBENCH_SESSIONS[session.id] = session
             end
-            return _api_response(Dict("session" => _session_payload(session)))
+            display_started_ns = time_ns()
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Preparing display")
+            response_payload = _session_payload(session)
+            isnothing(session.log_file) || _append_workbench_log(
+                session.log_file,
+                "Display payload ready in $(round((time_ns() - display_started_ns) / 1.0e6, digits=2)) ms.",
+            )
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Ready")
+            _start_atlas_enrichment!(session)
+            return _api_response(Dict("session" => response_payload))
         elseif req.method == "POST" && path == "/api/runs"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
             local session
@@ -120,7 +129,17 @@ function _api_handler(req::HTTP.Request)
             lock(_WORKBENCH_LOCK) do
                 _WORKBENCH_SESSIONS[session.id] = session
             end
-            return _api_response(Dict("session" => _session_payload(session)))
+            display_started_ns = time_ns()
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Preparing display")
+            response_payload = _session_payload(session)
+            _store_workbench_display_cache!(session, response_payload["plot"]; async=true)
+            isnothing(session.log_file) || _append_workbench_log(
+                session.log_file,
+                "Display payload ready in $(round((time_ns() - display_started_ns) / 1.0e6, digits=2)) ms.",
+            )
+            isnothing(session.log_file) || _append_workbench_log(session.log_file, "[PHASE] Ready")
+            _start_atlas_enrichment!(session)
+            return _api_response(Dict("session" => response_payload))
         elseif req.method == "GET" && length(parts) == 5 && parts[1] == "api" &&
                parts[2] == "runs" && parts[4] == "evidence"
             session = _session_from_path(parts)
@@ -132,6 +151,11 @@ function _api_handler(req::HTTP.Request)
             session = _session_from_path(parts)
             query = HTTP.queryparams(HTTP.URIs.URI(req.target))
             return _api_response(Dict("view" => _regime_boundary_route_payload(session, query)))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "cloud"
+            session = _session_from_path(parts)
+            query = HTTP.queryparams(HTTP.URIs.URI(req.target))
+            return _api_response(Dict("cloud" => _workbench_cloud_payload(session, query)))
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" &&
                parts[2] == "runs" && parts[4] == "mode-assimilation"
             session = _session_from_path(parts)
@@ -166,6 +190,10 @@ function _api_handler(req::HTTP.Request)
                     (entry.completed_at - entry.queued_at) * 1000,
                 "resultFile" => rf
             ))
+        elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" &&
+               parts[2] == "runs" && parts[4] == "enrichment-status"
+            session = _session_from_path(parts)
+            return _api_response(Dict("enrichment" => _atlas_enrichment_status(session)))
         elseif req.method == "GET" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "adaptive-view"
             session = _session_from_path(parts)
             session.analysis_type == "bifurcation_map" || error("adaptive-view is only available for bifurcation_map sessions.")

@@ -26,6 +26,7 @@ function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{Stri
         "atlasSeedPointsPerWindow" => 4,
         "atlasCoverageThreshold" => 0.2,
         "atlasMaxRefinementDepth" => 1,
+        "atlasEnrichmentMode" => "eager",
         "threaded" => false,
         "cacheSalt" => string(time_ns())
     )

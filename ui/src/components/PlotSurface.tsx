@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import type { SessionPayload } from '../api/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { getRun, getRunCloud, getRunEnrichmentStatus } from '../api/client'
+import type { CloudSamplePayload, SessionPayload } from '../api/types'
 import { buildPlotFigure, type PlotThemeColors } from '../plot/build-figure'
 import {
   cloudCountNote,
   cloudMarkerSize,
   cloudViewportSample,
   extractCloudSource,
+  applyRemoteCloudSample,
+  remoteCloudRequest,
   CLOUD_GREY,
   type CloudLODSource,
 } from '../plot/cloud-lod'
@@ -118,9 +121,28 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
   const [engineReady, setEngineReady] = useState(false)
+  const [remoteCloudState, setRemoteCloudState] = useState<{
+    sessionId: string
+    cloud: CloudSamplePayload
+  } | null>(null)
+  const [remoteCloudLoading, setRemoteCloudLoading] = useState(false)
+  const viewX = usePlotViewStore((state) => state.x)
+  const viewY = usePlotViewStore((state) => state.y)
+  const cloudRequest = useMemo(
+    () => remoteCloudRequest(session, controls),
+    [session, controls.xProperty, controls.yProperty],
+  )
+  const remoteCloud = remoteCloudState?.sessionId === session.id
+    ? remoteCloudState.cloud
+    : null
+  const displaySession = useMemo(
+    () => applyRemoteCloudSample(session, remoteCloud, cloudRequest),
+    [session, remoteCloud, cloudRequest],
+  )
   // Bumped when the effective theme changes so the figure re-renders with the
   // right grid/font colors (the viewer toggle stamps data-theme on <html>).
   const [themeTick, setThemeTick] = useState(0)
+  const enrichmentStatus = session.enrichment?.status
 
   useEffect(() => {
     const bump = () => setThemeTick((t) => t + 1)
@@ -133,6 +155,101 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
       observer.disconnect()
     }
   }, [])
+
+  useEffect(() => {
+    if (enrichmentStatus !== 'pending' && enrichmentStatus !== 'running') return
+    let current = true
+    let polling = false
+    const poll = async () => {
+      if (polling) return
+      polling = true
+      try {
+        const { enrichment } = await getRunEnrichmentStatus(session.id)
+        if (!current) return
+        if (enrichment.status === 'complete' || enrichment.status === 'partial') {
+          const response = await getRun(session.id)
+          if (!current || useRunStore.getState().session?.id !== session.id) return
+          useRunStore.getState().setSession(response.session)
+          useRunStore.getState().addLog(
+            enrichment.status === 'complete'
+              ? 'Atlas branch diagnostics and special points are ready.'
+              : 'Atlas enrichment completed with partial diagnostics.',
+            enrichment.status === 'complete' ? 'success' : 'muted',
+          )
+        } else if (enrichment.status === 'failed') {
+          const store = useRunStore.getState()
+          const currentSession = store.session
+          if (currentSession?.id !== session.id) return
+          store.setSession({ ...currentSession, enrichment })
+          store.addLog(
+            enrichment.error ?? 'Atlas enrichment failed.',
+            'error',
+          )
+        }
+      } catch {
+        /* transient status failures retry while this session remains active */
+      } finally {
+        polling = false
+      }
+    }
+    const timer = setInterval(() => void poll(), 2_000)
+    void poll()
+    return () => {
+      current = false
+      clearInterval(timer)
+    }
+  }, [session.id, enrichmentStatus])
+
+  useEffect(() => {
+    if (!cloudRequest) {
+      setRemoteCloudState(null)
+      setRemoteCloudLoading(false)
+      return
+    }
+    setRemoteCloudState((existing) =>
+      existing?.sessionId === session.id &&
+      existing.cloud.revision === cloudRequest.revision &&
+      existing.cloud.xProperty === cloudRequest.x &&
+      existing.cloud.yProperty === cloudRequest.y
+        ? existing
+        : null,
+    )
+    const controller = new AbortController()
+    let current = true
+    setRemoteCloudLoading(true)
+    void getRunCloud(
+      session.id,
+      {
+        x: cloudRequest.x,
+        y: cloudRequest.y,
+        target: controls.cloudLodTarget,
+        viewX,
+        viewY,
+      },
+      controller.signal,
+    )
+      .then(({ cloud }) => {
+        if (!current || cloud.revision !== cloudRequest.revision) return
+        setRemoteCloudState({ sessionId: session.id, cloud })
+      })
+      .catch((error) => {
+        if (!current || (error instanceof DOMException && error.name === 'AbortError')) return
+        setRemoteCloudState(null)
+      })
+      .finally(() => {
+        if (current) setRemoteCloudLoading(false)
+      })
+    return () => {
+      current = false
+      controller.abort()
+    }
+  }, [
+    session.id,
+    cloudRequest,
+    controls.cloudLodTarget,
+    viewX,
+    viewY,
+  ])
 
   useEffect(() => {
     let cancelled = false
@@ -153,7 +270,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           ? (referencePlot.currentSnapshot as import('../plot/types').SnapshotPlotSpec | null)
           : null
       const supportsSlice = !!analysisCapabilities(session.analysisType)?.supportsSlice
-      const figure = buildPlotFigure(session, readThemeColors(host), controls, branchView, {
+      const figure = buildPlotFigure(displaySession, readThemeColors(host), controls, branchView, {
         selection: supportsRefinement ? refineSelection : null,
         selectDrag: supportsRefinement && (refineMode === 'box' || refineMode === 'range'),
         view: { x: usePlotViewStore.getState().x, y: usePlotViewStore.getState().y },
@@ -171,7 +288,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         })
         return
       }
-      cloudSourceRef.current = extractCloudSource(session, controls)
+      cloudSourceRef.current = extractCloudSource(displaySession, controls)
       cloudIndexRef.current = figure.traces.findIndex((t) => t._bruteForceCloud === true)
       baseTelemetryRef.current = figure.telemetry
       labelAnnotationsRef.current = Array.isArray(figure.layout.annotations)
@@ -183,12 +300,23 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           ? cloudCountNote(
               figure.cloudInfo.rendered,
               figure.cloudInfo.windowTotal,
-              cloudSourceRef.current.xFull.length,
+              cloudSourceRef.current.totalCount ?? cloudSourceRef.current.xFull.length,
             )
           : ''
       onMetaRef.current?.({
         subtitle: figure.subtitle,
-        telemetry: [figure.telemetry, cloudNote].filter(Boolean).join(' · '),
+        telemetry: [
+          figure.telemetry,
+          cloudNote,
+          remoteCloudLoading
+            ? remoteCloud
+              ? 'updating cloud detail'
+              : 'loading cloud detail'
+            : '',
+          enrichmentStatus === 'pending' || enrichmentStatus === 'running'
+            ? 'enriching branch diagnostics'
+            : '',
+        ].filter(Boolean).join(' · '),
       })
       const hasPeriodLabels = labelAnnotationsRef.current.some((a) => '_periodLabelKey' in a)
       await Plotly.react(host, figure.traces, figure.layout, {
@@ -331,6 +459,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
             usePlotViewStore.getState().setView(readPlotView(gd))
             const source = cloudSourceRef.current
             if (!source || cloudIndexRef.current < 0) return
+            if (source.remote) return
             const target = usePlotControlsStore.getState().cloudLodTarget
             const pointSize = usePlotControlsStore.getState().pointSize
             const view = usePlotViewStore.getState()
@@ -352,7 +481,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
               subtitle: '',
               telemetry: [
                 baseTelemetryRef.current,
-                cloudCountNote(sample.count, sample.windowTotal, source.xFull.length),
+                cloudCountNote(sample.count, sample.windowTotal, source.totalCount ?? source.xFull.length),
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -364,7 +493,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     return () => {
       cancelled = true
     }
-  }, [session, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue])
+  }, [displaySession, themeTick, controls, branchView, refineMode, refineSelection, clickWidth, referenceSession, sliceOrientation, sliceFixedValue, remoteCloudLoading, remoteCloud, enrichmentStatus])
 
   // Panel collapse and layout shifts resize the container without a window
   // resize event, so watch the host itself.

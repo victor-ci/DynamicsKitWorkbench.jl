@@ -134,7 +134,8 @@ function _branch_metadata_with_defaults(branch::BranchResult;
                                          diagnostic_max_points::Int=0,
                                          solver=nothing,
                                          reltol::Float64=1e-8,
-                                         abstol::Float64=1e-8)
+                                         abstol::Float64=1e-8,
+                                         attach_numerics::Bool=true)
     merged = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
     merged["period"] = branch.period
     merged["source"] = source
@@ -142,18 +143,18 @@ function _branch_metadata_with_defaults(branch::BranchResult;
     merged["snapshotId"] = snapshot_id
     merged["generation"] = generation
     diagnostics = _jsonish_dict(get(merged, "diagnostics", _branch_diagnostics(branch, config)))
-    _attach_branch_numerics!(
-        diagnostics,
-        system,
-        branch,
-        base_params;
-        linked_param_indices=linked_param_indices,
-        diagnostic_max_points=diagnostic_max_points,
-        solver=solver,
-        reltol=reltol,
-        abstol=abstol,
-        ode_jacobian_method=isnothing(config) ? :finite_difference : config.ode_jacobian_method
-    )
+    attach_numerics && _attach_branch_numerics!(
+            diagnostics,
+            system,
+            branch,
+            base_params;
+            linked_param_indices=linked_param_indices,
+            diagnostic_max_points=diagnostic_max_points,
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+            ode_jacobian_method=isnothing(config) ? :finite_difference : config.ode_jacobian_method
+        )
     merged["diagnostics"] = diagnostics
     return merged
 end
@@ -643,6 +644,159 @@ function _point_data_payload(params::AbstractVector{<:Real}, points::AbstractMat
     return payload
 end
 
+function _brute_force_cloud_manifest(result::BruteForceResult)
+    labels = _state_axis_labels(size(result.points, 2))
+    Dict{String, Any}(
+        "lazy" => true,
+        "revision" => string(result.timestamp),
+        "totalCount" => length(result.params),
+        "availableProperties" => ["param", labels..., "pointIndex"],
+        "stateLabels" => labels,
+        "x" => Float64[],
+        "y" => Float64[],
+        "pointData" => Dict{String, Any}(),
+    )
+end
+
+function _brute_force_property(result::BruteForceResult, property::AbstractString)
+    key = String(property)
+    key == "param" && return result.params
+    key == "pointIndex" && return Base.OneTo(length(result.params))
+    match_result = match(r"^x([1-9][0-9]*)$", key)
+    isnothing(match_result) && throw(ArgumentError(
+        "Cloud property '$key' is unavailable. Choose param, pointIndex, or a state coordinate."))
+    index = parse(Int, only(match_result.captures))
+    1 <= index <= size(result.points, 2) || throw(ArgumentError(
+        "Cloud property '$key' is unavailable for this $(size(result.points, 2))-dimensional result."))
+    return @view result.points[:, index]
+end
+
+function _cloud_query_bound(query::AbstractDict, key::String)
+    raw = get(query, key, nothing)
+    (isnothing(raw) || isempty(String(raw))) && return nothing
+    value = tryparse(Float64, String(raw))
+    (isnothing(value) || !isfinite(value)) && throw(ArgumentError(
+        "$key must be a finite number."))
+    return value
+end
+
+function _cloud_sample_indices(
+    x_values::AbstractVector,
+    y_values::AbstractVector,
+    target::Int;
+    x_min::Union{Nothing, Float64}=nothing,
+    x_max::Union{Nothing, Float64}=nothing,
+    y_min::Union{Nothing, Float64}=nothing,
+    y_max::Union{Nothing, Float64}=nothing,
+)
+    n = min(length(x_values), length(y_values))
+    finite_indices = Int[
+        index for index in 1:n
+        if isfinite(Float64(x_values[index])) && isfinite(Float64(y_values[index]))
+    ]
+    isempty(finite_indices) && return Int[], 0
+
+    data_x_min, data_x_max = extrema(Float64(x_values[index]) for index in finite_indices)
+    data_y_min, data_y_max = extrema(Float64(y_values[index]) for index in finite_indices)
+    x_lo = isnothing(x_min) ? data_x_min : min(x_min, something(x_max, x_min))
+    x_hi = isnothing(x_max) ? data_x_max : max(x_max, something(x_min, x_max))
+    y_lo = isnothing(y_min) ? data_y_min : min(y_min, something(y_max, y_min))
+    y_hi = isnothing(y_max) ? data_y_max : max(y_max, something(y_min, y_max))
+
+    in_window = Int[
+        index for index in finite_indices
+        if x_lo <= Float64(x_values[index]) <= x_hi &&
+           y_lo <= Float64(y_values[index]) <= y_hi
+    ]
+    window_total = length(in_window)
+    window_total <= target && return in_window, window_total
+
+    budget = min(target, window_total)
+    grid_size = max(1, floor(Int, sqrt(budget)))
+    dx = x_hi - x_lo
+    dy = y_hi - y_lo
+    dx == 0 && (dx = 1.0)
+    dy == 0 && (dy = 1.0)
+    seen_cells = Set{Int}()
+    picked = falses(n)
+    selected = Int[]
+    sizehint!(selected, budget)
+
+    for index in in_window
+        cell_x = clamp(floor(Int, ((Float64(x_values[index]) - x_lo) / dx) * grid_size), 0, grid_size - 1)
+        cell_y = clamp(floor(Int, ((Float64(y_values[index]) - y_lo) / dy) * grid_size), 0, grid_size - 1)
+        cell = cell_x * grid_size + cell_y
+        cell in seen_cells && continue
+        push!(seen_cells, cell)
+        picked[index] = true
+        push!(selected, index)
+    end
+
+    if length(selected) < budget
+        needed = budget - length(selected)
+        remaining = window_total - length(selected)
+        stride = max(1, fld(remaining, needed))
+        non_picked = 0
+        added = 0
+        for index in in_window
+            picked[index] && continue
+            if non_picked % stride == 0
+                push!(selected, index)
+                added += 1
+                added >= needed && break
+            end
+            non_picked += 1
+        end
+    end
+    return selected, window_total
+end
+
+function _workbench_cloud_payload(session::WorkbenchSession, query::AbstractDict)
+    result = if session.analysis_type == "atlas"
+        session.data["brute_force"]
+    elseif session.analysis_type == "brute_force"
+        session.data["brute_force"]
+    else
+        throw(ArgumentError(
+            "Viewport cloud data is available only for atlas and brute-force sessions."))
+    end
+    result isa BruteForceResult || error("The session is missing its brute-force cloud result.")
+
+    x_property = _as_string(get(query, "x", "param"), "param")
+    y_property = _as_string(get(query, "y", "x1"), "x1")
+    x_values = _brute_force_property(result, x_property)
+    y_values = _brute_force_property(result, y_property)
+    target_raw = tryparse(Int, String(get(query, "target", "50000")))
+    isnothing(target_raw) && throw(ArgumentError("target must be a whole number."))
+    1_000 <= target_raw <= 600_000 || throw(ArgumentError(
+        "target must be between 1000 and 600000."))
+
+    indices, window_total = _cloud_sample_indices(
+        x_values,
+        y_values,
+        target_raw;
+        x_min=_cloud_query_bound(query, "xmin"),
+        x_max=_cloud_query_bound(query, "xmax"),
+        y_min=_cloud_query_bound(query, "ymin"),
+        y_max=_cloud_query_bound(query, "ymax"),
+    )
+    point_indices = copy(indices)
+    sampled_x = Float64[Float64(x_values[index]) for index in indices]
+    sampled_y = Float64[Float64(y_values[index]) for index in indices]
+    point_data = Dict{String, Any}("pointIndex" => point_indices)
+    return Dict{String, Any}(
+        "revision" => string(result.timestamp),
+        "xProperty" => x_property,
+        "yProperty" => y_property,
+        "x" => sampled_x,
+        "y" => sampled_y,
+        "pointData" => point_data,
+        "sampleCount" => length(indices),
+        "windowTotal" => window_total,
+        "totalCount" => length(result.params),
+    )
+end
+
 function _phase_point_data_payload(result::PhasePortraitResult)
     n_points = length(result.t)
     labels = String.(result.state_names)
@@ -959,7 +1113,6 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
         append!(family_props, ["basinId", "basinIndex", "basinLabel", "basinObserved", "basinConfidence"])
     end
     available_props = ["param", raw_trace.labels..., "period", "phase", "regime", "stabilityCode", "pointIndex", family_props...]
-    diagnostics = get(entry.metadata, "diagnostics", Dict{String, Any}())
     run_payloads = Dict{String, Any}[]
     sizehint!(run_payloads, length(pieces))
     for (stability, selected, decimated, original_count) in pieces
@@ -974,7 +1127,6 @@ function _trace_phase_payload(raw_trace, entry::WorkbenchBranchEntry;
             "columnRef" => column_ref,
             "columnIndices" => remapped,
             "availableProperties" => available_props,
-            "diagnostics" => diagnostics,
             "decimated" => decimated,
             "pointCount" => length(remapped),
             "originalPointCount" => original_count
@@ -1076,7 +1228,10 @@ function _session_branch_phase_payloads_cached(session::WorkbenchSession, entry:
         get(cache, key, nothing)
     end
     isnothing(cached) || return cached
-    display_branch = try
+    canonical_atlas_branch =
+        _as_bool(get(entry.metadata, "atlasCanonicalTrim", false), false) &&
+        !startswith(entry.source, "preview")
+    display_branch = canonical_atlas_branch ? entry.branch : try
         trimmed = _trim_entry_to_period(session, entry.branch)
         isnothing(trimmed) ? entry.branch : trimmed
     catch
@@ -1326,13 +1481,24 @@ function _snapshot_trace_payload(session::WorkbenchSession,
     gap_threshold = cont_config isa ContinuationConfig ?
         max(4.0 * abs(cont_config.dsmax), 8.0 * abs(cont_config.ds)) : Inf
     max_trace_points = for_export ? 0 : _session_plot_max_trace_points(session)
+    branch_traces = Vector{Any}(undef, length(snapshot.branches))
+    if session.system isa ContinuousODE && Threads.nthreads() > 1 && length(snapshot.branches) > 1
+        @sync for (index, entry) in enumerate(snapshot.branches)
+            Threads.@spawn branch_traces[index] =
+                _session_branch_phase_payloads_cached(session, entry)
+        end
+    else
+        for (index, entry) in enumerate(snapshot.branches)
+            branch_traces[index] = _session_branch_phase_payloads_cached(session, entry)
+        end
+    end
 
-    for entry in snapshot.branches
+    for (entry_index, entry) in enumerate(snapshot.branches)
         br = entry.branch
         family = get(family_metadata, entry.id, nothing)
         period_counters[br.period] = get(period_counters, br.period, 0) + 1
         regime = period_counters[br.period]
-        traces = _session_branch_phase_payloads_cached(session, entry)
+        traces = branch_traces[entry_index]
         for (phase, trace) in enumerate(traces)
             column_ref, sliced_column, run_payloads = _trace_phase_payload(
                 trace, entry;
@@ -2152,6 +2318,8 @@ function _atlas_plot_payload(
     snapshot::Union{Nothing, WorkbenchSnapshot};
     title::AbstractString="$(session.system_label) — Branch atlas",
     for_export::Bool=false,
+    snapshot_payload=nothing,
+    use_snapshot_payload::Bool=false,
 )
     bf = result.brute_force
     brute_force_properties = ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
@@ -2162,15 +2330,17 @@ function _atlas_plot_payload(
             "yTitle" => "x (Poincaré section)",
             "title" => String(title),
         ),
-        "bruteForce" => Dict(
+        "bruteForce" => for_export ? Dict(
             "x" => copy(bf.params),
             "y" => copy(bf.points[:, 1]),
             "pointData" => _point_data_payload(bf.params, bf.points),
             "availableProperties" => brute_force_properties,
             "stateLabels" => _state_axis_labels(size(bf.points, 2)),
-        ),
-        "currentSnapshot" => isnothing(snapshot) ? nothing :
-            _snapshot_payload(session, snapshot; for_export=for_export),
+            "totalCount" => length(bf.params),
+        ) : _brute_force_cloud_manifest(bf),
+        "currentSnapshot" => use_snapshot_payload ? snapshot_payload :
+            (isnothing(snapshot) ? nothing :
+             _snapshot_payload(session, snapshot; for_export=for_export)),
         "previewSnapshot" => nothing,
         "atlas" => Dict(
             "windows" => [_atlas_window_payload(window) for window in result.windows],
@@ -2539,6 +2709,10 @@ function _plot_payload(session::WorkbenchSession;
                        boundary_limit::Int=_ADAPTIVE_BOUNDARY_CAP,
                        export_width::Int=_ADAPTIVE_RASTER_MAX_DIM,
                        export_height::Int=_ADAPTIVE_RASTER_MAX_DIM)
+    if !for_export && !omit_current_snapshot && isnothing(session.preview_snapshot)
+        cached_plot = get(session.data, "_display_plot_payload", nothing)
+        cached_plot isa AbstractDict && return cached_plot
+    end
     current_payload = isnothing(session.current_snapshot) ? nothing :
         (omit_current_snapshot ? _omitted_snapshot_payload(session.current_snapshot)
                                : _snapshot_payload(
@@ -2552,8 +2726,13 @@ function _plot_payload(session::WorkbenchSession;
     if analysis_type == "atlas"
         result = session.data["atlas_result"]
         payload = _atlas_plot_payload(
-            session, result, session.current_snapshot; for_export=for_export)
-        payload["currentSnapshot"] = current_payload
+            session,
+            result,
+            session.current_snapshot;
+            for_export=for_export,
+            snapshot_payload=current_payload,
+            use_snapshot_payload=true,
+        )
         payload["previewSnapshot"] = preview_payload
         return payload
     elseif analysis_type == "continuation"
@@ -2566,12 +2745,22 @@ function _plot_payload(session::WorkbenchSession;
         )
     elseif analysis_type == "brute_force"
         bf = session.data["brute_force"]
-        return Dict(
+        return for_export ? Dict(
             "kind" => "scatter",
             "layout" => _plot_layout_payload(session),
             "series" => [Dict("name" => "Brute force", "x" => copy(bf.params), "y" => copy(bf.points[:, 1]), "mode" => "markers")],
             "pointData" => _point_data_payload(bf.params, bf.points),
-            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"]
+            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"],
+            "totalCount" => length(bf.params),
+        ) : Dict(
+            "kind" => "scatter",
+            "layout" => _plot_layout_payload(session),
+            "series" => [Dict("name" => "Brute force", "x" => Float64[], "y" => Float64[], "mode" => "markers")],
+            "pointData" => Dict{String, Any}(),
+            "availableProperties" => ["param", _state_axis_labels(size(bf.points, 2))..., "pointIndex"],
+            "stateLabels" => _state_axis_labels(size(bf.points, 2)),
+            "lazyCloud" => _brute_force_cloud_manifest(bf),
+            "totalCount" => length(bf.params),
         )
     elseif analysis_type == "lyapunov_diagram"
         result = session.data["lyapunov_diagram"]

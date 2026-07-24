@@ -108,6 +108,9 @@ export interface OverlayPlotSpec {
     x?: number[]
     y?: number[]
     pointData?: Record<string, unknown>
+    lazy?: boolean
+    revision?: string
+    totalCount?: number
     [extra: string]: unknown
   }
   currentSnapshot?: SnapshotPlotSpec | null

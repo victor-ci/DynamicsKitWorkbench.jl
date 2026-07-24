@@ -1208,6 +1208,8 @@ end
         @test dense_trace["originalPointCount"] == length(dense_points)
         @test dense_trace["pointCount"] == length(dense_trace["columnIndices"])
         @test length(dense_trace["columnIndices"]) < length(dense_points)
+        @test !haskey(dense_trace, "diagnostics")
+        @test haskey(only(dense_snapshot_payload["branches"]), "diagnostics")
         @test dense_columns["param"][first(dense_trace["columnIndices"])] ≈ dense_points[1].param
         @test dense_columns["param"][last(dense_trace["columnIndices"])] ≈ dense_points[end].param
         dense_original_indices = [dense_columns["pointIndex"][idx] for idx in dense_trace["columnIndices"]]
@@ -1583,6 +1585,98 @@ end
         # Path traversal stays refused.
         escape_response = DynamicsKitWorkbench._static_asset_response("/../Project.toml")
         @test escape_response.status in (403, 404)
+    end
+
+    @testset "Lazy brute-force cloud transport preserves exact export data" begin
+        point_count = 2_000
+        params = collect(range(0.0, 1.0; length=point_count))
+        points = hcat(sin.(20 .* params), cos.(20 .* params))
+        result = BruteForceResult(
+            params,
+            points,
+            "Mock",
+            :a,
+            DynamicsKitWorkbench.Dates.now(),
+        )
+        test_sys = DynamicsKitWorkbench.DiscreteMap(
+            (x, _p) -> SVector(x[1], x[2]),
+            2,
+            [:a],
+            "Mock map",
+        )
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "cloud-session",
+            "brute_force",
+            "henon",
+            "Mock map",
+            test_sys,
+            Dict{String, Any}(),
+            Dict{String, Any}(),
+            [0.3],
+            Dict{String, Any}(),
+            Dict{String, Any}("brute_force" => result),
+            DynamicsKitWorkbench.WorkbenchSnapshot[],
+            nothing,
+            nothing,
+            nothing,
+            0.0,
+            0.0,
+            nothing,
+            nothing,
+            nothing,
+            false,
+            Dict{String, Any}(),
+        )
+
+        display_plot = DynamicsKitWorkbench._plot_payload(session)
+        @test isempty(only(display_plot["series"])["x"])
+        @test display_plot["lazyCloud"]["lazy"] == true
+        @test display_plot["lazyCloud"]["totalCount"] == point_count
+
+        cloud = DynamicsKitWorkbench._workbench_cloud_payload(session, Dict(
+            "x" => "param",
+            "y" => "x1",
+            "target" => "1000",
+        ))
+        @test cloud["sampleCount"] <= 1_000
+        @test cloud["sampleCount"] < point_count
+        @test cloud["windowTotal"] == point_count
+        @test cloud["totalCount"] == point_count
+        @test length(cloud["pointData"]["pointIndex"]) == cloud["sampleCount"]
+
+        zoomed = DynamicsKitWorkbench._workbench_cloud_payload(session, Dict(
+            "x" => "param",
+            "y" => "x1",
+            "target" => "1000",
+            "xmin" => "0.2",
+            "xmax" => "0.3",
+            "ymin" => "-1",
+            "ymax" => "1",
+        ))
+        @test zoomed["windowTotal"] < point_count
+        @test zoomed["sampleCount"] == zoomed["windowTotal"]
+        @test all(0.2 .<= zoomed["x"] .<= 0.3)
+
+        export_plot = DynamicsKitWorkbench._plot_payload(session; for_export=true)
+        export_series = only(export_plot["series"])
+        @test length(export_series["x"]) == point_count
+        @test length(export_series["y"]) == point_count
+        @test length(export_plot["pointData"]["param"]) == point_count
+        @test length(export_plot["pointData"]["x1"]) == point_count
+
+        mktempdir() do dir
+            result_file = joinpath(dir, "cloud-result.jld2")
+            session.result_file = result_file
+            DynamicsKitWorkbench._write_workbench_result_atomic(session, result_file)
+            DynamicsKitWorkbench._store_workbench_display_cache!(session, display_plot)
+            loaded = DynamicsKitWorkbench._load_workbench_result(result_file)
+            @test haskey(loaded.data, "_display_plot_payload")
+            cached_plot = DynamicsKitWorkbench._plot_payload(loaded)
+            @test cached_plot["lazyCloud"]["totalCount"] == point_count
+            @test isempty(only(cached_plot["series"])["x"])
+            exact_loaded_plot = DynamicsKitWorkbench._plot_payload(loaded; for_export=true)
+            @test length(only(exact_loaded_plot["series"])["x"]) == point_count
+        end
     end
 
     @testset "Robust-chaos certificate catalog and schema" begin

@@ -3,9 +3,14 @@ import {
   cloudCountNote,
   cloudMarkerSize,
   cloudViewportSample,
+  applyRemoteCloudSample,
+  remoteCloudRequest,
+  CLOUD_LOD_MAX_TARGET,
+  CLOUD_LOD_MIN_TARGET,
   DENSE_CLOUD_MARKER_THRESHOLD,
   type CloudLODSource,
 } from '../cloud-lod'
+import { clampCloudTarget } from '../../api/cloud-contract'
 
 function gridCloud(width: number, height: number): CloudLODSource {
   const xFull: number[] = []
@@ -87,5 +92,143 @@ describe('cloud marker sizing and notes', () => {
     expect(cloudCountNote(500, 500, 500)).toBe('500 pts')
     expect(cloudCountNote(1000, 20_000, 20_000)).toBe('20,000 pts · 1,000 rendered (LOD)')
     expect(cloudCountNote(800, 900, 20_000)).toBe('20,000 pts · 800 of 900 in view (LOD)')
+  })
+})
+
+describe('remote cloud payloads', () => {
+  const session = {
+    id: 'atlas-session',
+    analysisType: 'atlas',
+    systemKey: 'mock',
+    plot: {
+      kind: 'overlay',
+      bruteForce: {
+        lazy: true,
+        revision: 'revision-1',
+        totalCount: 320_376,
+        availableProperties: ['param', 'x1', 'x2', 'pointIndex'],
+        x: [],
+        y: [],
+        pointData: {},
+      },
+      currentSnapshot: null,
+    },
+  }
+
+  it('derives selected request properties from the lazy manifest', () => {
+    expect(remoteCloudRequest(session, { xProperty: 'x2', yProperty: 'x1' })).toEqual({
+      x: 'x2',
+      y: 'x1',
+      revision: 'revision-1',
+      totalCount: 320_376,
+    })
+  })
+
+  it('rejects lazy manifests without a usable revision', () => {
+    const missingRevision = {
+      ...session,
+      plot: {
+        ...session.plot,
+        bruteForce: { ...session.plot.bruteForce, revision: '' },
+      },
+    }
+    expect(remoteCloudRequest(missingRevision, { xProperty: 'param', yProperty: 'x1' })).toBeNull()
+  })
+
+  it('installs only the bounded sample while retaining full-count metadata', () => {
+    const updated = applyRemoteCloudSample(session, {
+      revision: 'revision-1',
+      xProperty: 'param',
+      yProperty: 'x1',
+      x: [0.1, 0.2],
+      y: [1, 2],
+      pointData: { param: [0.1, 0.2], x1: [1, 2], pointIndex: [10, 20] },
+      sampleCount: 2,
+      windowTotal: 20_000,
+      totalCount: 320_376,
+    })
+    const bruteForce = (updated.plot as { bruteForce: Record<string, unknown> }).bruteForce
+    expect(bruteForce.x).toEqual([0.1, 0.2])
+    expect(bruteForce.totalCount).toBe(320_376)
+    expect((bruteForce.pointData as Record<string, unknown>).pointIndex).toEqual([10, 20])
+  })
+
+  it('rejects stale revisions and samples for different requested properties', () => {
+    const sample = {
+      revision: 'stale-revision',
+      xProperty: 'param',
+      yProperty: 'x1',
+      x: [0.1],
+      y: [1],
+      pointData: { pointIndex: [10] },
+      sampleCount: 1,
+      windowTotal: 1,
+      totalCount: 320_376,
+    }
+    expect(applyRemoteCloudSample(session, sample)).toBe(session)
+    expect(applyRemoteCloudSample(
+      session,
+      { ...sample, revision: 'revision-1' },
+      { revision: 'revision-1', x: 'x2', y: 'x1' },
+    )).toBe(session)
+  })
+
+  it('supports standalone brute-force lazy clouds and property selection', () => {
+    const bruteForceSession = {
+      id: 'brute-session',
+      analysisType: 'brute_force',
+      systemKey: 'mock',
+      plot: {
+        kind: 'scatter',
+        series: [{ name: 'Brute force', x: [], y: [], mode: 'markers' }],
+        availableProperties: ['param', 'x1', 'x2', 'pointIndex'],
+        lazyCloud: {
+          lazy: true,
+          revision: 'brute-revision',
+          totalCount: 80_000,
+        },
+      },
+    }
+    const request = remoteCloudRequest(
+      bruteForceSession,
+      { xProperty: 'x2', yProperty: 'param' },
+    )
+    expect(request).toEqual({
+      x: 'x2',
+      y: 'param',
+      revision: 'brute-revision',
+      totalCount: 80_000,
+    })
+    const updated = applyRemoteCloudSample(
+      bruteForceSession,
+      {
+        revision: 'brute-revision',
+        xProperty: 'x2',
+        yProperty: 'param',
+        x: [2, 3],
+        y: [0.2, 0.3],
+        pointData: { pointIndex: [20, 30] },
+        sampleCount: 2,
+        windowTotal: 200,
+        totalCount: 80_000,
+      },
+      request,
+    )
+    const plot = updated.plot as {
+      series: { x: number[]; y: number[] }[]
+      pointData: Record<string, unknown>
+      windowTotal: number
+      totalCount: number
+    }
+    expect(plot.series[0].x).toEqual([2, 3])
+    expect(plot.pointData.x2).toEqual([2, 3])
+    expect(plot.windowTotal).toBe(200)
+    expect(plot.totalCount).toBe(80_000)
+  })
+
+  it('clamps request targets to the shared server contract', () => {
+    expect(clampCloudTarget(1)).toBe(CLOUD_LOD_MIN_TARGET)
+    expect(clampCloudTarget(900_000)).toBe(CLOUD_LOD_MAX_TARGET)
+    expect(clampCloudTarget(Number.NaN)).toBe(50_000)
   })
 })
