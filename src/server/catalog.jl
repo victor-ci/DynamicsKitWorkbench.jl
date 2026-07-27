@@ -2017,7 +2017,7 @@ function _workbench_builtin_system_specs()
             "label" => "Hénon map",
             "kind" => "discrete",
             "description" => "Classic two-dimensional dissipative quadratic map.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => Dict{String, Any}[],
             "parameterDocs" => Dict(
                 "a" => "Primary nonlinearity parameter; increasing it drives the period-doubling cascade.",
@@ -2080,7 +2080,7 @@ function _workbench_builtin_system_specs()
             "label" => "Buck converter",
             "kind" => "discrete",
             "description" => "Piecewise-smooth switching map for a DC-DC buck converter.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => Dict{String, Any}[],
             "parameterDocs" => Dict(
                 "Iref" => "Reference current threshold that drives the switching event.",
@@ -2143,7 +2143,7 @@ function _workbench_builtin_system_specs()
             "label" => "Buck converter (voltage-mode)",
             "kind" => "discrete",
             "description" => "Regular-sampled voltage-mode PWM buck converter; closed-form 2D map (Deane–Hamill 1990 circuit, Yuan–Banerjee–Ott–Yorke 1998). The default presets sweep loop gain and show a Neimark–Sacker bifurcation (torus birth) near gain ≈ 1.46; the duty-clamp can also produce border-collision events at parameters where the duty saturates.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "L", "label" => "L", "type" => "float", "default" => 20e-3, "min" => 1e-3, "max" => 100e-3, "step" => 1e-3, "description" => "Output filter inductance. Default 20 mH (Deane–Hamill)."),
                 Dict("name" => "C", "label" => "C", "type" => "float", "default" => 47e-6, "min" => 1e-6, "max" => 500e-6, "step" => 1e-6, "description" => "Output filter capacitance. Default 47 µF (Deane–Hamill)."),
@@ -2383,7 +2383,7 @@ function _workbench_builtin_system_specs()
             "label" => "Ikeda map",
             "kind" => "discrete",
             "description" => "Two-dimensional discrete map for the field amplitude in an optical ring cavity (Hammel–Jones–Moloney 1985).",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "a", "label" => "a", "type" => "float", "default" => 0.4, "min" => 0.0, "max" => 1.5, "step" => 0.01, "description" => "Phase-law offset constant; overridden by the swept `a` value when it is bifurcated. Default 0.4 matches the canonical 1985 form."),
                 Dict("name" => "b", "label" => "b", "type" => "float", "default" => 6.0, "min" => 1.0, "max" => 12.0, "step" => 0.1, "description" => "Phase-law denominator strength controlling the nonlinearity. Default 6.0 matches the canonical 1985 form.")
@@ -2461,7 +2461,7 @@ function _workbench_builtin_system_specs()
             "label" => "Memristive diode bridge (BPF)",
             "kind" => "continuous",
             "description" => "Third-order memristive diode-bridge band-pass-filter chaotic circuit (Xu et al. 2017). Sweeping a = R²C/L from 0.001 to 0.1 gives period, period-doubling, chaos, and a period-3 window near a ≈ 0.031, with coexisting (multistable) attractors under different initial conditions — the basins preset maps them. Stiff near the origin (uses the auto solver).",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "c", "label" => "c", "type" => "float", "default" => 6.02e-6, "min" => 1e-7, "max" => 1e-4, "step" => 1e-7, "description" => "Diode-bridge scale c = 2ρRI_S. Tiny (≈6e-6) and held fixed; barely affects the in-plane dynamics."),
                 Dict("name" => "k", "label" => "k", "type" => "float", "default" => 0.05, "min" => 0.0, "max" => 0.2, "step" => 0.005, "description" => "BPF feedback ratio k = R_i/R_f. Standard value 0.05.")

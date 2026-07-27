@@ -2968,6 +2968,16 @@ function _plot_payload(session::WorkbenchSession;
         )
     end
 
+    if analysis_type == "robust_chaos_region"
+        result = get(session.data, "robust_chaos_region_result", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "regionCertificate",
+            "layout" => _plot_layout_payload(session),
+            "result" => _serialize_robust_chaos_region_result(result),
+        )
+    end
+
     if analysis_type == "chaos_design"
         result = get(session.data, "chaos_design_result", nothing)
         isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))

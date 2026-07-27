@@ -225,6 +225,15 @@ export function propagateTolerancesAvailable(session: SessionPayload | null): bo
   return systemSupports(session, 'tolerance_map')
 }
 
+/** "Certify regions" is offered on completed 2D bifurcation-map sessions
+ * whose system supports the two-parameter region certificate. */
+export function certifyRegionsAvailable(session: SessionPayload | null): boolean {
+  if (!session) return false
+  if (session.analysisType !== 'bifurcation_map') return false
+  if (session.plot == null) return false
+  return systemSupports(session, 'robust_chaos_region')
+}
+
 /** "Continue saddle loop" is offered only from a completed collocation branch
  * when the server advertised homoclinic continuation for this system. */
 export function continueSaddleLoopAvailable(session: SessionPayload | null): boolean {
@@ -363,9 +372,82 @@ export function propagateTolerances() {
   useUiStore.getState().toast('Tolerance regime map staged — review tolerances, then Run', 'warn')
 }
 
+/** Stage a two-parameter robust-chaos region certificate from a completed 2D map. */
+export function certifyRegions() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !certifyRegionsAvailable(session)) return
+  if (run.pendingDerivedFrom?.kind === 'robust-chaos-region') return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const carried: Record<string, unknown> = {
+    analysisParams: rc.analysisParams,
+    mapAParam: rc.mapAParam,
+    mapBParam: rc.mapBParam,
+    mapALinkedParams: rc.mapALinkedParams,
+    mapBLinkedParams: rc.mapBLinkedParams,
+    mapAMin: rc.mapAMin,
+    mapAMax: rc.mapAMax,
+    mapASteps: rc.mapASteps,
+    mapBMin: rc.mapBMin,
+    mapBMax: rc.mapBMax,
+    mapBSteps: rc.mapBSteps,
+    mapMaxPeriod: rc.mapMaxPeriod,
+    mapPrecision: rc.mapPrecision,
+    mapIterations: rc.mapIterations,
+    mapDivergenceBailout: rc.mapDivergenceBailout,
+    mapAmplitudeCutoff: rc.mapAmplitudeCutoff,
+    mapInitialPoint: rc.mapInitialPoint,
+    mapLyapunovIterations: rc.mapLyapunovIterations,
+    mapLyapunovTransient: rc.mapLyapunovTransient,
+    mapLyapunovPerturbation: rc.mapLyapunovPerturbation,
+    mapLyapunovNeutralTolerance: rc.mapLyapunovNeutralTolerance,
+    mapSamplingMode: 'adaptive',
+    mapAdaptiveTotalBudget: rc.mapAdaptiveTotalBudget,
+    mapAdaptiveMaxDepth: rc.mapAdaptiveMaxDepth,
+    mapAdaptiveMinConfidence: rc.mapAdaptiveMinConfidence,
+    mapAdaptiveConfidenceDelta: rc.mapAdaptiveConfidenceDelta,
+    bfSteps: rc.bfSteps,
+    bfIterations: rc.bfIterations,
+    bfTransient: rc.bfTransient,
+    atlasMaxPeriod: rc.atlasMaxPeriod ?? rc.mapMaxPeriod,
+    basinsXIndex: rc.basinsXIndex,
+    basinsYIndex: rc.basinsYIndex,
+    basinsIcTemplate: rc.basinsIcTemplate,
+    gridXMin: rc.gridXMin,
+    gridXMax: rc.gridXMax,
+    gridXSteps: rc.gridXSteps,
+    gridYMin: rc.gridYMin,
+    gridYMax: rc.gridYMax,
+    gridYSteps: rc.gridYSteps,
+    basinsMaxPeriod: rc.basinsMaxPeriod ?? rc.mapMaxPeriod,
+    basinsPrecision: rc.basinsPrecision ?? rc.mapPrecision,
+    rcMinLyapunovPositiveFraction: rc.rcMinLyapunovPositiveFraction,
+    rcMinLyapunovResolvedFraction: rc.rcMinLyapunovResolvedFraction,
+    rcMinChaoticBasinFraction: rc.rcMinChaoticBasinFraction,
+    rcMinBasinResolvedFraction: rc.rcMinBasinResolvedFraction,
+    rcrSliceAxis: 'b',
+    rcrMaxAtlasSlices: rc.rcrMaxAtlasSlices,
+    rcrMaxBasinKnots: rc.rcrMaxBasinKnots,
+    rcrMinRegionArea: rc.rcrMinRegionArea,
+  }
+  const clean = Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined && value !== null))
+  if (!stageIntoConfigure(session, 'robust_chaos_region', clean)) return
+  run.setPendingDerivedFrom({
+    kind: 'robust-chaos-region',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+  run.addLog(
+    'Robust-chaos region certificate staged — review adaptive budget, evidence thresholds, atlas slices, and basin knots, then Run.',
+    'success',
+  )
+  useUiStore.getState().toast('Region certificate staged — review budgets and thresholds, then Run', 'warn')
+}
+
 /** Provenance for the two derived render-only analyses (source back-nav). */
 export interface DerivedProvenance {
-  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic' | 'adaptive-map-refinement'
+  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic' | 'adaptive-map-refinement' | 'robust-chaos-region'
   sourceSessionId: string
   sourceLabel: string
   sourceAnalysisType: string
@@ -376,6 +458,7 @@ const DERIVED_PROVENANCE_KINDS = new Set([
   'tolerance-map',
   'homoclinic',
   'adaptive-map-refinement',
+  'robust-chaos-region',
 ])
 
 /** Extract derived provenance from a session's uiState.derivedFrom if present. */

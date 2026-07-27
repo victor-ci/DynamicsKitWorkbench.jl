@@ -2785,6 +2785,219 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
     return result_data, nothing
 end
 
+function _region_axis_params(sys::DynamicalSystem, run_config::Dict{String, Any})
+    length(sys.param_names) >= 2 || error("Robust-chaos region certification requires a system with at least two parameters.")
+    a_param = Symbol(_as_string(get(run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+    b_param = Symbol(_as_string(get(run_config, "mapBParam", String(sys.param_names[min(2, end)])), String(sys.param_names[min(2, end)])))
+    a_index = something(findfirst(==(a_param), sys.param_names), 1)
+    b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+    a_linked = _resolve_map_linked_param_indices(sys, run_config, "mapALinkedParams", a_index, b_index)
+    b_linked = _resolve_map_linked_param_indices(sys, run_config, "mapBLinkedParams", b_index, a_index)
+    return a_index, b_index, a_linked, b_linked
+end
+
+function _region_map_config(
+    sys::DynamicalSystem,
+    base_params::Vector{Float64},
+    run_config::Dict{String, Any};
+    lyapunov_enabled::Bool=false,
+)
+    a_index, b_index, a_linked, b_linked = _region_axis_params(sys, run_config)
+    map_bailout_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
+    cutoff_raw = get(run_config, "mapAmplitudeCutoff", nothing)
+    cutoff = isnothing(cutoff_raw) ? 500.0 : _as_float(cutoff_raw, 500.0)
+    cutoff = isfinite(cutoff) && cutoff > 0 ? cutoff : 500.0
+    cfg = _workbench_bifurcation_map_config(
+        a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
+        a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
+        a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
+        b_min=_as_float(get(run_config, "mapBMin", 0.0), 0.0),
+        b_max=_as_float(get(run_config, "mapBMax", 1.0), 1.0),
+        b_steps=_as_int(get(run_config, "mapBSteps", 30), 30),
+        a_index=a_index,
+        b_index=b_index,
+        a_linked_param_indices=a_linked,
+        b_linked_param_indices=b_linked,
+        max_period=_as_int(get(run_config, "mapMaxPeriod", 8), 8),
+        precision=_as_float(get(run_config, "mapPrecision", 1e-4), 1e-4),
+        iterations=_as_int(get(run_config, "mapIterations", 240), 240),
+        base_params=copy(base_params),
+        divergence_cutoff=map_bailout_enabled ? cutoff : Inf,
+        reuse_neighbor_seeds=false,
+        lyapunov_enabled=lyapunov_enabled,
+        lyapunov_iterations=_as_int(get(run_config, "mapLyapunovIterations", 0), 0),
+        lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+        lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+        lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        lyapunov_method=_workbench_lyapunov_method(run_config),
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    return cfg, a_index, b_index, a_linked, b_linked
+end
+
+function _region_adaptive_config(run_config::Dict{String, Any}, map_cfg::BifurcationMapConfig)
+    na = map_cfg.a_steps + 1
+    nb = map_cfg.b_steps + 1
+    raw_budget = get(run_config, "mapAdaptiveTotalBudget", nothing)
+    default_budget = max(4 * na * nb, 1024)
+    total_budget = isnothing(raw_budget) ? default_budget : max(_as_int(raw_budget, default_budget), 1)
+    total_budget >= na * nb || error("mapAdaptiveTotalBudget ($(total_budget)) must be at least (A steps+1)×(B steps+1) = $(na * nb).")
+    max_depth = something(_optional_nonnegative_int(get(run_config, "mapAdaptiveMaxDepth", 4), "mapAdaptiveMaxDepth"), 4)
+    min_confidence = isnothing(get(run_config, "mapAdaptiveMinConfidence", nothing)) ? 0.0 :
+        _as_float(get(run_config, "mapAdaptiveMinConfidence", nothing), NaN)
+    confidence_delta = isnothing(get(run_config, "mapAdaptiveConfidenceDelta", nothing)) ? 0.0 :
+        _as_float(get(run_config, "mapAdaptiveConfidenceDelta", nothing), NaN)
+    isfinite(min_confidence) && 0.0 <= min_confidence <= 1.0 ||
+        error("mapAdaptiveMinConfidence must be a finite number in [0, 1].")
+    isfinite(confidence_delta) && 0.0 <= confidence_delta <= 1.0 ||
+        error("mapAdaptiveConfidenceDelta must be a finite number in [0, 1].")
+    return AdaptiveMapConfig(
+        total_budget=total_budget,
+        max_depth=max_depth,
+        refine_on_period_disagreement=true,
+        refine_on_status_disagreement=true,
+        min_confidence=min_confidence,
+        confidence_delta=confidence_delta,
+    )
+end
+
+function _build_robust_chaos_region_config(
+    sys::DynamicalSystem,
+    base_params::Vector{Float64},
+    run_config::Dict{String, Any},
+)
+    map_cfg, a_index, b_index, a_linked, b_linked = _region_map_config(sys, base_params, run_config)
+    field_cfg, _, _, _, _ = _region_map_config(sys, base_params, run_config; lyapunov_enabled=true)
+    adaptive_cfg = _region_adaptive_config(run_config, map_cfg)
+    axis = Symbol(_as_string(get(run_config, "rcrSliceAxis", "b"), "b"))
+    axis in (:a, :b) || error("rcrSliceAxis must be \"a\" or \"b\".")
+    primary_index = axis == :a ? a_index : b_index
+    primary_links = axis == :a ? a_linked : b_linked
+    primary_min = axis == :a ? map_cfg.a_min : map_cfg.b_min
+    primary_max = axis == :a ? map_cfg.a_max : map_cfg.b_max
+    center_a = (map_cfg.a_min + map_cfg.a_max) / 2
+    center_b = (map_cfg.b_min + map_cfg.b_max) / 2
+    fixed_params = build_map_params(map_cfg, center_a, center_b)
+    bf_steps = _as_int(get(run_config, "bfSteps", max(map_cfg.a_steps, map_cfg.b_steps)), max(map_cfg.a_steps, map_cfg.b_steps))
+    bf = BruteForceConfig(
+        param_min=primary_min,
+        param_max=primary_max,
+        param_steps=bf_steps,
+        iterations=_as_int(get(run_config, "bfIterations", map_cfg.iterations), map_cfg.iterations),
+        transient=_as_int(get(run_config, "bfTransient", max(1, map_cfg.iterations ÷ 2)), max(1, map_cfg.iterations ÷ 2)),
+        param_index=primary_index,
+        fixed_params=copy(fixed_params),
+        linked_param_indices=copy(primary_links),
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    cont = ContinuationConfig(
+        p_min=primary_min,
+        p_max=primary_max,
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=1,
+        param_index=primary_index,
+        linked_param_indices=copy(primary_links),
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    max_period = _as_int(get(run_config, "atlasMaxPeriod", map_cfg.max_period), map_cfg.max_period)
+    atlas = AtlasConfig(
+        max_period=max_period,
+        periods=collect(1:max_period),
+        brute_force=bf,
+        continuation=cont,
+        recon_steps=max(12, bf_steps ÷ 2),
+        cache_enabled=false,
+        threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        time_budget_s=haskey(run_config, "atlasTimeBudget") && !isnothing(get(run_config, "atlasTimeBudget", nothing)) ?
+            _as_float(get(run_config, "atlasTimeBudget", 0.0), 0.0) : nothing,
+    )
+    basin_primary = (primary_min + primary_max) / 2
+    basin_params = copy(fixed_params)
+    for idx in vcat([primary_index], primary_links)
+        basin_params[idx] = basin_primary
+    end
+    basins = BasinsConfig(
+        bif_param=basin_primary,
+        max_period=_as_int(get(run_config, "basinsMaxPeriod", map_cfg.max_period), map_cfg.max_period),
+        precision=_as_float(get(run_config, "basinsPrecision", map_cfg.precision), map_cfg.precision),
+        iterations=_as_int(get(run_config, "bfIterations", map_cfg.iterations), map_cfg.iterations),
+        x_min=_as_float(get(run_config, "gridXMin", -2.0), -2.0),
+        x_max=_as_float(get(run_config, "gridXMax", 2.0), 2.0),
+        x_steps=_as_int(get(run_config, "gridXSteps", 20), 20),
+        y_min=_as_float(get(run_config, "gridYMin", -2.0), -2.0),
+        y_max=_as_float(get(run_config, "gridYMax", 2.0), 2.0),
+        y_steps=_as_int(get(run_config, "gridYSteps", 20), 20),
+        fixed_params=basin_params,
+        param_index=primary_index,
+        min_crossing_time=sys isa ContinuousODE ? _workbench_min_crossing_time(run_config) : 0.0,
+        x_index=clamp(_as_int(get(run_config, "basinsXIndex", 1), 1), 1, sys.dim),
+        y_index=clamp(_as_int(get(run_config, "basinsYIndex", min(sys.dim, 2)), min(sys.dim, 2)), 1, sys.dim),
+        ic_template=sys isa ContinuousODE ?
+            _as_float_vector(get(run_config, "basinsIcTemplate", sys.default_initial_state), sys.default_initial_state) :
+            _as_float_vector(get(run_config, "basinsIcTemplate", Float64[]), Float64[])
+    )
+    return _robust_chaos_region_config(
+        map=map_cfg,
+        adaptive=adaptive_cfg,
+        lyapunov_field=field_cfg,
+        atlas=atlas,
+        basins=basins,
+        slice_axis=axis,
+        min_region_area=_as_float(get(run_config, "rcrMinRegionArea", 0.0), 0.0),
+        min_lyapunov_positive_fraction=_as_float(get(run_config, "rcMinLyapunovPositiveFraction", 0.9), 0.9),
+        min_lyapunov_resolved_fraction=_as_float(get(run_config, "rcMinLyapunovResolvedFraction", 0.9), 0.9),
+        min_atlas_slice_fraction=1.0,
+        min_chaotic_basin_fraction=_as_float(get(run_config, "rcMinChaoticBasinFraction", 0.8), 0.8),
+        min_basin_resolved_fraction=_as_float(get(run_config, "rcMinBasinResolvedFraction", 0.8), 0.8),
+        max_atlas_slices_per_region=_as_int(get(run_config, "rcrMaxAtlasSlices", 3), 3),
+        max_basin_knots_per_region=_as_int(get(run_config, "rcrMaxBasinKnots", 3), 3),
+    )
+end
+
+function _run_robust_chaos_region_analysis(sys::DynamicalSystem,
+                                           base_params::Vector{Float64},
+                                           run_config::Dict{String, Any};
+                                           log::Union{Nothing, Function}=nothing)
+    config = _build_robust_chaos_region_config(sys, base_params, run_config)
+    raw_initial = get(run_config, "mapInitialPoint", get(run_config, "initialPoint", nothing))
+    initial_point = isnothing(raw_initial) ?
+        (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) :
+        _as_float_vector(raw_initial, Float64[])
+    !isnothing(initial_point) && isempty(initial_point) && (initial_point = nothing)
+    !isnothing(log) && log("Robust-chaos region certificate started: grid=$(config.map.a_steps + 1)x$(config.map.b_steps + 1), budget=$(config.adaptive.total_budget), max_depth=$(config.adaptive.max_depth), slice_axis=$(config.slice_axis)")
+    started_ns = time_ns()
+    result = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        _robust_chaos_region_certificate(
+            sys,
+            config;
+            initial_point=initial_point,
+            solver=solver,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+            min_crossing_time=_workbench_min_crossing_time(run_config),
+            log=log,
+            compute_backend=_workbench_compute_backend(run_config),
+        )
+    else
+        _robust_chaos_region_certificate(
+            sys,
+            config;
+            initial_point=initial_point,
+            log=log,
+            compute_backend=_workbench_compute_backend(run_config),
+        )
+    end
+    !isnothing(log) && log("Robust-chaos region certificate complete: regions=$(length(result.regions)), certified=$(count(r -> r.verdict == :certified, result.regions)) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict{String, Any}("robust_chaos_region_result" => result), nothing
+end
+
 function _run_chaos_design_analysis(sys::DynamicalSystem,
                                     base_params::Vector{Float64},
                                     run_config::Dict{String, Any};
@@ -3602,6 +3815,8 @@ function _run_workbench_analysis(payload::Dict{String, Any})
                 system_options=resolved_options,
                 import_source=import_source,
             )
+        elseif analysis_type == "robust_chaos_region"
+            _run_robust_chaos_region_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "chaos_design"
             _run_chaos_design_analysis(sys, base_params, merged_run_config; log=log)
         else

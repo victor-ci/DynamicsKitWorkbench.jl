@@ -4,6 +4,8 @@ import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import {
   certifyEligible,
+  certifyRegions,
+  certifyRegionsAvailable,
   certifyThisRegion,
   continueSaddleLoop,
   continueSaddleLoopAvailable,
@@ -46,6 +48,7 @@ import {
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
 import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
+import { RegionCertificateSurface } from '../components/RegionCertificateSurface'
 import { ChaosDesignSurface } from '../components/ChaosDesignSurface'
 import { ModeAssimilationModal } from '../components/ModeAssimilationModal'
 import { ModeAssimilationReport } from '../components/ModeAssimilationReport'
@@ -61,6 +64,7 @@ import type {
   ChaosDesignPlotPayload,
   ModeAssimilationView,
   ReachabilityPlotPayload,
+  RegionCertificatePlotPayload,
   SessionPayload,
   StableWindowEvidence,
   ToleranceMapPlotPayload,
@@ -199,6 +203,7 @@ export function WorkbenchPage() {
     const spec = session?.plot as
       | ReachabilityPlotPayload
       | ToleranceMapPlotPayload
+      | RegionCertificatePlotPayload
       | { kind?: string }
       | undefined
     if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
@@ -215,6 +220,11 @@ export function WorkbenchPage() {
       const meanPStr = typeof meanP === 'number' ? `${(meanP * 100).toFixed(1)}%` : '—'
       return `n=${plot.nSamples} (${plot.nEffective} eff) · mean P(nominal) ${meanPStr} · mean entropy ${plot.summary?.meanEntropy?.toFixed(3) ?? '—'}`
     }
+    if (spec.kind === 'regionCertificate') {
+      const plot = spec as RegionCertificatePlotPayload
+      const certified = plot.result.regions.filter((region) => region.verdict === 'certified').length
+      return `${certified}/${plot.result.regions.length} certified · budget ${plot.result.adaptiveBudgetUsed}/${plot.result.adaptiveTotalBudget} · depth ${plot.result.adaptiveMaxDepthReached}/${plot.result.adaptiveMaxDepthAllowed}`
+    }
     return null
   }, [showRegimeMargins, activeRegimeView, session?.plot])
 
@@ -224,6 +234,11 @@ export function WorkbenchPage() {
   const canCertify =
     !certificateStaged &&
     certifyEligible(session, parameterAxisVisible) &&
+    runPhase === 'idle'
+  const regionCertificateStaged = pendingDerivedFrom?.kind === 'robust-chaos-region'
+  const canCertifyRegions =
+    !regionCertificateStaged &&
+    certifyRegionsAvailable(session) &&
     runPhase === 'idle'
 
   const [presetId, setPresetId] = useState('')
@@ -280,6 +295,9 @@ export function WorkbenchPage() {
 
   const certPlot = session?.plot != null && (session.plot as CertificatePlotPayload).kind === 'certificate'
     ? (session.plot as CertificatePlotPayload)
+    : null
+  const regionCertPlot = session?.plot != null && (session.plot as RegionCertificatePlotPayload).kind === 'regionCertificate'
+    ? (session.plot as RegionCertificatePlotPayload)
     : null
   const chaosDesignPlot = session?.plot != null && (session.plot as ChaosDesignPlotPayload).kind === 'chaos_design'
     ? (session.plot as ChaosDesignPlotPayload)
@@ -585,6 +603,16 @@ export function WorkbenchPage() {
               ✓ Certify this region
             </button>
           )}
+          {canCertifyRegions && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a robust-chaos certificate over connected regions in this two-parameter map"
+              onClick={certifyRegions}
+            >
+              ✓ Certify regions
+            </button>
+          )}
           {session?.analysisType === 'continuation' && (
             <button
               className="ctx-chip"
@@ -745,7 +773,9 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            chaosDesignPlot != null ? (
+            regionCertPlot != null ? (
+              <RegionCertificateSurface result={regionCertPlot.result} />
+            ) : chaosDesignPlot != null ? (
               <ChaosDesignSurface payload={chaosDesignPlot} />
             ) : certPlot != null ? (
               certificateView === 'certificate' ? (

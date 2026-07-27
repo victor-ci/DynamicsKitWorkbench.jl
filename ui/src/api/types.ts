@@ -633,3 +633,71 @@ export interface CertificatePlotPayload {
   certificate: RobustChaosCertificatePayload
   evidenceViews?: CertificateEvidenceView[]
 }
+
+export interface RobustChaosRegionPayload {
+  id: number
+  verdict: string
+  robustnessScore: number | null
+  bounds: { aMin: number; aMax: number; bMin: number; bMax: number }
+  area: number
+  leafCellCount: number
+  finestDepth: number
+  coarsestDepth: number
+  lyapunov: {
+    verdict: string
+    positiveFraction: number
+    resolvedFraction: number
+    minResolvedExponent: number | null
+    nTotal: number
+    nResolved: number
+    nPositive: number
+  }
+  atlas: {
+    verdict: string
+    sliceCount: number
+    passedSlices: number
+    coverageEffort: number
+    stableEvidenceCount: number
+  }
+  basins: {
+    verdict: string
+    knotCount: number
+    chaoticFraction: number
+    resolvedFraction: number
+    nTotal: number
+    nResolved: number
+    nChaotic: number
+  }
+  boundary: {
+    margin: number | null
+    edgeCensored: boolean
+  }
+  counterEvidence: string[]
+  certificateItems: CertificateItem[]
+}
+
+export interface RobustChaosRegionResultPayload {
+  format: 'robust-chaos-region-result-v1'
+  systemName: string
+  paramNames: [string, string]
+  regions: RobustChaosRegionPayload[]
+  candidateLeafCount: number
+  rejectedLeafCount: number
+  adaptiveBudgetUsed: number
+  adaptiveTotalBudget: number
+  adaptiveBudgetExhausted: boolean
+  adaptiveUninspectedCellCount: number
+  adaptiveMaxDepthReached: number
+  adaptiveMaxDepthAllowed: number
+  lyapunovMethod: string
+  lyapunovNormalization: string
+  boundaryEdgePolicy: string
+  timestamp?: string
+  certificateItems: CertificateItem[]
+}
+
+export interface RegionCertificatePlotPayload {
+  kind: 'regionCertificate'
+  layout?: Record<string, unknown>
+  result: RobustChaosRegionResultPayload
+}

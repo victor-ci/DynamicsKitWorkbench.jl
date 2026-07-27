@@ -539,6 +539,14 @@ function _serialize_session_data(session::WorkbenchSession)
             "robust_chaos_cont_config" => _serialize_continuation_config(cont_config),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
+    elseif session.analysis_type == "robust_chaos_region"
+        result = get(session.data, "robust_chaos_region_result", nothing)
+        _is_robust_chaos_region_result(result) || error(
+            "Robust-chaos region session is missing its result.")
+        return Dict{String, Any}(
+            "robust_chaos_region_result" => _serialize_robust_chaos_region_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
     elseif session.analysis_type == "chaos_design"
         result = get(session.data, "chaos_design_result", nothing)
         result isa ChaosDesignResult || error(
@@ -712,6 +720,12 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "robust_chaos_cont_config" => _deserialize_continuation_config(
                 _jsonish_dict(data["robust_chaos_cont_config"])),
             "diagnostics" => _jsonish_dict(data["diagnostics"]),
+        )
+    elseif analysis_type == "robust_chaos_region"
+        return Dict{String, Any}(
+            "robust_chaos_region_result" => _deserialize_robust_chaos_region_result(
+                _jsonish_dict(data["robust_chaos_region_result"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
         )
     elseif analysis_type == "chaos_design"
         return Dict{String, Any}(

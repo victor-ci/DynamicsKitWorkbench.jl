@@ -102,6 +102,32 @@ const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
 const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
 const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
 const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
+_supports_robust_chaos_regions() =
+    isdefined(DynamicsKit, :robust_chaos_region_certificate) &&
+    isdefined(DynamicsKit, :RobustChaosRegionConfig) &&
+    isdefined(DynamicsKit, :serialize_robust_chaos_region_result) &&
+    isdefined(DynamicsKit, :deserialize_robust_chaos_region_result)
+function _robust_chaos_region_unavailable()
+    error("Robust-chaos region certification requires a DynamicsKit checkout with the v0.4.0 region-certificate API. Run the workbench with the local DynamicsKit development checkout or bump the pinned dependency after release.")
+end
+_robust_chaos_region_certificate(args...; kwargs...) =
+    _supports_robust_chaos_regions() ?
+        getproperty(DynamicsKit, :robust_chaos_region_certificate)(args...; kwargs...) :
+        _robust_chaos_region_unavailable()
+_robust_chaos_region_config(; kwargs...) =
+    _supports_robust_chaos_regions() ?
+        getproperty(DynamicsKit, :RobustChaosRegionConfig)(; kwargs...) :
+        _robust_chaos_region_unavailable()
+_serialize_robust_chaos_region_result(result) =
+    _supports_robust_chaos_regions() ?
+        getproperty(DynamicsKit, :serialize_robust_chaos_region_result)(result) :
+        _robust_chaos_region_unavailable()
+_deserialize_robust_chaos_region_result(data) =
+    _supports_robust_chaos_regions() ?
+        getproperty(DynamicsKit, :deserialize_robust_chaos_region_result)(data) :
+        _robust_chaos_region_unavailable()
+_is_robust_chaos_region_result(result) =
+    _supports_robust_chaos_regions() && result isa getproperty(DynamicsKit, :RobustChaosRegionResult)
 
 # Branch reachability: multistability-aware census that reports, per continuation/atlas
 # branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this

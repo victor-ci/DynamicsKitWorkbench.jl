@@ -11,7 +11,7 @@ const system: SystemSpec = {
   id: 'henon',
   label: 'Hénon map',
   kind: 'discrete',
-  supportedAnalyses: ['atlas', 'continuation', 'collocation', 'homoclinic', 'bifurcation_map', 'branch_reachability', 'tolerance_map'],
+  supportedAnalyses: ['atlas', 'continuation', 'collocation', 'homoclinic', 'bifurcation_map', 'branch_reachability', 'tolerance_map', 'robust_chaos_region'],
   constructorOptions: [{ name: 'gain', default: 10 }],
   analysisDefaults: {},
 } as SystemSpec
@@ -107,6 +107,7 @@ beforeEach(() => {
       { id: 'bifurcation_map', label: 'Bifurcation map' },
       { id: 'branch_reachability', label: 'Basin reachability', entryPoint: 'derived' },
       { id: 'tolerance_map', label: 'Tolerance regime map', entryPoint: 'derived' },
+      { id: 'robust_chaos_region', label: 'Robust-chaos regions', entryPoint: 'derived' },
     ],
     optionSchema: [],
     systems: [system],
@@ -262,6 +263,93 @@ describe('propagateTolerances', () => {
   })
 })
 
+describe('certifyRegions', () => {
+  beforeEach(() => {
+    useRunStore.setState({ phase: 'idle', session: mapSession(), log: [], pendingDerivedFrom: null })
+  })
+
+  it('is available only for completed bifurcation maps with advertised support', () => {
+    expect(derived.certifyRegionsAvailable(mapSession())).toBe(true)
+    expect(derived.certifyRegionsAvailable(atlasSession())).toBe(false)
+    const noPlot = mapSession()
+    noPlot.plot = null
+    expect(derived.certifyRegionsAvailable(noPlot)).toBe(false)
+    useCatalogStore.setState({
+      systems: [{ ...system, supportedAnalyses: ['bifurcation_map'] }],
+    })
+    expect(derived.certifyRegionsAvailable(mapSession())).toBe(false)
+  })
+
+  it('stages robust_chaos_region with carried plane settings and provenance', () => {
+    const s = mapSession()
+    s.runConfig = {
+      ...s.runConfig,
+      mapAParam: 'a',
+      mapBParam: 'b',
+      mapMaxPeriod: 6,
+      mapPrecision: 1e-5,
+      mapIterations: 320,
+      mapAdaptiveTotalBudget: 512,
+      rcrMaxAtlasSlices: 2,
+      rcrMaxBasinKnots: 3,
+      gridXSteps: 4,
+      gridYSteps: 5,
+      rcMinLyapunovPositiveFraction: 0.7,
+    }
+    useRunStore.setState({ session: s })
+
+    derived.certifyRegions()
+
+    expect(useCatalogStore.getState().selectedAnalysisId).toBe('robust_chaos_region')
+    expect(useConfigStore.getState().runConfig).toMatchObject({
+      analysisParams: { a: 1.0, b: 0.3 },
+      mapAParam: 'a',
+      mapBParam: 'b',
+      mapAMin: 0,
+      mapAMax: 1.4,
+      mapASteps: 20,
+      mapBMin: 0,
+      mapBMax: 0.4,
+      mapBSteps: 20,
+      mapMaxPeriod: 6,
+      mapPrecision: 1e-5,
+      mapIterations: 320,
+      mapSamplingMode: 'adaptive',
+      mapAdaptiveTotalBudget: 512,
+      atlasMaxPeriod: 6,
+      basinsMaxPeriod: 6,
+      basinsPrecision: 1e-5,
+      rcrSliceAxis: 'b',
+      rcrMaxAtlasSlices: 2,
+      rcrMaxBasinKnots: 3,
+      gridXSteps: 4,
+      gridYSteps: 5,
+      rcMinLyapunovPositiveFraction: 0.7,
+    })
+    expect(useRunStore.getState().pendingDerivedFrom).toEqual({
+      kind: 'robust-chaos-region',
+      sourceSessionId: 'source-map',
+      sourceLabel: 'Bifurcation map — Hénon map',
+      sourceAnalysisType: 'bifurcation_map',
+    })
+    expect(useRunStore.getState().phase).toBe('idle')
+    expect(useRunStore.getState().log[0]?.message).toContain('Robust-chaos region certificate staged')
+  })
+
+  it('does not restage while a region certificate is already pending', () => {
+    useRunStore.setState({
+      pendingDerivedFrom: {
+        kind: 'robust-chaos-region',
+        sourceSessionId: 'source-map',
+        sourceLabel: 'Bifurcation map — Hénon map',
+        sourceAnalysisType: 'bifurcation_map',
+      },
+    })
+    derived.certifyRegions()
+    expect(useCatalogStore.getState().selectedAnalysisId).toBe('atlas')
+  })
+})
+
 describe('derivedProvenance', () => {
   it('extracts supported derived kinds and ignores others', () => {
     expect(
@@ -274,6 +362,16 @@ describe('derivedProvenance', () => {
         },
       })?.kind,
     ).toBe('branch-reachability')
+    expect(
+      derived.derivedProvenance({
+        derivedFrom: {
+          kind: 'robust-chaos-region',
+          sourceSessionId: 's3',
+          sourceLabel: 'Bifurcation map — Hénon',
+          sourceAnalysisType: 'bifurcation_map',
+        },
+      })?.kind,
+    ).toBe('robust-chaos-region')
     expect(
       derived.derivedProvenance({
         derivedFrom: {
