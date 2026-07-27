@@ -2191,6 +2191,20 @@ function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
     else
         nothing
     end
+    c2nf = hasproperty(pt, :codim2_normal_form) ? getproperty(pt, :codim2_normal_form) : nothing
+    c2nf_payload = if !isnothing(c2nf)
+        nf = c2nf
+        Dict{String, Any}(
+            "kind" => String(nf.kind),
+            "coefficientNames" => String.(nf.coefficient_names),
+            "coefficients" => Any[isfinite(value) ? value : nothing for value in nf.coefficients],
+            "criticality" => String(nf.criticality),
+            "status" => String(nf.status),
+            "convention" => String(nf.convention)
+        )
+    else
+        nothing
+    end
     return Dict{String, Any}(
         "kind" => String(pt.kind),
         "locusKind" => String(pt.locus_kind),
@@ -2201,7 +2215,8 @@ function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
         "status" => String(pt.status),
         "testValue" => isfinite(pt.test_value) ? pt.test_value : nothing,
         "curveIndex" => curve_index,
-        "normalForm" => nf_payload
+        "normalForm" => nf_payload,
+        "codim2NormalForm" => c2nf_payload
     )
 end
 

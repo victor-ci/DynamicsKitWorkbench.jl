@@ -307,6 +307,7 @@ function Codim2OrganisingPointsTable({ spec }: { spec: HeatmapPlotSpec }) {
               <th className="num">{xLabel}</th>
               <th className="num">{yLabel}</th>
               <th className="num">Period</th>
+              <th>Normal form</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -318,6 +319,7 @@ function Codim2OrganisingPointsTable({ spec }: { spec: HeatmapPlotSpec }) {
                 <td className="num">{row.primaryParam.toFixed(6)}</td>
                 <td className="num">{row.secondaryParam.toFixed(6)}</td>
                 <td className="num">P{row.period}</td>
+                <td>{row.normalFormSummary ?? '—'}</td>
                 <td>
                   <span
                     className={`stab ${row.status === 'unavailable' ? 'bad' : 'ok'}`}

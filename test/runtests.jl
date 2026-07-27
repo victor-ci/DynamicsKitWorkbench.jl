@@ -80,8 +80,12 @@ function _selected_test_files(args)
     return unique!(selected)
 end
 
-@testset "DynamicsKitWorkbench" begin
-    for file in _selected_test_files(ARGS)
-        include(file)
+try
+    @testset "DynamicsKitWorkbench" begin
+        for file in _selected_test_files(ARGS)
+            include(file)
+        end
     end
+finally
+    DynamicsKitWorkbench._wait_for_cache_writes_under(DynamicsKitWorkbench._workbench_var_dir(); timeout_s=120.0)
 end

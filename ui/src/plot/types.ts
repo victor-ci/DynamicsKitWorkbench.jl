@@ -243,6 +243,17 @@ export interface Codim2SpecialPointNormalForm {
   [extra: string]: unknown
 }
 
+/** Codim-2 normal-form wire data attached to an organising point when available. */
+export interface Codim2NormalFormPayload {
+  kind?: string
+  coefficientNames?: string[]
+  coefficients?: number[]
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
 /** Single codim-2 organising point as shaped by _codim2_special_point_payload.
  * Statuses are :sampled / :interpolated / :unavailable — never "classified". */
 export interface Codim2SpecialPointSpec {
@@ -260,6 +271,8 @@ export interface Codim2SpecialPointSpec {
   curveIndex?: number
   /** Normal-form wire data when available (generalized_flip / bautin only). */
   normalForm?: Codim2SpecialPointNormalForm | null
+  /** Codim-2 normal-form wire data when available. */
+  codim2NormalForm?: Codim2NormalFormPayload | null
   [extra: string]: unknown
 }
 
