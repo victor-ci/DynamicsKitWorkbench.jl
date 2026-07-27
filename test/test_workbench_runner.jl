@@ -2,6 +2,15 @@
 # (`_run_bifurcation_map_analysis`) is exercised here, against the workbench package, rather than in
 # the library suite where it no longer belongs.
 @testset "Workbench analysis runner" begin
+    @testset "Atlas recon calibration mode parser normalizes inputs" begin
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}()) == :fixed
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}("atlasReconCalibration" => " Auto ")) == :auto
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}("atlasReconCalibration" => :AUTO)) == :auto
+        @test_throws ErrorException DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(
+            Dict{String, Any}("atlasReconCalibration" => "adaptive")
+        )
+    end
+
     @testset "Bifurcation map runner coerces optional controls" begin
         stable_sys = DiscreteMap(
             (x, p) -> SVector(p[1] + p[2]),
@@ -397,12 +406,7 @@
             )
     end
 
-    # Codim-2 organising-points detection.
-    # Only run against the local DynamicsKit checkout; pinned 0.2.0 does not have
-    # codim2_special_points.  The guard keeps the test file loadable in CI without
-    # any engine-detection logic bleeding into the committed test suite.
-    if isdefined(DynamicsKit, :codim2_special_points)
-        @testset "Codim-2 organising points" begin
+    @testset "Codim-2 organising points" begin
             henon = DynamicsKit.DiscreteMap(
                 (x, p) -> SVector(1.0 - p[1]*x[1]^2 + x[2], p[2]*x[1]),
                 2, [:a, :b], "Hénon (organising points)"
@@ -444,7 +448,6 @@
                         @test pt.status in (:sampled, :interpolated, :unavailable)
                         @test isfinite(pt.primary_param)
                         @test isfinite(pt.secondary_param)
-                    end
                 end
             end
 

@@ -92,6 +92,10 @@ function _ode_jacobian_method_from_run_config(run_config::AbstractDict{<:Abstrac
     return method
 end
 
+function _atlas_recon_calibration_from_run_config(run_config::AbstractDict{<:AbstractString, <:Any})
+    return _workbench_atlas_recon_calibration_mode(get(run_config, "atlasReconCalibration", "fixed"))
+end
+
 
 function _as_float_vector_list(value, field_name::AbstractString)
     isnothing(value) && return Vector{Vector{Float64}}()

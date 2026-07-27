@@ -380,9 +380,6 @@ function _workbench_analysis_specs()
             "viewToggles" => String[]
         )
     ))
-    if !_supports_robust_chaos_regions()
-        filter!(spec -> get(spec, "id", nothing) != "robust_chaos_region", specs)
-    end
     return specs
 end
 
@@ -435,6 +432,12 @@ function _workbench_analysis_option_docs()
         "atlasMaxPeriod" => "Largest period that atlas reconnaissance should consider when the explicit period list is empty or broader coverage is desired.",
         "atlasReconSteps" => "Number of coarse reconnaissance samples taken across the current parameter interval before local recovery begins.",
         "atlasReconPrecision" => "Tolerance used while classifying local orbit closure errors during atlas reconnaissance.",
+        "atlasReconCalibration" => "How the atlas chooses its closure threshold. Fixed uses the entered reconnaissance precision. Auto estimates the threshold from periodic noise and aperiodic recurrence evidence, and refuses the atlas layer if the scales do not separate.",
+        "atlasReconCalibrationMinSeparation" => "Minimum recurrence/noise scale separation required before an auto-calibrated threshold is accepted.",
+        "atlasReconCalibrationMaxPeriodicAnchors" => "Maximum Newton-verified periodic reconnaissance samples used to estimate the closure-noise floor.",
+        "atlasReconCalibrationMaxAperiodicAnchors" => "Maximum samples rechecked with extra transient to estimate the aperiodic recurrence scale.",
+        "atlasReconCalibrationTransientMultiplier" => "Extra-transient multiplier used when confirming aperiodic recurrence samples.",
+        "atlasReconCalibrationNewtonTol" => "Newton tolerance used only for verifying candidate periodic anchors during atlas reconnaissance calibration.",
         "atlasWindowMinSupport" => "Minimum number of reconnaissance hits required before a candidate periodic window is kept for recovery.",
         "atlasWindowMergeGap" => "How many uncertain samples atlas may bridge when merging nearby windows with the same detected period.",
         "atlasSeedPointsPerWindow" => "Maximum number of brute-force-derived seed points retained for each candidate window.",
@@ -748,6 +751,12 @@ function _workbench_analysis_option_schema()
         Dict("key" => "atlasMaxPeriod", "label" => "Max period", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasMaxPeriodField", "inputId" => "atlasMaxPeriod", "appliesTo" => ["atlas", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 4),
         Dict("key" => "atlasReconSteps", "label" => "Reconnaissance steps", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasReconStepsField", "inputId" => "atlasReconSteps", "appliesTo" => ["atlas"], "default" => 60),
         Dict("key" => "atlasReconPrecision", "label" => "Reconnaissance precision", "type" => "optional_positive_number", "group" => "atlas", "fieldId" => "atlasReconPrecisionField", "inputId" => "atlasReconPrecision", "appliesTo" => ["atlas"], "defaultByKind" => Dict("continuous" => 1e-3, "discrete" => 1e-4)),
+        Dict("key" => "atlasReconCalibration", "label" => "Precision mode", "type" => "select", "group" => "atlas", "fieldId" => "atlasReconCalibrationField", "inputId" => "atlasReconCalibration", "appliesTo" => ["atlas"], "default" => "fixed", "options" => [Dict("value" => "fixed", "label" => "Fixed"), Dict("value" => "auto", "label" => "Auto-calibrated")]),
+        Dict("key" => "atlasReconCalibrationMinSeparation", "label" => "Calibration separation", "type" => "number", "group" => "atlas", "fieldId" => "atlasReconCalibrationMinSeparationField", "inputId" => "atlasReconCalibrationMinSeparation", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasReconCalibration", "equals" => "auto"), "default" => 3.0, "advanced" => true),
+        Dict("key" => "atlasReconCalibrationMaxPeriodicAnchors", "label" => "Periodic anchors", "type" => "int", "group" => "atlas", "fieldId" => "atlasReconCalibrationMaxPeriodicAnchorsField", "inputId" => "atlasReconCalibrationMaxPeriodicAnchors", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasReconCalibration", "equals" => "auto"), "default" => 6, "advanced" => true),
+        Dict("key" => "atlasReconCalibrationMaxAperiodicAnchors", "label" => "Aperiodic anchors", "type" => "int", "group" => "atlas", "fieldId" => "atlasReconCalibrationMaxAperiodicAnchorsField", "inputId" => "atlasReconCalibrationMaxAperiodicAnchors", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasReconCalibration", "equals" => "auto"), "default" => 8, "advanced" => true),
+        Dict("key" => "atlasReconCalibrationTransientMultiplier", "label" => "Aperiodic transient ×", "type" => "int", "group" => "atlas", "fieldId" => "atlasReconCalibrationTransientMultiplierField", "inputId" => "atlasReconCalibrationTransientMultiplier", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasReconCalibration", "equals" => "auto"), "default" => 4, "advanced" => true),
+        Dict("key" => "atlasReconCalibrationNewtonTol", "label" => "Calibration Newton tol", "type" => "number", "group" => "atlas", "fieldId" => "atlasReconCalibrationNewtonTolField", "inputId" => "atlasReconCalibrationNewtonTol", "appliesTo" => ["atlas"], "dependsOn" => Dict("key" => "atlasReconCalibration", "equals" => "auto"), "default" => 1e-8, "advanced" => true),
         Dict("key" => "atlasWindowMinSupport", "label" => "Window min support", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasWindowMinSupportField", "inputId" => "atlasWindowMinSupport", "appliesTo" => ["atlas"], "default" => 3),
         Dict("key" => "atlasWindowMergeGap", "label" => "Window merge gap", "type" => "optional_nonnegative_int", "group" => "atlas", "fieldId" => "atlasWindowMergeGapField", "inputId" => "atlasWindowMergeGap", "appliesTo" => ["atlas"], "default" => 1),
         Dict("key" => "atlasSeedPointsPerWindow", "label" => "Seed points per window", "type" => "optional_positive_int", "group" => "atlas", "fieldId" => "atlasSeedPointsPerWindowField", "inputId" => "atlasSeedPointsPerWindow", "appliesTo" => ["atlas"], "default" => 4),
@@ -764,11 +773,9 @@ function _workbench_analysis_option_schema()
         # Compute backend: unlike `threaded` above, this per-run Advanced override is not
         # redundant with the Settings default — Settings picks CPU vs Auto globally, while a specific
         # run can still pin an explicit detected vendor (or force CPU) regardless of that default.
-        # Offered only for analyses with a GPU-capable implementation. `lyapunov_field` is split below
-        # so continuous-flow GPU is advertised only when the loaded DynamicsKit supports the variational
-        # method; the committed older pin remains discrete-only.
+        # Offered only for analyses with a GPU-capable implementation.
         Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["bifurcation_map", "basins"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
-        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["lyapunov_field"], "systemKinds" => _supports_lyapunov_method_config() ? ["continuous", "discrete"] : ["discrete"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
+        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["continuous", "discrete"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
         Dict("key" => "reuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "continuation", "fieldId" => "reuseNeighborSeedsField", "inputId" => "reuseNeighborSeeds", "appliesTo" => ["atlas", "continuation"], "systemKinds" => ["continuous"], "default" => false),
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
         Dict("key" => "detectMapSpecialPoints", "label" => "Map special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
@@ -874,6 +881,10 @@ function _workbench_analysis_option_schema()
         Dict("key" => "rcMinLyapunovResolvedFraction", "label" => "Min Lyapunov resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinLyapunovResolvedFractionField", "inputId" => "rcMinLyapunovResolvedFraction", "appliesTo" => ["robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 0.9),
         Dict("key" => "rcMinChaoticBasinFraction", "label" => "Min chaotic basin fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinChaoticBasinFractionField", "inputId" => "rcMinChaoticBasinFraction", "appliesTo" => ["robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 0.8),
         Dict("key" => "rcMinBasinResolvedFraction", "label" => "Min basin resolved fraction", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcMinBasinResolvedFractionField", "inputId" => "rcMinBasinResolvedFraction", "appliesTo" => ["robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 0.8),
+        Dict("key" => "rcrSliceAxis", "label" => "Slice axis", "type" => "select", "group" => "robust_chaos", "fieldId" => "rcrSliceAxisField", "inputId" => "rcrSliceAxis", "appliesTo" => ["robust_chaos_region"], "default" => "b", "options" => [Dict("value" => "a", "label" => "Parameter A"), Dict("value" => "b", "label" => "Parameter B")]),
+        Dict("key" => "rcrMaxAtlasSlices", "label" => "Max atlas slices", "type" => "int", "group" => "robust_chaos", "fieldId" => "rcrMaxAtlasSlicesField", "inputId" => "rcrMaxAtlasSlices", "appliesTo" => ["robust_chaos_region"], "default" => 3, "advanced" => true),
+        Dict("key" => "rcrMaxBasinKnots", "label" => "Max basin knots", "type" => "int", "group" => "robust_chaos", "fieldId" => "rcrMaxBasinKnotsField", "inputId" => "rcrMaxBasinKnots", "appliesTo" => ["robust_chaos_region"], "default" => 3, "advanced" => true),
+        Dict("key" => "rcrMinRegionArea", "label" => "Min region area", "type" => "number", "group" => "robust_chaos", "fieldId" => "rcrMinRegionAreaField", "inputId" => "rcrMinRegionArea", "appliesTo" => ["robust_chaos_region"], "default" => 0.0, "advanced" => true),
         Dict("key" => "rcSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "robust_chaos", "fieldId" => "rcSourceSessionIdField", "inputId" => "rcSourceSessionId", "appliesTo" => ["robust_chaos"], "default" => nothing, "advanced" => true),
         # Basin reachability (derived from a completed continuation/atlas source)
         Dict("key" => "brSourceSessionId", "label" => "Source session ID", "type" => "string", "group" => "branch_reachability", "fieldId" => "brSourceSessionIdField", "inputId" => "brSourceSessionId", "appliesTo" => ["branch_reachability"], "default" => nothing, "advanced" => true),
@@ -924,9 +935,6 @@ function _workbench_analysis_option_schema()
         Dict("key" => "cdDiscreteWindow", "label" => "Spectral window", "type" => "select", "group" => "chaos_design", "fieldId" => "cdDiscreteWindowField", "inputId" => "cdDiscreteWindow", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None (rectangular)")]),
         Dict("key" => "cdDivergenceCutoff", "label" => "Signal divergence cutoff", "type" => "number", "group" => "chaos_design", "fieldId" => "cdDivergenceCutoffField", "inputId" => "cdDivergenceCutoff", "appliesTo" => ["chaos_design"], "default" => 1e6, "advanced" => true),
     ]
-    if !_supports_lyapunov_method_config()
-        filter!(descriptor -> get(descriptor, "key", nothing) != "mapLyapunovMethod", schema)
-    end
     return _attach_workbench_analysis_option_docs!(schema)
 end
 
@@ -1165,12 +1173,8 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         if "bifurcation_map" in supported && "tolerance_map" ∉ supported
             push!(supported, "tolerance_map")
         end
-        if _supports_robust_chaos_regions()
-            if "bifurcation_map" in supported && "robust_chaos_region" ∉ supported
-                push!(supported, "robust_chaos_region")
-            end
-        else
-            filter!(!=("robust_chaos_region"), supported)
+        if "bifurcation_map" in supported && "robust_chaos_region" ∉ supported
+            push!(supported, "robust_chaos_region")
         end
         if "collocation" in supported && "homoclinic" ∉ supported
             push!(supported, "homoclinic")

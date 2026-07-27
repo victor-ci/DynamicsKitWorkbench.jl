@@ -27,6 +27,18 @@ using JSON3
         @test "mapSeedMode" in schema_keys
         @test "spectrumParamValues" in schema_keys
         @test "fileCache" in schema_keys
+        calibration_keys = Set([
+            "atlasReconCalibration",
+            "atlasReconCalibrationMinSeparation",
+            "atlasReconCalibrationMaxPeriodicAnchors",
+            "atlasReconCalibrationMaxAperiodicAnchors",
+            "atlasReconCalibrationTransientMultiplier",
+            "atlasReconCalibrationNewtonTol",
+        ])
+        @test calibration_keys ⊆ schema_keys
+        cal_newton = only(filter(item -> item["key"] == "atlasReconCalibrationNewtonTol", schema))
+        @test cal_newton["dependsOn"]["key"] == "atlasReconCalibration"
+        @test cal_newton["dependsOn"]["equals"] == "auto"
         map_neighbor = only(filter(item -> item["key"] == "mapNeighborTransient", schema))
         @test map_neighbor["dependsOn"]["equals"] == "neighbor_accelerated"
 
@@ -34,9 +46,6 @@ using JSON3
         server_dir = joinpath(@__DIR__, "..", "src", "server")
         workbench_source = join((read(joinpath(server_dir, f), String) for f in readdir(server_dir) if endswith(f, ".jl")), "\n")
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
-        if !DynamicsKitWorkbench._supports_lyapunov_method_config()
-            delete!(referenced_keys, "mapLyapunovMethod")
-        end
         @test referenced_keys ⊆ schema_keys
 
         @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema)
@@ -66,7 +75,7 @@ using JSON3
         @test map_basins_item["default"] == "cpu"
 
         lyapunov_item = only(filter(item -> "lyapunov_field" in item["appliesTo"], compute_backend_items))
-        @test lyapunov_item["systemKinds"] == (DynamicsKitWorkbench._supports_lyapunov_method_config() ? ["continuous", "discrete"] : ["discrete"])
+        @test lyapunov_item["systemKinds"] == ["continuous", "discrete"]
         @test lyapunov_item["type"] == "select"
         @test lyapunov_item["advanced"] == true
         @test lyapunov_item["default"] == "cpu"
@@ -116,8 +125,7 @@ using JSON3
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "continuous")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "discrete")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "discrete")
-        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous") ==
-            DynamicsKitWorkbench._supports_lyapunov_method_config()
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous")
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "discrete")
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "continuous")
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("atlas", "continuous")
@@ -136,8 +144,7 @@ using JSON3
         @test ineligible["threaded"] == true   # unrelated keys pass through untouched
         continuous_lyapunov = DynamicsKitWorkbench._workbench_normalize_compute_backend(
             "lyapunov_field", "continuous", Dict{String, Any}("computeBackend" => "cuda"))
-        @test continuous_lyapunov["computeBackend"] ==
-            (DynamicsKitWorkbench._supports_lyapunov_method_config() ? "cuda" : "cpu")
+        @test continuous_lyapunov["computeBackend"] == "cuda"
         # A run config with no computeBackend key at all is returned unchanged (no key introduced).
         no_key = Dict{String, Any}("threaded" => false)
         @test !haskey(DynamicsKitWorkbench._workbench_normalize_compute_backend("atlas", "continuous", no_key), "computeBackend")

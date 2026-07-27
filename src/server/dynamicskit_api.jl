@@ -54,10 +54,8 @@ const _map_lyapunov_diagnostics = map_lyapunov_diagnostics
 const _map_neighbor_seed_diagnostics = map_neighbor_seed_diagnostics
 const _poincare_crossing_diagnostics_summary = poincare_crossing_diagnostics_summary
 const _orbit_geometry_summary = orbit_geometry_summary
-_branch_family_assignments(args...; kwargs...) =
-    isdefined(DynamicsKit, :branch_family_assignments) ? DynamicsKit.branch_family_assignments(args...; kwargs...) : nothing
-_branch_basin_assignments(args...; kwargs...) =
-    isdefined(DynamicsKit, :branch_basin_assignments) ? DynamicsKit.branch_basin_assignments(args...; kwargs...) : nothing
+const _branch_family_assignments = branch_family_assignments
+const _branch_basin_assignments = branch_basin_assignments
 
 # 2D-map effective settings: the library exposes a single `map_effective_settings` accessor; the
 # server's historical per-field helpers are thin projections over it (arities preserved so the
@@ -102,32 +100,11 @@ const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
 const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
 const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
 const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
-_supports_robust_chaos_regions() =
-    isdefined(DynamicsKit, :robust_chaos_region_certificate) &&
-    isdefined(DynamicsKit, :RobustChaosRegionConfig) &&
-    isdefined(DynamicsKit, :serialize_robust_chaos_region_result) &&
-    isdefined(DynamicsKit, :deserialize_robust_chaos_region_result)
-function _robust_chaos_region_unavailable()
-    error("Robust-chaos region certification requires a DynamicsKit checkout with the v0.4.0 region-certificate API. Run the workbench with the local DynamicsKit development checkout or bump the pinned dependency after release.")
-end
-_robust_chaos_region_certificate(args...; kwargs...) =
-    _supports_robust_chaos_regions() ?
-        getproperty(DynamicsKit, :robust_chaos_region_certificate)(args...; kwargs...) :
-        _robust_chaos_region_unavailable()
-_robust_chaos_region_config(; kwargs...) =
-    _supports_robust_chaos_regions() ?
-        getproperty(DynamicsKit, :RobustChaosRegionConfig)(; kwargs...) :
-        _robust_chaos_region_unavailable()
-_serialize_robust_chaos_region_result(result) =
-    _supports_robust_chaos_regions() ?
-        getproperty(DynamicsKit, :serialize_robust_chaos_region_result)(result) :
-        _robust_chaos_region_unavailable()
-_deserialize_robust_chaos_region_result(data) =
-    _supports_robust_chaos_regions() ?
-        getproperty(DynamicsKit, :deserialize_robust_chaos_region_result)(data) :
-        _robust_chaos_region_unavailable()
-_is_robust_chaos_region_result(result) =
-    _supports_robust_chaos_regions() && result isa getproperty(DynamicsKit, :RobustChaosRegionResult)
+const _robust_chaos_region_certificate = robust_chaos_region_certificate
+const _robust_chaos_region_config = RobustChaosRegionConfig
+const _serialize_robust_chaos_region_result = serialize_robust_chaos_region_result
+const _deserialize_robust_chaos_region_result = deserialize_robust_chaos_region_result
+_is_robust_chaos_region_result(result) = result isa RobustChaosRegionResult
 
 # Branch reachability: multistability-aware census that reports, per continuation/atlas
 # branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this

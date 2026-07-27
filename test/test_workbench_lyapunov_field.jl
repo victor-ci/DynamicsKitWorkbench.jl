@@ -2,40 +2,33 @@
 
     @testset "Schema: mapLyapunovMethod applies only to continuous lyapunov_field" begin
         schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
-        supports_method = DynamicsKitWorkbench._supports_lyapunov_method_config()
-        # Only continuous lyapunov_field gets the selector when the loaded DynamicsKit supports it.
-        @test DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "continuous") == supports_method
+        @test DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "continuous")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "discrete")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("bifurcation_map", "continuous")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("bifurcation_map", "discrete")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_diagram", "continuous")
         # Schema descriptor has correct appliesTo and systemKinds.
         method_descriptors = filter(d -> get(d, "key", "") == "mapLyapunovMethod", schema)
-        @test length(method_descriptors) == (supports_method ? 1 : 0)
-        if supports_method
-            d = only(method_descriptors)
-            @test "lyapunov_field" in get(d, "appliesTo", String[])
-            @test get(d, "systemKinds", String[]) == ["continuous"]
-            @test get(d, "default", nothing) == "auto"
-            options = get(d, "options", nothing)
-            @test !isnothing(options)
-            option_values = [o["value"] for o in options]
-            @test "auto" in option_values
-            @test "variational" in option_values
-            @test "two_trajectory" in option_values
-        end
+        d = only(method_descriptors)
+        @test "lyapunov_field" in get(d, "appliesTo", String[])
+        @test get(d, "systemKinds", String[]) == ["continuous"]
+        @test get(d, "default", nothing) == "auto"
+        options = get(d, "options", nothing)
+        @test !isnothing(options)
+        option_values = [o["value"] for o in options]
+        @test "auto" in option_values
+        @test "variational" in option_values
+        @test "two_trajectory" in option_values
     end
 
     @testset "Schema: computeBackend applies to lyapunov_field on both system kinds" begin
-        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous") ==
-            DynamicsKitWorkbench._supports_lyapunov_method_config()
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "discrete")
     end
 
     @testset "Normalize lyapunov method: non-applicable analyses get reset to auto" begin
         rc = Dict{String, Any}("mapLyapunovMethod" => "variational")
-        expected_continuous = DynamicsKitWorkbench._supports_lyapunov_method_config() ? "variational" : "auto"
-        @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "continuous", rc)["mapLyapunovMethod"] == expected_continuous
+        @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "continuous", rc)["mapLyapunovMethod"] == "variational"
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "discrete", rc)["mapLyapunovMethod"] == "auto"
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("bifurcation_map", "continuous", rc)["mapLyapunovMethod"] == "auto"
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("bifurcation_map", "discrete", rc)["mapLyapunovMethod"] == "auto"
@@ -67,18 +60,18 @@
         serialized_var = DynamicsKitWorkbench._serialize_lyapunov_field_result(result_var)
         serialized_tt = DynamicsKitWorkbench._serialize_lyapunov_field_result(result_tt)
 
-        @test serialized_var["lyapunovMethod"] == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? "variational" : "two_trajectory")
-        @test serialized_var["normalization"] == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? "flow_time" : "unspecified")
+        @test serialized_var["lyapunovMethod"] == "variational"
+        @test serialized_var["normalization"] == "flow_time"
         @test serialized_tt["lyapunovMethod"] == "two_trajectory"
-        @test serialized_tt["normalization"] == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? "per_return" : "unspecified")
+        @test serialized_tt["normalization"] == "per_return"
 
         rt_var = DynamicsKitWorkbench._deserialize_lyapunov_field_result(serialized_var)
         rt_tt = DynamicsKitWorkbench._deserialize_lyapunov_field_result(serialized_tt)
 
-        @test DynamicsKitWorkbench._lyapunov_field_method(rt_var) == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? :variational : :two_trajectory)
-        @test DynamicsKitWorkbench._lyapunov_field_normalization(rt_var) == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? :flow_time : :unspecified)
+        @test DynamicsKitWorkbench._lyapunov_field_method(rt_var) == :variational
+        @test DynamicsKitWorkbench._lyapunov_field_normalization(rt_var) == :flow_time
         @test DynamicsKitWorkbench._lyapunov_field_method(rt_tt) == :two_trajectory
-        @test DynamicsKitWorkbench._lyapunov_field_normalization(rt_tt) == (DynamicsKitWorkbench._supports_lyapunov_field_provenance() ? :per_return : :unspecified)
+        @test DynamicsKitWorkbench._lyapunov_field_normalization(rt_tt) == :per_return
     end
 
     @testset "LyapunovFieldResult deserialization backward compat: missing fields default to two_trajectory/unspecified" begin
@@ -160,42 +153,38 @@
     end
 
     @testset "Runner: continuous automatic method forwards to the GPU ensemble seam" begin
-        if !DynamicsKitWorkbench._supports_lyapunov_method_config()
-            @test_skip "continuous variational Lyapunov method requires a newer DynamicsKit release"
-        else
-            @test_throws ArgumentError DynamicsKitWorkbench._workbench_compute_backend(
-                Dict{String, Any}("computeBackend" => "_ka_cpu_test")
+        @test_throws ArgumentError DynamicsKitWorkbench._workbench_compute_backend(
+            Dict{String, Any}("computeBackend" => "_ka_cpu_test")
+        )
+        with_temp_workbench_dirs() do _dirs
+            sys = rossler_oscillator()
+            cfg = Dict{String, Any}(
+                "mapAParam" => "a",
+                "mapBParam" => "c",
+                "mapAMin" => 0.2,
+                "mapAMax" => 0.2,
+                "mapASteps" => 0,
+                "mapBMin" => 3.0,
+                "mapBMax" => 3.0,
+                "mapBSteps" => 0,
+                "mapLyapunovMethod" => "auto",
+                "mapLyapunovIterations" => 8,
+                "mapLyapunovTransient" => 3,
+                "computeBackend" => "_ka_cpu_test",
+                "mapGridCache" => false
             )
-            with_temp_workbench_dirs() do _dirs
-                sys = rossler_oscillator()
-                cfg = Dict{String, Any}(
-                    "mapAParam" => "a",
-                    "mapBParam" => "c",
-                    "mapAMin" => 0.2,
-                    "mapAMax" => 0.2,
-                    "mapASteps" => 0,
-                    "mapBMin" => 3.0,
-                    "mapBMax" => 3.0,
-                    "mapBSteps" => 0,
-                    "mapLyapunovMethod" => "auto",
-                    "mapLyapunovIterations" => 8,
-                    "mapLyapunovTransient" => 3,
-                    "computeBackend" => "_ka_cpu_test",
-                    "mapGridCache" => false
+            data, _ = withenv("DYNAMICSKIT_WORKBENCH_ENABLE_TEST_BACKEND" => "true") do
+                DynamicsKitWorkbench._run_lyapunov_field_analysis(
+                    sys, "rossler",
+                    Dict{String, Any}(), Dict{String, Any}(),
+                    [0.2, 0.2, 3.0], cfg
                 )
-                data, _ = withenv("DYNAMICSKIT_WORKBENCH_ENABLE_TEST_BACKEND" => "true") do
-                    DynamicsKitWorkbench._run_lyapunov_field_analysis(
-                        sys, "rossler",
-                        Dict{String, Any}(), Dict{String, Any}(),
-                        [0.2, 0.2, 3.0], cfg
-                    )
-                end
-                result = data["lyapunov_field"]
-                @test DynamicsKitWorkbench._lyapunov_field_method(result) == :variational
-                @test DynamicsKitWorkbench._lyapunov_field_normalization(result) == :flow_time
-                @test result.compute_backend == :_ka_cpu_test
-                @test result.sample_counts == fill(8, 1, 1)
             end
+            result = data["lyapunov_field"]
+            @test DynamicsKitWorkbench._lyapunov_field_method(result) == :variational
+            @test DynamicsKitWorkbench._lyapunov_field_normalization(result) == :flow_time
+            @test result.compute_backend == :_ka_cpu_test
+            @test result.sample_counts == fill(8, 1, 1)
         end
     end
 

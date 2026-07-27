@@ -115,7 +115,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
         seed_settings = _map_seed_settings_from_run_config(merged_run_config)
         neighbor_tile_size_a = haskey(merged_run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
         neighbor_tile_size_b = haskey(merged_run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
-        map_cfg = _workbench_bifurcation_map_config(
+        map_cfg = BifurcationMapConfig(
             a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
             a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
             a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
@@ -181,7 +181,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             parsed = _as_float_vector(raw_map_initial_point, Float64[])
             isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
         end
-        field_cfg = _workbench_bifurcation_map_config(
+        field_cfg = BifurcationMapConfig(
             a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
             a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
             a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
@@ -957,6 +957,12 @@ function _run_atlas_analysis(sys::DynamicalSystem,
             recommended_bf_steps  # ensure atlas recon resolves narrow high-period windows
         ),
         recon_precision=_as_float(get(run_config, "atlasReconPrecision", sys isa ContinuousODE ? 1e-3 : 1e-4), sys isa ContinuousODE ? 1e-3 : 1e-4),
+        recon_calibration=_atlas_recon_calibration_from_run_config(run_config),
+        recon_calibration_min_separation=_as_float(get(run_config, "atlasReconCalibrationMinSeparation", 3.0), 3.0),
+        recon_calibration_max_periodic_anchors=_as_int(get(run_config, "atlasReconCalibrationMaxPeriodicAnchors", 6), 6),
+        recon_calibration_max_aperiodic_anchors=_as_int(get(run_config, "atlasReconCalibrationMaxAperiodicAnchors", 8), 8),
+        recon_calibration_transient_multiplier=_as_int(get(run_config, "atlasReconCalibrationTransientMultiplier", 4), 4),
+        recon_calibration_newton_tol=_as_float(get(run_config, "atlasReconCalibrationNewtonTol", 1e-8), 1e-8),
         adaptive_recon=_as_bool(get(run_config, "atlasAdaptiveRecon", false), false),
         adaptive_recon_max_samples=_as_int(get(run_config, "atlasAdaptiveReconMaxSamples", 24), 24),
         adaptive_recon_max_depth=_as_int(get(run_config, "atlasAdaptiveReconMaxDepth", 1), 1),
@@ -1648,14 +1654,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
                   "Set Compute backend to CPU or Auto, or switch the estimator to Variational transverse.")
         end
     end
-    if sys isa ContinuousODE && !_supports_lyapunov_method_config()
-        backend_str = _as_string(get(run_config, "computeBackend", "auto"), "auto")
-        if backend_str != "cpu" && backend_str != "auto"
-            error("GPU acceleration for continuous Lyapunov fields requires a newer DynamicsKit release. " *
-                  "Use Compute backend CPU/Auto with the current pinned library, or run with a newer DynamicsKit checkout.")
-        end
-    end
-    cfg = _workbench_bifurcation_map_config(
+    cfg = BifurcationMapConfig(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
         a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
@@ -2111,7 +2110,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
     end
     neighbor_tile_size_a = haskey(run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
     neighbor_tile_size_b = haskey(run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
-    cfg = _workbench_bifurcation_map_config(
+    cfg = BifurcationMapConfig(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
         a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
@@ -2807,7 +2806,7 @@ function _region_map_config(
     cutoff_raw = get(run_config, "mapAmplitudeCutoff", nothing)
     cutoff = isnothing(cutoff_raw) ? 500.0 : _as_float(cutoff_raw, 500.0)
     cutoff = isfinite(cutoff) && cutoff > 0 ? cutoff : 500.0
-    cfg = _workbench_bifurcation_map_config(
+    cfg = BifurcationMapConfig(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
         a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
