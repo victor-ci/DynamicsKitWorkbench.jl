@@ -40,7 +40,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
-import { computeBackendTelemetryNote } from '../schema/compute-backend'
+import { computeBackendTelemetryNote, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -1127,8 +1127,12 @@ function buildHeatmap(
       telemetry += ` · masking x < ${controls.lyapunovMaskXBelow.toFixed(4)}`
     }
   }
-  const backendNote = computeBackendTelemetryNote(spec.computeBackend)
-  if (backendNote) telemetry += ` · ${backendNote}`
+  // Standalone lyapunov_field: carry estimator + normalization + GPU provenance together.
+  // Non-lyapunov_field heatmaps (bifurcation_map, codim2_curves): only the backend note.
+  const provenanceNote = spec.analysisType === 'lyapunov_field' && spec.lyapunovMethod && spec.normalization
+    ? lyapunovFieldProvenanceNote(spec.lyapunovMethod, spec.normalization, spec.computeBackend)
+    : computeBackendTelemetryNote(spec.computeBackend)
+  if (provenanceNote) telemetry += ` · ${provenanceNote}`
   return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 

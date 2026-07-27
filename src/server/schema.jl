@@ -76,6 +76,47 @@ function _workbench_normalize_compute_backend(analysis_type::AbstractString, sys
     return normalized
 end
 
+const _LYAPUNOV_METHOD_VALUES = ("auto", "variational", "two_trajectory")
+
+function _workbench_lyapunov_method(run_config::AbstractDict{<:AbstractString, <:Any})
+    raw_method = _as_string(get(run_config, "mapLyapunovMethod", "auto"), "auto")
+    raw_method in _LYAPUNOV_METHOD_VALUES || error(
+        "Unknown mapLyapunovMethod value $(repr(raw_method)). " *
+        "Use one of: $(join(_LYAPUNOV_METHOD_VALUES, ", ")).")
+    return Symbol(raw_method)
+end
+
+"""
+Whether the `mapLyapunovMethod` field is offered for `(analysis_type, system_kind)` — mirrors the
+client's `optionDescriptorApplies` against the schema descriptor above. Applied during run-config
+merging so a leftover value from a continuous lyapunov_field run cannot reach a discrete-map or
+non-lyapunov_field run's merged config or cache key unchanged.
+"""
+function _workbench_lyapunov_method_applies(analysis_type::AbstractString, system_kind::AbstractString)
+    for descriptor in _workbench_analysis_option_schema()
+        get(descriptor, "key", nothing) == "mapLyapunovMethod" || continue
+        analysis_type in get(descriptor, "appliesTo", String[]) || continue
+        kinds = get(descriptor, "systemKinds", nothing)
+        (isnothing(kinds) || isempty(kinds) || system_kind in kinds) && return true
+    end
+    return false
+end
+
+"""
+Normalize `run_config["mapLyapunovMethod"]` to the schema default ("auto") when
+`(analysis_type, system_kind)` has no matching `mapLyapunovMethod` descriptor. Mirrors the
+`_workbench_normalize_compute_backend` pattern to prevent leftover continuous-lyapunov_field
+values from fragmenting cache keys or reaching ineligible analyses.
+"""
+function _workbench_normalize_lyapunov_method(analysis_type::AbstractString, system_kind::AbstractString,
+                                              run_config::AbstractDict{<:AbstractString, <:Any})
+    haskey(run_config, "mapLyapunovMethod") || return run_config
+    _workbench_lyapunov_method_applies(analysis_type, system_kind) && return run_config
+    normalized = copy(run_config)
+    normalized["mapLyapunovMethod"] = "auto"
+    return normalized
+end
+
 """Supported analysis presets shown in the UI. Atlas is first so the UI
 defaults to it on initial load."""
 function _workbench_analysis_specs()
@@ -157,9 +198,6 @@ function _workbench_analysis_specs()
                 "supportsRefinement" => false,
                 "supportsSlice" => false,
                 "viewToggles" => String[],
-                # GPU-capable for DiscreteMap only (a coupled two-trajectory computation on
-                # ContinuousODE, not the independent-cell pattern the GPU path implements); the
-                # `computeBackend` schema field carries the systemKinds restriction.
                 "gpuCapable" => true
             )
         ),
@@ -524,6 +562,7 @@ function _workbench_analysis_option_docs()
         "mapLyapunovTransient" => "Initial iterations discarded before each cell's Lyapunov average. The dedicated Lyapunov-field analysis uses the same transient directly from the fixed initial condition.",
         "mapLyapunovPerturbation" => "Initial trajectory separation used for the per-cell Lyapunov estimate.",
         "mapLyapunovNeutralTolerance" => "Exponents within this band of zero are shown as neutral rather than chaotic in the Lyapunov field.",
+        "mapLyapunovMethod" => "Estimator for the standalone Lyapunov field on continuous systems. \"Accurate transverse (automatic)\" and \"Variational transverse\" integrate the first variational equation and apply a flow-time normalization at each Poincaré return, yielding exponents directly comparable to the Lyapunov spectrum and eligible for GPU acceleration on built-in systems. \"Two-trajectory screen\" uses two nearby trajectories and normalizes by return count — a cheaper per-section screen that is CPU-only. Not applicable for discrete maps or the Lyapunov overlay inside a bifurcation map; those always use the two-trajectory estimator.",
         # Atlas (advanced)
         "atlasAdaptiveRecon" => "Refine the reconnaissance sweep adaptively, adding samples where orbit closure is uncertain.",
         "atlasAdaptiveReconMaxDepth" => "Maximum recursive depth for adaptive reconnaissance refinement.",
@@ -704,14 +743,11 @@ function _workbench_analysis_option_schema()
         # Compute backend: unlike `threaded` above, this per-run Advanced override is not
         # redundant with the Settings default — Settings picks CPU vs Auto globally, while a specific
         # run can still pin an explicit detected vendor (or force CPU) regardless of that default.
-        # Offered only for analyses with a GPU-capable implementation (`bifurcation_map`, `basins` on
-        # either system kind; `lyapunov_field` on DiscreteMap only — the ContinuousODE Lyapunov field is
-        # a coupled two-trajectory computation the GPU path does not implement, so a second descriptor
-        # with the same key restricts that appliesTo entry to `systemKinds=["discrete"]` rather than
-        # offering a control that could never do anything). `options` is generated from the runtime's
-        # `available_gpu_backends()` so an explicit vendor is only ever offered when actually usable.
+        # Offered only for analyses with a GPU-capable implementation. `lyapunov_field` is split below
+        # so continuous-flow GPU is advertised only when the loaded DynamicsKit supports the variational
+        # method; the committed older pin remains discrete-only.
         Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["bifurcation_map", "basins"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
-        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["discrete"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
+        Dict("key" => "computeBackend", "label" => "Compute backend", "type" => "select", "group" => "solver", "fieldId" => "computeBackendField", "inputId" => "computeBackend", "appliesTo" => ["lyapunov_field"], "systemKinds" => _supports_lyapunov_method_config() ? ["continuous", "discrete"] : ["discrete"], "default" => _workbench_default_compute_backend(), "options" => _workbench_compute_backend_options(), "advanced" => true),
         Dict("key" => "reuseNeighborSeeds", "label" => "Reuse neighbor seeds", "type" => "bool", "group" => "continuation", "fieldId" => "reuseNeighborSeedsField", "inputId" => "reuseNeighborSeeds", "appliesTo" => ["atlas", "continuation"], "systemKinds" => ["continuous"], "default" => false),
         Dict("key" => "trimToMinimalPeriod", "label" => "Trim to minimal period", "type" => "bool", "group" => "continuation", "fieldId" => "trimToMinimalPeriodField", "inputId" => "trimToMinimalPeriod", "appliesTo" => ["continuation"], "default" => false),
         Dict("key" => "detectMapSpecialPoints", "label" => "Map special points", "type" => "bool", "group" => "continuation", "fieldId" => "detectMapSpecialPointsField", "inputId" => "detectMapSpecialPoints", "appliesTo" => ["continuation"], "default" => true, "advanced" => true),
@@ -784,6 +820,11 @@ function _workbench_analysis_option_schema()
         Dict("key" => "lyapunovPerturbation", "label" => "Perturbation", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovPerturbationField", "inputId" => "lyapunovPerturbation", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 1e-8, "advanced" => true),
         Dict("key" => "lyapunovNeutralTolerance", "label" => "Neutral tolerance", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovNeutralToleranceField", "inputId" => "lyapunovNeutralTolerance", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => 1e-3, "advanced" => true),
         Dict("key" => "lyapunovDivergenceCutoff", "label" => "Divergence cutoff", "type" => "optional_positive_number", "group" => "lyapunov", "fieldId" => "lyapunovDivergenceCutoffField", "inputId" => "lyapunovDivergenceCutoff", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "chaos_design"], "default" => nothing, "advanced" => true),
+        # Estimator method for standalone lyapunov_field on continuous systems. :auto resolves to
+        # :variational (flow-time-normalized, GPU-eligible); :two_trajectory is the legacy cheap
+        # per-return screen (CPU-only). Not exposed for DiscreteMap or bifurcation_map Lyapunov
+        # layers (those always use :two_trajectory).
+        Dict("key" => "mapLyapunovMethod", "label" => "Estimator", "type" => "select", "group" => "map", "fieldId" => "mapLyapunovMethodField", "inputId" => "mapLyapunovMethod", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["continuous"], "default" => "auto", "options" => [Dict("value" => "auto", "label" => "Accurate transverse (automatic)"), Dict("value" => "variational", "label" => "Variational transverse"), Dict("value" => "two_trajectory", "label" => "Two-trajectory screen")], "advanced" => true),
         Dict("key" => "codim2TrackingTolerance", "label" => "Tracking tolerance", "type" => "optional_positive_number", "group" => "codim2", "fieldId" => "codim2TrackingToleranceField", "inputId" => "codim2TrackingTolerance", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorSecond", "label" => "Anchor second value", "type" => "optional_number", "group" => "codim2", "fieldId" => "codim2AnchorSecondField", "inputId" => "codim2AnchorSecond", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorCandidateIndex", "label" => "Anchor candidate index", "type" => "int", "group" => "codim2", "fieldId" => "codim2AnchorCandidateIndexField", "inputId" => "codim2AnchorCandidateIndex", "appliesTo" => ["codim2_curves"], "default" => 1, "advanced" => true),
@@ -862,6 +903,9 @@ function _workbench_analysis_option_schema()
         Dict("key" => "cdDiscreteWindow", "label" => "Spectral window", "type" => "select", "group" => "chaos_design", "fieldId" => "cdDiscreteWindowField", "inputId" => "cdDiscreteWindow", "appliesTo" => ["chaos_design"], "systemKinds" => ["discrete"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None (rectangular)")]),
         Dict("key" => "cdDivergenceCutoff", "label" => "Signal divergence cutoff", "type" => "number", "group" => "chaos_design", "fieldId" => "cdDivergenceCutoffField", "inputId" => "cdDivergenceCutoff", "appliesTo" => ["chaos_design"], "default" => 1e6, "advanced" => true),
     ]
+    if !_supports_lyapunov_method_config()
+        filter!(descriptor -> get(descriptor, "key", nothing) != "mapLyapunovMethod", schema)
+    end
     return _attach_workbench_analysis_option_docs!(schema)
 end
 

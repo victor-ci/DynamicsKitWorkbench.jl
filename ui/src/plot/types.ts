@@ -6,6 +6,7 @@ import type {
   ToleranceMapPlotPayload,
   ModeAssimilationView,
 } from '../api/types'
+import type { LyapunovMethod, LyapunovNormalization } from '../schema/compute-backend'
 
 export interface PlotLayoutSpec {
   xTitle?: string
@@ -188,6 +189,7 @@ export interface ScatterPlotSpec {
 
 export interface HeatmapPlotSpec {
   kind: 'heatmap'
+  analysisType?: 'lyapunov_field'
   layout?: PlotLayoutSpec
   x?: number[]
   y?: number[]
@@ -221,6 +223,12 @@ export interface HeatmapPlotSpec {
    * provenance from the result's `computeBackend`, not the requested run-config value. Absent
    * on plot kinds without a GPU-capable implementation. */
   computeBackend?: string
+  /** Lyapunov estimator used: "variational" (flow-time-normalized, GPU-eligible) or
+   * "two_trajectory" (per-return cheap screen, CPU-only). Present on standalone lyapunov_field
+   * payloads; absent on embedded lyapunovLayer inside bifurcation_map/codim2_curves. */
+  lyapunovMethod?: LyapunovMethod
+  /** Exponent normalization: "flow_time", "per_return", "per_iteration", or "unspecified". */
+  normalization?: LyapunovNormalization
   [extra: string]: unknown
 }
 

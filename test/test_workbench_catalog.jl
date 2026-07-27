@@ -34,6 +34,9 @@ using JSON3
         server_dir = joinpath(@__DIR__, "..", "src", "server")
         workbench_source = join((read(joinpath(server_dir, f), String) for f in readdir(server_dir) if endswith(f, ".jl")), "\n")
         referenced_keys = Set(String(match.captures[1]) for match in eachmatch(r"get\(run_config, \"([^\"]+)\"", workbench_source))
+        if !DynamicsKitWorkbench._supports_lyapunov_method_config()
+            delete!(referenced_keys, "mapLyapunovMethod")
+        end
         @test referenced_keys ⊆ schema_keys
 
         @test all(haskey(item, "doc") && !isempty(strip(String(item["doc"]))) for item in schema)
@@ -54,6 +57,7 @@ using JSON3
         @test length(compute_backend_items) == 2
 
         map_basins_item = only(filter(item -> "bifurcation_map" in item["appliesTo"], compute_backend_items))
+        @test "bifurcation_map" in map_basins_item["appliesTo"]
         @test "basins" in map_basins_item["appliesTo"]
         @test !("lyapunov_field" in map_basins_item["appliesTo"])
         @test !haskey(map_basins_item, "systemKinds")
@@ -61,9 +65,11 @@ using JSON3
         @test map_basins_item["advanced"] == true
         @test map_basins_item["default"] == "cpu"
 
-        lyapunov_field_item = only(filter(item -> "lyapunov_field" in item["appliesTo"], compute_backend_items))
-        @test lyapunov_field_item["systemKinds"] == ["discrete"]
-        @test lyapunov_field_item["advanced"] == true
+        lyapunov_item = only(filter(item -> "lyapunov_field" in item["appliesTo"], compute_backend_items))
+        @test lyapunov_item["systemKinds"] == (DynamicsKitWorkbench._supports_lyapunov_method_config() ? ["continuous", "discrete"] : ["discrete"])
+        @test lyapunov_item["type"] == "select"
+        @test lyapunov_item["advanced"] == true
+        @test lyapunov_item["default"] == "cpu"
 
         # codim2_curves shares the map runner internally but never exposes the control:
         # GPU is offered only for analyses whose implementation is actually GPU-capable.
@@ -103,14 +109,15 @@ using JSON3
         @test collect(body.computeCapabilities.availableGpuBackends) == String[]
 
         # `_workbench_compute_backend_applies` mirrors the client's `optionDescriptorApplies`
-        # against these same two descriptors, server-side — the single source of truth for
-        # "which (analysis, systemKind) combinations offer GPU" on both sides of the wire.
+        # against the schema descriptors; continuous Lyapunov GPU appears only when the loaded
+        # DynamicsKit supports the variational method.
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "continuous")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("bifurcation_map", "discrete")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "continuous")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("basins", "discrete")
         @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "discrete")
-        @test !DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous")
+        @test DynamicsKitWorkbench._workbench_compute_backend_applies("lyapunov_field", "continuous") ==
+            DynamicsKitWorkbench._supports_lyapunov_method_config()
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "discrete")
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("codim2_curves", "continuous")
         @test !DynamicsKitWorkbench._workbench_compute_backend_applies("atlas", "continuous")
@@ -129,7 +136,8 @@ using JSON3
         @test ineligible["threaded"] == true   # unrelated keys pass through untouched
         continuous_lyapunov = DynamicsKitWorkbench._workbench_normalize_compute_backend(
             "lyapunov_field", "continuous", Dict{String, Any}("computeBackend" => "cuda"))
-        @test continuous_lyapunov["computeBackend"] == "cpu"
+        @test continuous_lyapunov["computeBackend"] ==
+            (DynamicsKitWorkbench._supports_lyapunov_method_config() ? "cuda" : "cpu")
         # A run config with no computeBackend key at all is returned unchanged (no key introduced).
         no_key = Dict{String, Any}("threaded" => false)
         @test !haskey(DynamicsKitWorkbench._workbench_normalize_compute_backend("atlas", "continuous", no_key), "computeBackend")

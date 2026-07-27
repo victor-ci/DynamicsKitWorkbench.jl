@@ -115,7 +115,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
         seed_settings = _map_seed_settings_from_run_config(merged_run_config)
         neighbor_tile_size_a = haskey(merged_run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
         neighbor_tile_size_b = haskey(merged_run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(merged_run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
-        map_cfg = BifurcationMapConfig(
+        map_cfg = _workbench_bifurcation_map_config(
             a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
             a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
             a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
@@ -181,7 +181,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             parsed = _as_float_vector(raw_map_initial_point, Float64[])
             isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
         end
-        field_cfg = BifurcationMapConfig(
+        field_cfg = _workbench_bifurcation_map_config(
             a_min=_as_float(get(merged_run_config, "mapAMin", 0.0), 0.0),
             a_max=_as_float(get(merged_run_config, "mapAMax", 1.0), 1.0),
             a_steps=_as_int(get(merged_run_config, "mapASteps", 30), 30),
@@ -202,6 +202,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             lyapunov_transient=haskey(merged_run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(merged_run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
             lyapunov_perturbation=_as_float(get(merged_run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
             lyapunov_neutral_tolerance=_as_float(get(merged_run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+            lyapunov_method=_workbench_lyapunov_method(merged_run_config),
             min_crossing_time=_workbench_min_crossing_time(merged_run_config)
         )
         solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
@@ -1637,7 +1638,24 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
         parsed = _as_float_vector(raw_map_initial_point, Float64[])
         isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
     end
-    cfg = BifurcationMapConfig(
+    lyapunov_method = _workbench_lyapunov_method(run_config)
+    # Explicit GPU backend + two_trajectory is unsupported by the library on ContinuousODE.
+    # Surface a clear message rather than letting the library error bubble up unlabeled.
+    if sys isa ContinuousODE && lyapunov_method === :two_trajectory
+        backend_str = _as_string(get(run_config, "computeBackend", "auto"), "auto")
+        if backend_str != "cpu" && backend_str != "auto"
+            error("The two-trajectory estimator is CPU-only for continuous systems. " *
+                  "Set Compute backend to CPU or Auto, or switch the estimator to Variational transverse.")
+        end
+    end
+    if sys isa ContinuousODE && !_supports_lyapunov_method_config()
+        backend_str = _as_string(get(run_config, "computeBackend", "auto"), "auto")
+        if backend_str != "cpu" && backend_str != "auto"
+            error("GPU acceleration for continuous Lyapunov fields requires a newer DynamicsKit release. " *
+                  "Use Compute backend CPU/Auto with the current pinned library, or run with a newer DynamicsKit checkout.")
+        end
+    end
+    cfg = _workbench_bifurcation_map_config(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
         a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
@@ -1658,6 +1676,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
         lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
         lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
         lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        lyapunov_method=lyapunov_method,
         min_crossing_time=_workbench_min_crossing_time(run_config)
     )
     _validate_direct_lyapunov_field_config(cfg)
@@ -1688,6 +1707,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
             solver=solver,
             reltol=reltol,
             abstol=abstol,
+            backend=_workbench_compute_backend(run_config),
             log=log
         )
     else
@@ -1701,10 +1721,6 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
             run_config=run_config,
             initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point)
         )
-        # ContinuousODE never reaches this branch (dispatched above); GPU acceleration for the direct
-        # Lyapunov field is DiscreteMap-only (a coupled two-trajectory computation on ContinuousODE,
-        # not the independent-cell pattern the GPU path implements), matching the schema's
-        # systemKinds=["discrete"] restriction on this analysis's `computeBackend` descriptor.
         _grid_cached_lyapunov_field(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), backend=_workbench_compute_backend(run_config), log=log)
     end
     !isnothing(log) && log("Lyapunov field complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
@@ -2095,7 +2111,7 @@ function _run_bifurcation_map_analysis(sys::DynamicalSystem,
     end
     neighbor_tile_size_a = haskey(run_config, "mapNeighborTileSizeA") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeA", nothing), "mapNeighborTileSizeA"), 0) : 0
     neighbor_tile_size_b = haskey(run_config, "mapNeighborTileSizeB") ? something(_optional_nonnegative_int(get(run_config, "mapNeighborTileSizeB", nothing), "mapNeighborTileSizeB"), 0) : 0
-    cfg = BifurcationMapConfig(
+    cfg = _workbench_bifurcation_map_config(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
         a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
@@ -3486,8 +3502,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
 
         default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
         merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
-        merged_run_config = _workbench_normalize_compute_backend(
-            analysis_type, sys isa ContinuousODE ? "continuous" : "discrete", merged_run_config)
+        system_kind_str = sys isa ContinuousODE ? "continuous" : "discrete"
+        merged_run_config = _workbench_normalize_compute_backend(analysis_type, system_kind_str, merged_run_config)
+        merged_run_config = _workbench_normalize_lyapunov_method(analysis_type, system_kind_str, merged_run_config)
         base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
         _apply_workbench_runtime_overrides!(sys, base_params, analysis_type, merged_run_config; log=log)
         log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")

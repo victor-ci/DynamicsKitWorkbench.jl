@@ -2781,6 +2781,7 @@ function _plot_payload(session::WorkbenchSession;
         )
         return Dict(
             "kind" => "heatmap",
+            "analysisType" => "lyapunov_field",
             "layout" => _plot_layout_payload(session),
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
@@ -2789,7 +2790,9 @@ function _plot_payload(session::WorkbenchSession;
             "maxPeriod" => 1,
             "zeroLabel" => "0",
             "lyapunovLayer" => layer,
-            "computeBackend" => String(result.compute_backend)
+            "computeBackend" => String(result.compute_backend),
+            "lyapunovMethod" => String(_lyapunov_field_method(result)),
+            "normalization" => String(_lyapunov_field_normalization(result))
         )
     elseif analysis_type == "codim2_curves"
         result = session.data["bifurcation_map"]

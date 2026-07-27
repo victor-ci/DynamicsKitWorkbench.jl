@@ -143,8 +143,11 @@ _workbench_solver(sys::ContinuousODE, solver_key::String, base_params::Vector{Fl
 _workbench_solver(sys::DiscreteMap, solver_key::String, base_params::Vector{Float64}) = nothing
 
 """Whether `key` names CPU or a GPU backend currently available to this process."""
+_workbench_test_compute_backend_enabled() =
+    lowercase(strip(get(ENV, "DYNAMICSKIT_WORKBENCH_ENABLE_TEST_BACKEND", ""))) in ("1", "true", "yes", "on")
+
 _workbench_known_compute_backend_key(key::AbstractString) =
-    key == "cpu" || key in String.(available_gpu_backends())
+    key == "cpu" || (_workbench_test_compute_backend_enabled() && key == "_ka_cpu_test") || key in String.(available_gpu_backends())
 
 """
 Resolve the workbench `computeBackend` run-config key ("cpu" | "auto" | a GPU vendor name, e.g.

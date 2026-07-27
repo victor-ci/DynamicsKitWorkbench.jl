@@ -8,16 +8,28 @@ import {
 import type { ComputeCapabilities } from '../../api/types'
 import type { AnalysisOptionDescriptor } from '../types'
 
-// Mirrors the real schema shape (see src/server/schema.jl and
-// schema-utils.test.ts's "duplicate-key descriptor pair" case): one unrestricted descriptor for
-// map/basins, one systemKinds=["discrete"] descriptor for the discrete-only Lyapunov field.
+// Mirrors the real schema shape (see src/server/schema.jl): map/basins are unrestricted, while
+// lyapunov_field may carry a system-kind restriction depending on the loaded DynamicsKit API.
 const COMPUTE_BACKEND_SCHEMA: AnalysisOptionDescriptor[] = [
-  { key: 'computeBackend', type: 'select', appliesTo: ['bifurcation_map', 'basins'], default: 'cpu' },
-  { key: 'computeBackend', type: 'select', appliesTo: ['lyapunov_field'], systemKinds: ['discrete'], default: 'cpu' },
+  {
+    key: 'computeBackend',
+    type: 'select',
+    appliesTo: ['bifurcation_map', 'basins'],
+    default: 'cpu',
+  },
+  {
+    key: 'computeBackend',
+    type: 'select',
+    appliesTo: ['lyapunov_field'],
+    systemKinds: ['continuous', 'discrete'],
+    default: 'cpu',
+  },
 ]
 
 const labelFor = (id: string) =>
-  ({ bifurcation_map: 'Bifurcation map', basins: 'Basins of attraction', lyapunov_field: 'Lyapunov field' })[id] ?? id
+  ({ bifurcation_map: 'Bifurcation map', basins: 'Basins of attraction', lyapunov_field: 'Lyapunov field' })[
+    id
+  ] ?? id
 
 describe('gpuEligibleAnalyses / gpuEligibleAnalysesCopy', () => {
   it('derives eligible analyses from the schema instead of a hand-written list', () => {
@@ -25,10 +37,10 @@ describe('gpuEligibleAnalyses / gpuEligibleAnalysesCopy', () => {
     expect(eligible.map((e) => e.id).sort()).toEqual(['basins', 'bifurcation_map', 'lyapunov_field'])
   })
 
-  it('carries the systemKinds restriction through for the discrete-only entry', () => {
+  it('carries the lyapunov_field system-kind restriction from the schema', () => {
     const eligible = gpuEligibleAnalyses(COMPUTE_BACKEND_SCHEMA, labelFor)
     const field = eligible.find((e) => e.id === 'lyapunov_field')
-    expect(field?.systemKinds).toEqual(['discrete'])
+    expect(field?.systemKinds).toEqual(['continuous', 'discrete'])
     const map = eligible.find((e) => e.id === 'bifurcation_map')
     expect(map?.systemKinds).toBeUndefined()
   })
@@ -39,11 +51,11 @@ describe('gpuEligibleAnalyses / gpuEligibleAnalysesCopy', () => {
     expect(eligible.some((e) => e.id === 'atlas')).toBe(false)
   })
 
-  it('renders catalog labels with a qualifier only for the systemKinds-restricted entry', () => {
+  it('renders catalog labels with a systems-only qualifier when restricted', () => {
     const copy = gpuEligibleAnalysesCopy(COMPUTE_BACKEND_SCHEMA, labelFor)
     expect(copy).toContain('Bifurcation map')
     expect(copy).toContain('Basins of attraction')
-    expect(copy).toContain('Lyapunov field (discrete systems only)')
+    expect(copy).toContain('Lyapunov field (continuous/discrete systems only)')
   })
 
   it('reflects a schema change automatically — no separate list to fall out of sync', () => {
@@ -70,7 +82,7 @@ describe('gpuAvailabilityStatus', () => {
     expect(status).toContain('CUDA')
     expect(status).toContain('Bifurcation map')
     expect(status).toContain('Basins of attraction')
-    expect(status).toContain('Lyapunov field (discrete systems only)')
+    expect(status).toContain('Lyapunov field')
   })
 
   it('never implies a speedup or claims Metal works', () => {
@@ -82,8 +94,6 @@ describe('gpuAvailabilityStatus', () => {
   })
 
   it('treats an empty vendor list as unavailable even if gpuAvailable were inconsistently true', () => {
-    // Defensive: the server should never send this combination, but the copy must not crash or
-    // claim a vendor when the list is empty.
     const status = gpuAvailabilityStatus({ availableGpuBackends: [], gpuAvailable: true }, COMPUTE_BACKEND_SCHEMA, labelFor)
     expect(status).toContain('No compatible GPU backend detected')
   })

@@ -212,13 +212,28 @@ function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
         "timestamp" => _serialize_timestamp(result.timestamp),
-        "computeBackend" => String(result.compute_backend)
+        "computeBackend" => String(result.compute_backend),
+        "lyapunovMethod" => String(_lyapunov_field_method(result)),
+        "normalization" => String(_lyapunov_field_normalization(result))
     )
 end
 
+const _VALID_LYAPUNOV_METHODS = ("variational", "two_trajectory")
+const _VALID_NORMALIZATIONS = ("flow_time", "per_return", "per_iteration", "unspecified")
+
 function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString, <:Any})
     param_names = data["paramNames"]
-    return LyapunovFieldResult(
+    # Backward compatibility: older results may lack lyapunovMethod/normalization; default to
+    # two_trajectory/unspecified so they are not guessed as the newer variational path.
+    raw_method = _as_string(get(data, "lyapunovMethod", "two_trajectory"), "two_trajectory")
+    raw_method in _VALID_LYAPUNOV_METHODS || error(
+        "Unknown serialized Lyapunov method $(repr(raw_method)); expected one of $(_VALID_LYAPUNOV_METHODS).")
+    lyapunov_method = Symbol(raw_method)
+    raw_norm = _as_string(get(data, "normalization", "unspecified"), "unspecified")
+    raw_norm in _VALID_NORMALIZATIONS || error(
+        "Unknown serialized Lyapunov normalization $(repr(raw_norm)); expected one of $(_VALID_NORMALIZATIONS).")
+    normalization = Symbol(raw_norm)
+    return _workbench_lyapunov_field_result(
         Float64[_as_float(v) for v in data["aGrid"]],
         Float64[_as_float(v) for v in data["bGrid"]],
         _matrix_from_rows(data["exponents"], Float64),
@@ -229,7 +244,9 @@ function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString,
         _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
         _deserialize_timestamp(data["timestamp"]);
-        compute_backend=_workbench_deserialize_compute_backend(data)
+        compute_backend=_workbench_deserialize_compute_backend(data),
+        lyapunov_method=lyapunov_method,
+        normalization=normalization
     )
 end
 

@@ -2129,8 +2129,8 @@ with_temp_workbench_dirs() do _paths
         @test DynamicsKitWorkbench._workbench_result_key(codim2_key_args("auto")...) ==
               DynamicsKitWorkbench._workbench_result_key(codim2_key_args("cpu")...)
 
-        # Same guarantee for the ContinuousODE lyapunov_field branch above: it never offers
-        # `computeBackend` either, so its cache key must not depend on the leftover value.
+        # For ContinuousODE lyapunov_field: computeBackend is now eligible so a CUDA run produces
+        # a different cache key from a CPU run — intentional, they produce different outputs.
         continuous_lyapunov_key_args(backend) = (
             "lyapunov_field", "vilnius", Dict{String, Any}(), Dict{String, Any}(), [1.0, 1.0],
             DynamicsKitWorkbench._workbench_normalize_compute_backend(
@@ -2138,7 +2138,9 @@ with_temp_workbench_dirs() do _paths
                 Dict{String, Any}(continuous_lyapunov_payload["runConfig"]..., "computeBackend" => backend),
             ),
         )
-        @test DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cuda")...) ==
+        @test DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cpu")...) ==
+              DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cpu")...)
+        @test DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cuda")...) !=
               DynamicsKitWorkbench._workbench_result_key(continuous_lyapunov_key_args("cpu")...)
     end
 
