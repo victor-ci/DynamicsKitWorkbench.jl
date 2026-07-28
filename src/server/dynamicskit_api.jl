@@ -142,6 +142,11 @@ const _assimilate_mode_sequence = assimilate_mode_sequence
 const _mode_assimilation_summary = mode_assimilation_summary
 const _serialize_mode_sequence_alignment = serialize_mode_sequence_alignment
 const _deserialize_mode_sequence_alignment = deserialize_mode_sequence_alignment
+const _hardware_acceptance_config = HardwareAcceptanceConfig
+const _hardware_acceptance_test = hardware_acceptance_test
+const _hardware_acceptance_summary = hardware_acceptance_summary
+const _serialize_hardware_acceptance_result = serialize_hardware_acceptance_result
+const _deserialize_hardware_acceptance_result = deserialize_hardware_acceptance_result
 
 # Codim-2 organising points: test-function pass over Codim2ContinuationResult loci from
 # engine=:defining_system to locate cusp, generalized-flip, fold-flip, 1:1/1:2 resonance, and

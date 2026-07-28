@@ -192,6 +192,38 @@ export interface ModeAssimilationSummary {
   transitionF1: number | null
 }
 
+export interface HardwareAcceptanceMismatchView {
+  observationIndex: number
+  measuredParameter: number
+  alignedParameter: number
+  measuredMode: string
+  predictedMode: string | null
+  observationStatus: ModeObservationStatus
+  requiredShift: number | null
+  margin: number | null
+  marginAxis: string | null
+  toleranceProbability: number | null
+  marginStatus: string
+  message: string
+}
+
+export interface HardwareAcceptanceView {
+  verdict: 'accepted' | 'rejected' | 'inconclusive' | 'refused' | string
+  certificateKind: string
+  certificateVerdict: string
+  acceptedCertificateVerdicts: string[]
+  score: number | null
+  summary: {
+    mismatchCount: number
+    outsideMarginCount: number
+    insideMarginCount: number
+    unresolvedMarginCount: number
+  }
+  mismatches: HardwareAcceptanceMismatchView[]
+  certificateItems: CertificateItem[]
+  timestamp: string
+}
+
 export interface ModeAssimilationView {
   kind: 'modeAlignment'
   layout?: { title?: string; xTitle?: string; yTitle?: string }
@@ -219,6 +251,7 @@ export interface ModeAssimilationView {
   summary: ModeAssimilationSummary
   transitionComparisons: ModeTransitionComparisonPayload[]
   unexpectedTransitions: ModeTransitionPayload[]
+  acceptance?: HardwareAcceptanceView | null
   config: {
     experimentalScale: number
     experimentalOffset: number
@@ -239,6 +272,15 @@ export interface ModeAssimilationRequest {
   experimentalOffset?: number
   transitionTolerance?: number
   modeAliases?: Record<string, string>
+  hardwareAcceptance?: {
+    enabled?: boolean
+    certificateSessionId?: string
+    edgePolicy?: 'ignore' | 'censored' | 'boundary'
+    minOverallScore?: number
+    minTransitionF1?: number | null
+    marginSlack?: number
+    acceptedCertificateVerdicts?: string[]
+  }
 }
 
 export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }

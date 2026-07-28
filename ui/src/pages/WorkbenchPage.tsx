@@ -46,6 +46,7 @@ import {
   type InspectTab,
 } from '../schema/inspect-tabs'
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
+import { getRun } from '../api/client'
 import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
 import { RegionCertificateSurface } from '../components/RegionCertificateSurface'
@@ -166,6 +167,9 @@ export function WorkbenchPage() {
   const showRegimeMargins = isBifurcationMapSession && regimeActiveKey != null
 
   const [modeModalOpen, setModeModalOpen] = useState(false)
+  const [modeModalSession, setModeModalSession] = useState<SessionPayload | null>(null)
+  const [modeCertificateSessionId, setModeCertificateSessionId] = useState<string | null>(null)
+  const [modeAcceptBusy, setModeAcceptBusy] = useState(false)
   const [modeView, setModeView] = useState<ModeAssimilationView | null>(null)
   const [showModeComparison, setShowModeComparison] = useState(false)
 
@@ -174,17 +178,39 @@ export function WorkbenchPage() {
     setModeView(restored)
     setShowModeComparison(restored != null)
     setModeModalOpen(false)
+    setModeModalSession(null)
+    setModeCertificateSessionId(null)
   }, [session?.id])
 
   const modeSyntheticSession = useMemo<typeof session>(() => {
-    if (!session || !isBifurcationMapSession || !modeView) return null
+    const base = modeModalSession ?? session
+    if (!base || !modeView) return null
     return {
-      ...session,
-      id: `${session.id}:mode-assimilation`,
+      ...base,
+      id: `${base.id}:mode-assimilation`,
       plot: modeView,
       uiState: {},
     }
-  }, [session, isBifurcationMapSession, modeView])
+  }, [session, modeModalSession, modeView])
+
+  const openHardwareAcceptance = useCallback(async () => {
+    if (!session || session.analysisType !== 'robust_chaos_region' || !derivedProv?.sourceSessionId) return
+    setModeAcceptBusy(true)
+    try {
+      const data = await getRun(derivedProv.sourceSessionId)
+      if (data.session.analysisType !== 'bifurcation_map') {
+        toast('Hardware acceptance needs the source bifurcation map session', 'warn')
+        return
+      }
+      setModeModalSession(data.session)
+      setModeCertificateSessionId(session.id)
+      setModeModalOpen(true)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'warn')
+    } finally {
+      setModeAcceptBusy(false)
+    }
+  }, [derivedProv?.sourceSessionId, session, toast])
 
   useEffect(() => {
     if (!showModeComparison || !exportOpen) return
@@ -673,19 +699,29 @@ export function WorkbenchPage() {
               ⇄ Compare measured modes
             </button>
           )}
-          {isBifurcationMapSession && showModeComparison && (
+          {session?.analysisType === 'robust_chaos_region' && derivedProv?.sourceSessionId && !showModeComparison && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle' || modeAcceptBusy}
+              title="Upload measured modes and check them against this certificate and the source map margins"
+              onClick={() => void openHardwareAcceptance()}
+            >
+              ⇄ Accept hardware route
+            </button>
+          )}
+          {showModeComparison && (isBifurcationMapSession || modeCertificateSessionId) && (
             <>
               <button
                 className="ctx-chip"
                 onClick={() => setShowModeComparison(false)}
-                title="Return to the operating map"
+                title={modeCertificateSessionId ? 'Return to the certificate' : 'Return to the operating map'}
               >
-                ◂ Operating map
+                ◂ {modeCertificateSessionId ? 'Certificate' : 'Operating map'}
               </button>
               <button
                 className="ctx-chip"
                 onClick={() => setModeModalOpen(true)}
-                title="Replace or adjust the measured mode comparison"
+                title={modeCertificateSessionId ? 'Replace or adjust the hardware acceptance route' : 'Replace or adjust the measured mode comparison'}
               >
                 Update comparison
               </button>
@@ -773,7 +809,9 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            regionCertPlot != null ? (
+            showModeComparison && modeSyntheticSession ? (
+              <PlotSurface session={modeSyntheticSession} onMeta={onPlotMeta} />
+            ) : regionCertPlot != null ? (
               <RegionCertificateSurface result={regionCertPlot.result} />
             ) : chaosDesignPlot != null ? (
               <ChaosDesignSurface payload={chaosDesignPlot} />
@@ -814,8 +852,6 @@ export function WorkbenchPage() {
                   )}
                 </div>
               )
-            ) : showModeComparison && modeSyntheticSession ? (
-              <PlotSurface session={modeSyntheticSession} onMeta={onPlotMeta} />
             ) : showRegimeMargins ? (
               regimeSyntheticSession ? (
                 <PlotSurface session={regimeSyntheticSession} onMeta={onPlotMeta} />
@@ -928,11 +964,18 @@ export function WorkbenchPage() {
       </SidePanel>
       <ModeAssimilationModal
         open={modeModalOpen}
-        session={isBifurcationMapSession ? session : null}
+        session={modeModalSession ?? (isBifurcationMapSession ? session : null)}
+        certificateSessionId={modeCertificateSessionId}
         onClose={() => setModeModalOpen(false)}
         onComplete={(view) => {
           const activeSession = useRunStore.getState().session
-          if (activeSession && session && activeSession.id === session.id) {
+          const sourceSession = modeModalSession ?? session
+          if (activeSession && sourceSession && activeSession.id === sourceSession.id) {
+            useRunStore.getState().setSession({
+              ...activeSession,
+              modeAssimilationView: view,
+            })
+          } else if (activeSession && modeCertificateSessionId && activeSession.id === modeCertificateSessionId) {
             useRunStore.getState().setSession({
               ...activeSession,
               modeAssimilationView: view,

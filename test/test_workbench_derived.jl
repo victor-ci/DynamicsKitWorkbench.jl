@@ -230,6 +230,131 @@ _henon_map_payload(; run_config=Dict{String, Any}()) = Dict{String, Any}(
             end
         end
 
+        @testset "Measured mode route can attach hardware acceptance" begin
+            with_temp_workbench_dirs() do paths
+                sys = henon_map()
+                a_grid = collect(0.0:0.1:1.0)
+                b_grid = [0.2, 0.3]
+                periodicity = fill(1, length(a_grid), length(b_grid))
+                periodicity[6:end, :] .= 2
+                map_result = BifurcationMapResult(
+                    a_grid,
+                    b_grid,
+                    periodicity,
+                    4,
+                    "Constructed acceptance map",
+                    (:a, :b),
+                    M.Dates.now(),
+                )
+                map_session = M.WorkbenchSession(
+                    string(M.uuid4()),
+                    "bifurcation_map",
+                    "henon",
+                    "Hénon map",
+                    sys,
+                    Dict{String, Any}(),
+                    Dict{String, Any}(),
+                    [1.0, 0.3],
+                    Dict{String, Any}(),
+                    Dict{String, Any}(
+                        "bifurcation_map" => map_result,
+                        "diagnostics" => Dict{String, Any}(),
+                    ),
+                    M.WorkbenchSnapshot[],
+                    nothing,
+                    nothing,
+                    nothing,
+                    0.0,
+                    0.0,
+                    nothing,
+                    nothing,
+                    nothing,
+                    false,
+                    Dict{String, Any}(),
+                )
+                certificate = RobustChaosRegionResult(
+                    [RobustChaosRegion(
+                        1, :certified, 0.9,
+                        0.0, 1.0, 0.2, 0.3,
+                        0.1, length(a_grid) * length(b_grid), 0, 0,
+                        :pass, 1.0, 1.0, 0.1, 9, 9, 9,
+                        :pass, 1, 1, 1.0, 0,
+                        :pass, 1, 1.0, 1.0, 9, 9, 9,
+                        0.1, false,
+                        String[],
+                        Dict{String, Any}[Dict("layer" => "overall", "verdict" => "certified")],
+                    )],
+                    "Constructed acceptance map",
+                    (:a, :b),
+                    1, 0, 1, 1, false, 0, 0, 0,
+                    :two_trajectory,
+                    :per_iteration,
+                    :ignore,
+                    M.Dates.now(),
+                    Dict{String, Any}[Dict("layer" => "overall", "region_count" => 1)],
+                )
+                cert_session = M.WorkbenchSession(
+                    string(M.uuid4()),
+                    "robust_chaos_region",
+                    "henon",
+                    "Hénon map",
+                    sys,
+                    Dict{String, Any}(),
+                    Dict{String, Any}(),
+                    [1.0, 0.3],
+                    Dict{String, Any}(),
+                    Dict{String, Any}(
+                        "robust_chaos_region_result" => certificate,
+                        "diagnostics" => Dict{String, Any}(),
+                    ),
+                    M.WorkbenchSnapshot[],
+                    nothing,
+                    nothing,
+                    nothing,
+                    0.0,
+                    0.0,
+                    nothing,
+                    nothing,
+                    nothing,
+                    false,
+                    Dict{String, Any}(),
+                )
+                _register_session!(cert_session)
+
+                view = M._mode_assimilation_route_payload(map_session, Dict{String, Any}(
+                    "csv" => "parameter,mode\n0.10,P1\n0.80,P1\n",
+                    "varyingParameter" => "a",
+                    "fixedValue" => 0.2,
+                    "source" => "Bench capture",
+                    "hardwareAcceptance" => Dict{String, Any}(
+                        "enabled" => true,
+                        "certificateSessionId" => cert_session.id,
+                        "edgePolicy" => "ignore",
+                    ),
+                ))
+                @test view["acceptance"]["verdict"] == "rejected"
+                @test view["acceptance"]["summary"]["mismatchCount"] == 1
+                @test view["acceptance"]["mismatches"][1]["marginStatus"] == "outside_margin"
+                @test map_session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+                @test cert_session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+                @test cert_session.data["mode_assimilation"] isa ModeSequenceAlignment
+
+                map_file = joinpath(paths.results, "map-with-acceptance.jld2")
+                M._save_workbench_session(map_session, map_file)
+                restored_map = M._load_workbench_session(map_file)
+                @test restored_map.data["hardware_acceptance"] isa HardwareAcceptanceResult
+                @test M._session_payload(restored_map)["modeAssimilationView"]["acceptance"]["verdict"] ==
+                    "rejected"
+
+                cert_file = joinpath(paths.results, "certificate-with-acceptance.jld2")
+                M._save_workbench_session(cert_session, cert_file)
+                restored_cert = M._load_workbench_session(cert_file)
+                @test restored_cert.data["hardware_acceptance"] isa HardwareAcceptanceResult
+                @test M._session_payload(restored_cert)["modeAssimilationView"]["acceptance"]["verdict"] ==
+                    "rejected"
+            end
+        end
+
         @testset "Measured mode route validation is explicit" begin
             with_temp_workbench_dirs() do _
                 map_session = M._run_workbench_analysis(_henon_map_payload(;

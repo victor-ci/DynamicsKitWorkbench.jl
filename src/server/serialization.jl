@@ -506,6 +506,11 @@ function _serialize_session_data(session::WorkbenchSession)
             d["mode_assimilation"] =
                 _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
         end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
+        end
         return d
     elseif session.analysis_type == "branch_reachability"
         return Dict(
@@ -532,21 +537,43 @@ function _serialize_session_data(session::WorkbenchSession)
             "Robust-chaos session is missing its atlas snapshot.")
         cont_config isa ContinuationConfig || error(
             "Robust-chaos session is missing its continuation config.")
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert),
             "robust_chaos_evidence" => _serialize_robust_chaos_evidence(evidence),
             "robust_chaos_atlas_snapshot" => _serialize_snapshot(atlas_snapshot),
             "robust_chaos_cont_config" => _serialize_continuation_config(cont_config),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
+        end
+        return d
     elseif session.analysis_type == "robust_chaos_region"
         result = get(session.data, "robust_chaos_region_result", nothing)
         _is_robust_chaos_region_result(result) || error(
             "Robust-chaos region session is missing its result.")
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_region_result" => _serialize_robust_chaos_region_result(result),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
+        end
+        return d
     elseif session.analysis_type == "chaos_design"
         result = get(session.data, "chaos_design_result", nothing)
         result isa ChaosDesignResult || error(
@@ -696,6 +723,10 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
                 _jsonish_dict(data["mode_assimilation"]))
         end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
         return d
     elseif analysis_type == "branch_reachability"
         return Dict(
@@ -712,7 +743,7 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
     elseif analysis_type == "robust_chaos"
         evidence = _deserialize_robust_chaos_evidence(
             _jsonish_dict(data["robust_chaos_evidence"]))
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_certificate" => evidence.certificate,
             "robust_chaos_evidence" => evidence,
             "robust_chaos_atlas_snapshot" => _deserialize_snapshot(
@@ -721,12 +752,30 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
                 _jsonish_dict(data["robust_chaos_cont_config"])),
             "diagnostics" => _jsonish_dict(data["diagnostics"]),
         )
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
+        end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
+        return d
     elseif analysis_type == "robust_chaos_region"
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_region_result" => _deserialize_robust_chaos_region_result(
                 _jsonish_dict(data["robust_chaos_region_result"])),
             "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
         )
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
+        end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
+        return d
     elseif analysis_type == "chaos_design"
         return Dict{String, Any}(
             "chaos_design_result" => _deserialize_chaos_design_result(

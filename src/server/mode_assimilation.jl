@@ -1,4 +1,26 @@
 const _MODE_SEQUENCE_CSV_MAX_BYTES = 1_000_000
+const _MODE_ACCEPTANCE_EDGE_POLICIES = Dict(
+    "ignore" => :ignore,
+    "censored" => :censored,
+    "boundary" => :boundary,
+)
+const _MODE_ACCEPTANCE_CERT_VERDICTS = Dict(
+    "certified" => :certified,
+    "fragile" => :fragile,
+    "inconclusive" => :inconclusive,
+    "pass" => :pass,
+    "fail" => :fail,
+)
+
+function _mode_acceptance_symbol(value, mapping::AbstractDict{String, Symbol},
+                                 label::AbstractString, default::AbstractString)
+    key = _as_string(value, default)
+    symbol = get(mapping, key, nothing)
+    isnothing(symbol) && throw(ArgumentError(
+        "Hardware acceptance $label must be one of " *
+        "$(join(sort(collect(keys(mapping))), ", ")); got $(repr(key))."))
+    return symbol
+end
 
 function _mode_transition_view(transition)
     return Dict{String, Any}(
@@ -11,7 +33,8 @@ function _mode_transition_view(transition)
 end
 
 function _mode_assimilation_view_payload(session::WorkbenchSession,
-                                         alignment::ModeSequenceAlignment)
+                                         alignment::ModeSequenceAlignment,
+                                         acceptance::Union{Nothing, HardwareAcceptanceResult}=nothing)
     summary = _mode_assimilation_summary(alignment)
     predicted = alignment.predicted
     theory = predicted.sequence
@@ -77,7 +100,118 @@ function _mode_assimilation_view_payload(session::WorkbenchSession,
             "experimentalOffset" => alignment.config.experimental_offset,
             "transitionTolerance" => alignment.config.transition_tolerance,
         ),
+        "acceptance" => isnothing(acceptance) ? nothing :
+            _hardware_acceptance_view_payload(acceptance),
     )
+end
+
+function _hardware_acceptance_mismatch_payload(mismatch::HardwareAcceptanceMismatch)
+    return Dict{String, Any}(
+        "observationIndex" => mismatch.observation_index,
+        "measuredParameter" => mismatch.measured_parameter,
+        "alignedParameter" => mismatch.aligned_parameter,
+        "measuredMode" => mismatch.measured_mode,
+        "predictedMode" => mismatch.predicted_mode,
+        "observationStatus" => String(mismatch.observation_status),
+        "requiredShift" => mismatch.required_shift,
+        "margin" => mismatch.margin,
+        "marginAxis" => isnothing(mismatch.margin_axis) ? nothing : String(mismatch.margin_axis),
+        "toleranceProbability" => mismatch.tolerance_probability,
+        "marginStatus" => String(mismatch.margin_status),
+        "message" => mismatch.message,
+    )
+end
+
+function _hardware_acceptance_view_payload(result::HardwareAcceptanceResult)
+    summary = _hardware_acceptance_summary(result)
+    return Dict{String, Any}(
+        "verdict" => String(result.verdict),
+        "certificateKind" => String(result.certificate_kind),
+        "certificateVerdict" => String(result.certificate_verdict),
+        "acceptedCertificateVerdicts" => String.(result.accepted_certificate_verdicts),
+        "score" => result.score,
+        "summary" => Dict(
+            "mismatchCount" => summary.mismatch_count,
+            "outsideMarginCount" => summary.outside_margin_count,
+            "insideMarginCount" => summary.inside_margin_count,
+            "unresolvedMarginCount" => summary.unresolved_margin_count,
+        ),
+        "mismatches" => _hardware_acceptance_mismatch_payload.(result.mismatches),
+        "certificateItems" => _plain(result.certificate_items),
+        "timestamp" => string(result.timestamp),
+    )
+end
+
+function _mode_acceptance_certificate(certificate_session_id::AbstractString)
+    isempty(certificate_session_id) && return nothing
+    cert_session = lock(_WORKBENCH_LOCK) do
+        get(_WORKBENCH_SESSIONS, String(certificate_session_id), nothing)
+    end
+    isnothing(cert_session) && throw(ArgumentError(
+        "Hardware acceptance certificate session '$certificate_session_id' is not loaded."))
+    if cert_session.analysis_type == "robust_chaos_region"
+        result = get(cert_session.data, "robust_chaos_region_result", nothing)
+        _is_robust_chaos_region_result(result) || throw(ArgumentError(
+            "Certificate session '$certificate_session_id' does not hold a robust-chaos region result."))
+        return (session=cert_session, certificate=result)
+    elseif cert_session.analysis_type == "robust_chaos"
+        certificate = get(cert_session.data, "robust_chaos_certificate", nothing)
+        certificate isa RobustChaosCertificate || throw(ArgumentError(
+            "Certificate session '$certificate_session_id' does not hold a robust-chaos certificate."))
+        return (session=cert_session, certificate=certificate)
+    end
+    throw(ArgumentError(
+        "Hardware acceptance requires a robust-chaos certificate session; got '$(cert_session.analysis_type)'."))
+end
+
+function _mode_hardware_acceptance(session::WorkbenchSession,
+                                   map_result::BifurcationMapResult,
+                                   alignment::ModeSequenceAlignment,
+                                   payload::AbstractDict)
+    request = _jsonish_dict(get(payload, "hardwareAcceptance", Dict{String, Any}()))
+    isempty(request) && return nothing
+    enabled = _as_bool(get(request, "enabled", true), true)
+    enabled || return nothing
+    certificate_session_id = _as_string(get(request, "certificateSessionId", ""), "")
+    certificate_ctx = _mode_acceptance_certificate(certificate_session_id)
+    isnothing(certificate_ctx) && return nothing
+    edge_policy = _mode_acceptance_symbol(
+        get(request, "edgePolicy", "ignore"),
+        _MODE_ACCEPTANCE_EDGE_POLICIES,
+        "edgePolicy",
+        "ignore",
+    )
+    boundary = _regime_boundary_distances(
+        map_result;
+        config=RegimeBoundaryConfig(edge_policy=edge_policy),
+    )
+    accepted_raw = get(request, "acceptedCertificateVerdicts", ["certified"])
+    accepted = accepted_raw isa AbstractVector ?
+        Symbol[
+            _mode_acceptance_symbol(
+                value,
+                _MODE_ACCEPTANCE_CERT_VERDICTS,
+                "acceptedCertificateVerdicts entry",
+                "certified",
+            )
+            for value in accepted_raw
+        ] :
+        [:certified]
+    config = _hardware_acceptance_config(
+        axis_calibration=:provided,
+        min_overall_score=_as_float(get(request, "minOverallScore", 0.0), 0.0),
+        min_transition_f1=haskey(request, "minTransitionF1") && !isnothing(get(request, "minTransitionF1", nothing)) ?
+            _as_float(get(request, "minTransitionF1", 0.0), 0.0) : nothing,
+        accepted_certificate_verdicts=accepted,
+        margin_slack=_as_float(get(request, "marginSlack", 0.0), 0.0),
+    )
+    result = _hardware_acceptance_test(
+        alignment,
+        certificate_ctx.certificate;
+        boundary,
+        config,
+    )
+    return (result=result, certificate_session=certificate_ctx.session)
 end
 
 function _mode_assimilation_route_payload(session::WorkbenchSession,
@@ -136,8 +270,18 @@ function _mode_assimilation_route_payload(session::WorkbenchSession,
         source="Computed map",
     )
     alignment = _assimilate_mode_sequence(measured, cross_section; config)
+    acceptance_ctx = _mode_hardware_acceptance(session, map_result, alignment, payload)
+    acceptance = isnothing(acceptance_ctx) ? nothing : acceptance_ctx.result
     lock(_WORKBENCH_LOCK) do
         session.data["mode_assimilation"] = alignment
+        if isnothing(acceptance)
+            pop!(session.data, "hardware_acceptance", nothing)
+        else
+            session.data["hardware_acceptance"] = acceptance
+            certificate_session = acceptance_ctx.certificate_session
+            certificate_session.data["mode_assimilation"] = alignment
+            certificate_session.data["hardware_acceptance"] = acceptance
+        end
     end
-    return _mode_assimilation_view_payload(session, alignment)
+    return _mode_assimilation_view_payload(session, alignment, acceptance)
 end

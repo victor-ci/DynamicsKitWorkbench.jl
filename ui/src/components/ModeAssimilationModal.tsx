@@ -44,6 +44,7 @@ export function modeSourceLabelFromFilename(name: string): string {
 interface ModeAssimilationModalProps {
   open: boolean
   session: SessionPayload | null
+  certificateSessionId?: string | null
   onClose: () => void
   onComplete: (view: ModeAssimilationView) => void
 }
@@ -51,6 +52,7 @@ interface ModeAssimilationModalProps {
 export function ModeAssimilationModal({
   open,
   session,
+  certificateSessionId = null,
   onClose,
   onComplete,
 }: ModeAssimilationModalProps) {
@@ -149,6 +151,13 @@ export function ModeAssimilationModal({
         experimentalOffset: numeric.experimentalOffset,
         transitionTolerance: numeric.transitionTolerance,
       }
+      if (certificateSessionId) {
+        request.hardwareAcceptance = {
+          enabled: true,
+          certificateSessionId,
+          edgePolicy: 'ignore',
+        }
+      }
       const response = await postModeAssimilation(session.id, request)
       if (!requestGate.current.isCurrent(ticket, activeSessionId.current)) return
       setBusy(false)
@@ -178,6 +187,12 @@ export function ModeAssimilationModal({
             <span className="mono">mode</span> columns. Optional positive weights adjust the
             observation score.
           </p>
+          {certificateSessionId && (
+            <p className="mode-help">
+              The comparison will also run a hardware acceptance check against the active certificate
+              and the source map&apos;s boundary margins.
+            </p>
+          )}
           <button
             type="button"
             className="drop-zone"
