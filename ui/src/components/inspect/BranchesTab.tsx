@@ -26,7 +26,7 @@ import {
   type ConnectionTestStatusRow,
 } from '../../plot/homoclinic-events'
 import { continuationFailureSummary } from '../../schema/continuation-view'
-import type { HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, ScatterPlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
+import type { BorderScenarioPredictionSpec, HeatmapPlotSpec, OverlayPlotSpec, PlotSpec, ScatterPlotSpec, SnapshotPlotSpec, SpecialPointSpec } from '../../plot/types'
 import type { BranchLike } from '../../plot/branch-visibility-utils'
 import { DocDot } from '../configure/OptionField'
 
@@ -66,6 +66,8 @@ interface BorderCollisionRow {
   statusLabel: string
   ok: boolean
   companion: boolean
+  predictionLabel: string
+  predictionSummary: string
   summary: string
 }
 
@@ -133,6 +135,7 @@ function borderCollisionRows(
       const param = Number(point.param)
       if (!Number.isFinite(param)) return null
       const bcb = borderCollisionPresentation(point)
+      const prediction = borderScenarioPredictionPresentation(point.scenarioPrediction)
       const event = typeof point.event === 'string' && point.event ? point.event : 'border'
       return {
         id: `${layer}:${point.branchId ?? ''}:bcb:${point.pointIndex ?? ''}:${point.guardComponent ?? ''}:${point.collidingPhase ?? ''}:${pointIndex}`,
@@ -146,10 +149,58 @@ function borderCollisionRows(
         statusLabel: bcb.statusLabel,
         ok: bcb.ok,
         companion: bcb.companion,
-        summary: bcb.summary,
+        predictionLabel: prediction.label,
+        predictionSummary: prediction.summary,
+        summary: [bcb.summary, prediction.summary].filter(Boolean).join(' · '),
       }
     })
     .filter((row): row is BorderCollisionRow => row !== null)
+}
+
+function humanLabel(value: unknown): string {
+  return String(value ?? '')
+    .replace(/^:+/, '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (match) => match.toUpperCase())
+}
+
+function borderScenarioPredictionPresentation(prediction: BorderScenarioPredictionSpec | null | undefined): {
+  label: string
+  summary: string
+} {
+  if (!prediction || typeof prediction !== 'object') return { label: '—', summary: '' }
+  const model = String(prediction.model ?? '')
+  const status = String(prediction.status ?? '')
+  const verdict = String(prediction.robustChaosVerdict ?? '')
+  const cascade = String(prediction.predictedCascade ?? '')
+  const inference = typeof prediction.inference === 'string' ? prediction.inference : ''
+  if (status === 'refused') {
+    return { label: 'Refused', summary: inference || 'Prediction refused by the library.' }
+  }
+  if (model === 'bcnf_2d') {
+    const label =
+      verdict === 'glendinning_fixed_point_candidate'
+        ? 'BCNF chaos candidate'
+        : verdict === 'byg_trapping_candidate'
+          ? 'BCNF trapping candidate'
+          : verdict === 'inside_bcnf_rc_wedge'
+            ? 'BCNF wedge only'
+            : 'No BCNF chaos'
+    return { label, summary: inference || humanLabel(verdict) }
+  }
+  if (model === 'scalar_pwl' || cascade === 'period_adding_order') {
+    const rungs = Array.isArray(prediction.periodAddingRungs)
+      ? prediction.periodAddingRungs
+          .map((rung) => `${String(rung.word ?? '') || '?'}(P${Number(rung.period) || 0})`)
+          .slice(0, 5)
+          .join(' → ')
+      : ''
+    return {
+      label: 'Farey order',
+      summary: [rungs ? `${rungs}.` : '', inference].filter(Boolean).join(' '),
+    }
+  }
+  return { label: humanLabel(cascade || verdict || status) || '—', summary: inference }
 }
 
 const eyePath = (
@@ -775,6 +826,7 @@ export function BranchesTab({
                   <th>P</th>
                   <th>Parameter</th>
                   <th>Scenario / status</th>
+                  <th>Prediction</th>
                 </tr>
               </thead>
               <tbody>
@@ -803,6 +855,7 @@ export function BranchesTab({
                         {point.statusLabel}
                       </span>
                     </td>
+                    <td title={point.predictionSummary || undefined}>{point.predictionLabel}</td>
                   </tr>
                 ))}
               </tbody>

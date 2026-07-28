@@ -40,6 +40,8 @@ const _serialize_map_normal_form = serialize_map_normal_form
 const _border_collision_points = border_collision_points
 const _serialize_border_collision_point = serialize_border_collision_point
 const _deserialize_border_collision_point = deserialize_border_collision_point
+const _border_scenario_predict = border_scenario_predict
+const _serialize_border_scenario_prediction = serialize_border_scenario_prediction
 
 # Result & diagnostics accessors
 const _branch_points = branch_points

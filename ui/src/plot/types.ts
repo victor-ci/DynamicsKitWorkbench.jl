@@ -70,6 +70,24 @@ export interface BorderCollisionClassificationSpec {
   [extra: string]: unknown
 }
 
+export interface BorderScenarioPredictionSpec {
+  status?: string
+  model?: string
+  predictedCascade?: string
+  robustChaosVerdict?: string
+  inference?: string
+  convention?: string
+  bcnfParameters?: Record<string, number>
+  robustChaosConditions?: Record<string, unknown>
+  periodAddingRungs?: Array<{
+    word?: string
+    period?: number
+    rotationNumerator?: number
+  }>
+  warnings?: string[]
+  [extra: string]: unknown
+}
+
 export interface SpecialPointSpec {
   type?: string
   param?: number
@@ -89,6 +107,7 @@ export interface SpecialPointSpec {
   status?: string
   parameterLocated?: boolean
   classification?: BorderCollisionClassificationSpec | null
+  scenarioPrediction?: BorderScenarioPredictionSpec | null
   [extra: string]: unknown
 }
 

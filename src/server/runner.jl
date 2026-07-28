@@ -856,7 +856,15 @@ function _continuation_border_collision_points(sys::DynamicalSystem,
             points = _border_collision_points(sys, entry.branch, base_params;
                 linked_param_indices=cont_config.linked_param_indices)
             for pt in points
-                push!(located, _serialize_border_collision_point(pt))
+                data = _serialize_border_collision_point(pt)
+                try
+                    data["scenarioPrediction"] = _serialize_border_scenario_prediction(
+                        _border_scenario_predict(pt))
+                catch err
+                    err isa InterruptException && rethrow()
+                    !isnothing(log) && log("WARNING: border-scenario prediction failed for branch $(entry.id): $(sprint(showerror, err))")
+                end
+                push!(located, data)
             end
         catch err
             err isa InterruptException && rethrow()

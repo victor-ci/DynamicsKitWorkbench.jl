@@ -1741,6 +1741,49 @@ function _border_collision_classification_view(classification)
     return view
 end
 
+_border_prediction_plain(value::Nothing) = nothing
+_border_prediction_plain(value::Bool) = value
+_border_prediction_plain(value::Real) = isfinite(Float64(value)) ? Float64(value) : nothing
+_border_prediction_plain(value::AbstractString) = String(value)
+_border_prediction_plain(value::Symbol) = String(value)
+_border_prediction_plain(value::AbstractDict) =
+    Dict{String, Any}(_as_string(k, "") => _border_prediction_plain(v) for (k, v) in value)
+_border_prediction_plain(value::AbstractVector) = [_border_prediction_plain(v) for v in value]
+_border_prediction_plain(value) = _as_string(value, "")
+
+function _border_scenario_prediction_view(prediction)
+    prediction isa AbstractDict || return nothing
+    view = Dict{String, Any}(
+        "status" => _as_string(get(prediction, "status", "refused"), "refused"),
+        "model" => _as_string(get(prediction, "model", "unsupported"), "unsupported"),
+        "predictedCascade" => _as_string(get(prediction, "predictedCascade", "undetermined"), "undetermined"),
+        "robustChaosVerdict" => _as_string(get(prediction, "robustChaosVerdict", "not_applicable"), "not_applicable"),
+        "inference" => _as_string(get(prediction, "inference", ""), ""),
+        "convention" => _as_string(get(prediction, "convention", ""), ""),
+    )
+    params = get(prediction, "bcnfParameters", nothing)
+    params isa AbstractDict && (view["bcnfParameters"] = Dict{String, Any}(
+        _as_string(k, "") => _as_float(v, NaN) for (k, v) in params if isfinite(_as_float(v, NaN))))
+    conditions = get(prediction, "robustChaosConditions", nothing)
+    conditions isa AbstractDict && (view["robustChaosConditions"] = Dict{String, Any}(
+        _as_string(k, "") => _border_prediction_plain(v) for (k, v) in conditions))
+    rungs = get(prediction, "periodAddingRungs", nothing)
+    if rungs isa AbstractVector
+        view["periodAddingRungs"] = [
+            Dict{String, Any}(
+                "word" => _as_string(get(rung, "word", ""), ""),
+                "period" => _as_int(get(rung, "period", 0), 0),
+                "rotationNumerator" => _as_int(get(rung, "rotationNumerator", 0), 0),
+            )
+            for rung in rungs if rung isa AbstractDict
+        ]
+    end
+    warnings = get(prediction, "warnings", nothing)
+    warnings isa AbstractVector &&
+        (view["warnings"] = String[_as_string(w, "") for w in warnings])
+    return view
+end
+
 # Overlay border-collision points as additional special-point markers of type `bcb`. Like
 # `_append_map_special_points!` these are keyed by branch identity (atlas refinement safe).
 # Every returned point — including
@@ -1790,6 +1833,8 @@ function _append_border_collision_points!(points::Vector{Dict{String, Any}}, ses
             itinerary isa AbstractVector &&
                 (item["itinerary"] = Int[_as_int(v, 0) for v in itinerary])
             isnothing(classification) || (item["classification"] = classification)
+            prediction = _border_scenario_prediction_view(get(pt, "scenarioPrediction", nothing))
+            isnothing(prediction) || (item["scenarioPrediction"] = prediction)
             orbit = get(pt, "orbit", nothing)
             colliding_phase = item["collidingPhase"]
             colliding_state = if orbit isa AbstractVector &&
