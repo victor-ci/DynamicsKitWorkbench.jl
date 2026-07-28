@@ -175,6 +175,8 @@ using JSON3
         @test "buck" in ids
         @test "buck_voltage_mode" in ids
         @test "boost_converter" in ids
+        @test "cuk_converter" in ids
+        @test "sepic_converter" in ids
         @test "colpitts_simple" in ids
         @test "colpitts_exponential" in ids
         @test "colpitts_dynamic_beta" in ids
@@ -189,6 +191,8 @@ using JSON3
         @test kinds["buck"] == "discrete"
         @test kinds["buck_voltage_mode"] == "discrete"
         @test kinds["boost_converter"] == "discrete"
+        @test kinds["cuk_converter"] == "discrete"
+        @test kinds["sepic_converter"] == "discrete"
         @test kinds["colpitts_simple"] == "continuous"
         @test kinds["colpitts_exponential"] == "continuous"
         @test kinds["colpitts_dynamic_beta"] == "continuous"
@@ -438,6 +442,53 @@ using JSON3
         @test boost_bf["runConfig"]["bfIterations"] > boost_bf["runConfig"]["bfTransient"]
         boost_atlas = only(filter(item -> item["id"] == "boost-atlas-pd-cascade", get(boost_spec, "analysisPresets", Any[])))
         @test boost_atlas["runConfig"]["bfIterations"] > boost_atlas["runConfig"]["bfTransient"]
+
+        for (id, expected_iref, expected_vin, expected_r) in (
+            ("cuk_converter", 3.0, 15.0, 10.0),
+            ("sepic_converter", 5.25, 24.0, 10.0),
+        )
+            spec = only(filter(spec -> spec["id"] == id, specs))
+            preset_ids = [item["id"] for item in get(spec, "analysisPresets", Any[])]
+            @test length(preset_ids) == length(unique(preset_ids))
+            for required in [
+                "$(id)-atlas-flip",
+                "$(id)-continuation-period1",
+                "$(id)-bf-iref",
+                "$(id)-skeleton-period1",
+                "$(id)-map-iref-r",
+            ]
+                @test required in preset_ids
+            end
+            preset_types = Set(item["analysisType"] for item in get(spec, "analysisPresets", Any[]))
+            for required in ["continuation", "atlas", "brute_force", "skeleton", "bifurcation_map"]
+                @test required in preset_types
+                @test required in supports[id]
+            end
+            @test "robust_chaos_region" in supports[id]
+            @test "lyapunov_field" in supports[id]
+            defaults = spec["analysisDefaults"]
+            @test defaults["bifurcationParam"] == "Iref"
+            @test defaults["analysisParams"]["Iref"] == expected_iref
+            @test defaults["analysisParams"]["Vin"] == expected_vin
+            @test defaults["analysisParams"]["R"] == expected_r
+            @test defaults["mapAParam"] == "Iref"
+            @test defaults["mapBParam"] == "R"
+            @test defaults["basinsXIndex"] == 1
+            @test defaults["basinsYIndex"] == 2
+            @test length(defaults["basinsIcTemplate"]) == 4
+            option_names = Set(item["name"] for item in get(spec, "constructorOptions", Any[]))
+            @test Set(["Vin", "L1", "L2", "rL1", "rL2", "C1", "C2", "R", "T"]) ⊆ option_names
+
+            sys_default, resolved_default = DynamicsKitWorkbench._instantiate_workbench_system(id, Dict{String, Any}())
+            @test sys_default isa DiscreteMap
+            @test sys_default.dim == 4
+            @test resolved_default["Vin"] == expected_vin
+            sys_custom, resolved_custom = DynamicsKitWorkbench._instantiate_workbench_system(
+                id, Dict{String, Any}("R" => expected_r + 1.0))
+            @test sys_custom isa DiscreteMap
+            @test sys_custom.dim == 4
+            @test resolved_custom["R"] == expected_r + 1.0
+        end
 
         # Memristive diode bridge — continuous 3D; a is the bifurcation parameter.
         # Multistable (Xu et al. Fig. 8), so it is the first *continuous* system to

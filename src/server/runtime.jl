@@ -372,6 +372,18 @@ function _instantiate_workbench_system(key::String, system_options::AbstractDict
             "T" => 100e-6
         ])
         return _invoke_constructor(boost_converter, resolved), resolved
+    elseif key == "cuk_converter"
+        resolved = _resolve_numeric_system_options(
+            system_options,
+            _fourth_order_converter_constructor_defaults(:cuk),
+        )
+        return _invoke_constructor(cuk_converter, resolved), resolved
+    elseif key == "sepic_converter"
+        resolved = _resolve_numeric_system_options(
+            system_options,
+            _fourth_order_converter_constructor_defaults(:sepic),
+        )
+        return _invoke_constructor(sepic_converter, resolved), resolved
     elseif key == "colpitts_simple"
         resolved = _resolve_numeric_system_options(system_options, [
             "R1" => 425.0,
