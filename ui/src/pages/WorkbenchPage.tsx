@@ -53,6 +53,7 @@ import { RegionCertificateSurface } from '../components/RegionCertificateSurface
 import { ChaosDesignSurface } from '../components/ChaosDesignSurface'
 import { ModeAssimilationModal } from '../components/ModeAssimilationModal'
 import { ModeAssimilationReport } from '../components/ModeAssimilationReport'
+import { FilippovReport } from '../components/FilippovReport'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
@@ -63,6 +64,7 @@ import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
   ChaosDesignPlotPayload,
+  FilippovPlotPayload,
   ModeAssimilationView,
   ReachabilityPlotPayload,
   RegionCertificatePlotPayload,
@@ -230,6 +232,7 @@ export function WorkbenchPage() {
       | ReachabilityPlotPayload
       | ToleranceMapPlotPayload
       | RegionCertificatePlotPayload
+      | FilippovPlotPayload
       | { kind?: string }
       | undefined
     if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
@@ -250,6 +253,14 @@ export function WorkbenchPage() {
       const plot = spec as RegionCertificatePlotPayload
       const certified = plot.result.regions.filter((region) => region.verdict === 'certified').length
       return `${certified}/${plot.result.regions.length} certified · budget ${plot.result.adaptiveBudgetUsed}/${plot.result.adaptiveTotalBudget} · depth ${plot.result.adaptiveMaxDepthReached}/${plot.result.adaptiveMaxDepthAllowed}`
+    }
+    if (spec.kind === 'filippov') {
+      const plot = spec as FilippovPlotPayload
+      if (plot.mode === 'locus' && plot.locus) {
+        const grazing = plot.locus.statuses.filter((status) => status === 'grazing').length
+        return `Filippov locus · ${grazing}/${plot.locus.statuses.length} grazing · guard ${plot.locus.eventName}`
+      }
+      return `Filippov grazing · ${plot.grazing?.points.length ?? 0} points · status ${plot.grazing?.status ?? 'unavailable'}`
     }
     return null
   }, [showRegimeMargins, activeRegimeView, session?.plot])
@@ -327,6 +338,9 @@ export function WorkbenchPage() {
     : null
   const chaosDesignPlot = session?.plot != null && (session.plot as ChaosDesignPlotPayload).kind === 'chaos_design'
     ? (session.plot as ChaosDesignPlotPayload)
+    : null
+  const filippovPlot = session?.plot != null && (session.plot as FilippovPlotPayload).kind === 'filippov'
+    ? (session.plot as FilippovPlotPayload)
     : null
   const certificateEvidenceViews = useMemo(
     () => certPlot?.evidenceViews ?? [],
@@ -815,6 +829,8 @@ export function WorkbenchPage() {
               <RegionCertificateSurface result={regionCertPlot.result} />
             ) : chaosDesignPlot != null ? (
               <ChaosDesignSurface payload={chaosDesignPlot} />
+            ) : filippovPlot != null ? (
+              <FilippovReport payload={filippovPlot} />
             ) : certPlot != null ? (
               certificateView === 'certificate' ? (
                 <CertificateSurface

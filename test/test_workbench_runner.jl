@@ -97,6 +97,100 @@
         )
     end
 
+    @testset "Filippov grazing report for guarded flows" begin
+        function f!(du, u, p, t)
+            omega = p[2]
+            du[1] = u[2]
+            du[2] = -(omega^2) * u[1]
+            nothing
+        end
+        section = PoincareSection(
+            (u, t, integrator) -> u[2];
+            direction=:up,
+            projection=[1],
+            template=[1.0, 0.0],
+            constant_normal=[0.0, 1.0],
+        )
+        event = SwitchingEvent("impact-stop", (x, p) -> x[1] - p[1]; kind=:grazing)
+        sys = ContinuousODE(
+            f!, 2, section, [:stop, :omega], "Harmonic impact";
+            default_initial_state=[1.0, 0.0],
+            default_params=[-1.0, 1.0],
+            switching_events=[event],
+        )
+        data, snapshot = DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStop" => 2pi,
+                "filippovSampleCount" => 401,
+                "filippovGuardTolerance" => 1e-7,
+                "filippovVelocityTolerance" => 1e-7,
+                "filippovAccelerationTolerance" => 1e-7,
+                "solver" => "tsit5",
+            )
+        )
+        @test isnothing(snapshot)
+        @test data["filippov_grazing"].status === :grazing
+        @test length(data["filippov_grazing"].points) == 1
+        @test isapprox(only(data["filippov_grazing"].points).time, pi; atol=1e-5)
+        @test data["diagnostics"]["filippov"]["pointCount"] == 1
+        @test_throws ErrorException DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStart" => 2.0,
+                "filippovTimeStop" => 1.0,
+            )
+        )
+        @test_throws ErrorException DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStop" => 2.0,
+                "filippovSampleCount" => 4,
+            )
+        )
+
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "filippov-test", "filippov_grazing", "analytic", sys.name, sys,
+            Dict{String, Any}(), Dict{String, Any}(), [-1.0, 1.0],
+            Dict{String, Any}("analysisParams" => Dict("stop" => -1.0, "omega" => 1.0)),
+            data, DynamicsKitWorkbench.WorkbenchSnapshot[], nothing, nothing, nothing,
+            0.0, 0.0, nothing, nothing, nothing, false, Dict{String, Any}(),
+        )
+        plot = DynamicsKitWorkbench._plot_payload(session)
+        @test plot["kind"] == "filippov"
+        @test plot["mode"] == "points"
+        @test plot["grazing"]["status"] == "grazing"
+
+        locus_data, _ = DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovMode" => "locus",
+                "filippovTimeStop" => 5.0,
+                "filippovSampleCount" => 401,
+                "filippovPrimaryParam" => "stop",
+                "filippovPrimaryMin" => -1.1,
+                "filippovPrimaryMax" => -0.9,
+                "filippovSecondaryParam" => "omega",
+                "filippovSecondaryMin" => 0.9,
+                "filippovSecondaryMax" => 1.1,
+                "filippovSecondarySteps" => 2,
+                "filippovGuardTolerance" => 1e-6,
+                "filippovVelocityTolerance" => 1e-6,
+            )
+        )
+        @test all(status -> status === :grazing, locus_data["filippov_locus"].statuses)
+        @test maximum(abs.(locus_data["filippov_locus"].primary_values .+ 1.0)) <= 1e-5
+        session.data = locus_data
+        plot_locus = DynamicsKitWorkbench._plot_payload(session)
+        @test plot_locus["kind"] == "filippov"
+        @test plot_locus["mode"] == "locus"
+        @test plot_locus["locus"]["statuses"] == ["grazing", "grazing", "grazing"]
+    end
+
     @testset "Homoclinic schema and payload" begin
         schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
         for key in ("bifurcationParam", "paramMin", "paramMax", "reltol", "abstol")

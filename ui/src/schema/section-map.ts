@@ -64,7 +64,7 @@ export const HIDDEN_OPTION_KEYS = new Set([
 ])
 
 /** Selects whose options are the selected system's parameter names. */
-export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam', 'cdDesignParam'])
+export const PARAM_SELECT_KEYS = new Set(['bifurcationParam', 'homoclinicParam', 'mapAParam', 'mapBParam', 'cdDesignParam', 'filippovPrimaryParam', 'filippovSecondaryParam'])
 
 /** Multi-selects offering the system's parameter names minus the linked
  * primary parameter (a parameter cannot be linked to itself). */

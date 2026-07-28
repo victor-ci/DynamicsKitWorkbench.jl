@@ -223,7 +223,10 @@ function _imported_system_spec(source::Dict{String, Any}, sys::DynamicalSystem, 
         key = String(name)
         param_docs[key] = get(provided_docs, key, "User-defined parameter $(key).")
     end
-    default_supported = sys isa ContinuousODE ? ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"] : ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map"]
+    default_supported = sys isa ContinuousODE ?
+        vcat(["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
+             isempty(switching_events(sys)) ? String[] : ["filippov_grazing"]) :
+        ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map"]
     supported = String[_as_string(item, "") for item in get(source, "supportedAnalyses", Any[]) if !isempty(strip(_as_string(item, "")))]
     isempty(supported) && (supported = default_supported)
     default_analysis_defaults = Dict(

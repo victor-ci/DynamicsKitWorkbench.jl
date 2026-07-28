@@ -456,6 +456,56 @@ export interface ChaosDesignPlotPayload {
   totalCandidates: number
 }
 
+type UnknownString = string & {}
+
+export interface FilippovGrazingPointPayload {
+  eventName: string
+  time: number
+  state: number[]
+  params: number[]
+  guardValue: number | null
+  normalVelocity: number | null
+  normalAcceleration: number | null
+  status: string
+  converged: boolean
+}
+
+export interface FilippovGrazingResultPayload {
+  format: 'filippov-grazing-result-v1' | UnknownString
+  points: FilippovGrazingPointPayload[]
+  systemName: string
+  eventName: string
+  params: number[]
+  tspan: [number, number]
+  status: string
+  warnings: string[]
+  timestamp: string
+}
+
+export interface FilippovGrazingLocusPayload {
+  format: 'filippov-grazing-locus-result-v1' | UnknownString
+  primaryValues: number[]
+  secondaryValues: number[]
+  states: number[][]
+  guardValues: (number | null)[]
+  normalVelocities: (number | null)[]
+  normalAccelerations: (number | null)[]
+  statuses: string[]
+  systemName: string
+  eventName: string
+  paramNames: [string, string]
+  timestamp: string
+}
+
+export interface FilippovPlotPayload {
+  kind: 'filippov'
+  layout?: { title?: string; xTitle?: string; yTitle?: string }
+  mode: 'points' | 'locus' | UnknownString
+  grazing?: FilippovGrazingResultPayload
+  locus?: FilippovGrazingLocusPayload
+  diagnostics?: Record<string, unknown>
+}
+
 // ─── Derived analyses: reachability, tolerance map, regime-boundary margins ──
 // Wire contracts served by src/server/payload.jl. All matrices are row-arrays
 // (rows == y), already transposed server-side. NaN/Inf in ordinary float

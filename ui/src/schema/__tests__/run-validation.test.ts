@@ -96,6 +96,60 @@ describe('validateRunConfig composition', () => {
   })
 })
 
+describe('filippov_grazing cross-field validation', () => {
+  const filippovSchema: AnalysisOptionDescriptor[] = [
+    { key: 'filippovMode', type: 'select', label: 'Mode', appliesTo: ['filippov_grazing'] },
+    { key: 'filippovTimeStart', type: 'number', label: 'Time start', appliesTo: ['filippov_grazing'] },
+    { key: 'filippovTimeStop', type: 'number', label: 'Time stop', appliesTo: ['filippov_grazing'] },
+    { key: 'filippovPrimaryParam', type: 'select', label: 'Primary parameter', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+    { key: 'filippovPrimaryMin', type: 'number', label: 'Primary minimum', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+    { key: 'filippovPrimaryMax', type: 'number', label: 'Primary maximum', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+    { key: 'filippovSecondaryParam', type: 'select', label: 'Secondary parameter', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+    { key: 'filippovSecondaryMin', type: 'number', label: 'Secondary minimum', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+    { key: 'filippovSecondaryMax', type: 'number', label: 'Secondary maximum', appliesTo: ['filippov_grazing'], dependsOn: { key: 'filippovMode', equals: 'locus' } },
+  ]
+
+  it('reports inverted time ranges', () => {
+    const issues = validateRunConfig(filippovSchema, 'filippov_grazing', 'continuous', {
+      filippovMode: 'points',
+      filippovTimeStart: 10,
+      filippovTimeStop: 5,
+    })
+    expect(issues).toContain('Filippov time range maximum must be greater than minimum.')
+  })
+
+  it('reports inverted locus parameter ranges', () => {
+    const issues = validateRunConfig(filippovSchema, 'filippov_grazing', 'continuous', {
+      filippovMode: 'locus',
+      filippovTimeStart: 0,
+      filippovTimeStop: 10,
+      filippovPrimaryParam: 'a',
+      filippovPrimaryMin: 2,
+      filippovPrimaryMax: 1,
+      filippovSecondaryParam: 'b',
+      filippovSecondaryMin: 3,
+      filippovSecondaryMax: 2,
+    })
+    expect(issues).toContain('Filippov primary range maximum must be greater than minimum.')
+    expect(issues).toContain('Filippov secondary range maximum must be greater than minimum.')
+  })
+
+  it('reports duplicated locus parameters', () => {
+    const issues = validateRunConfig(filippovSchema, 'filippov_grazing', 'continuous', {
+      filippovMode: 'locus',
+      filippovTimeStart: 0,
+      filippovTimeStop: 10,
+      filippovPrimaryParam: 'a',
+      filippovPrimaryMin: 0,
+      filippovPrimaryMax: 1,
+      filippovSecondaryParam: 'a',
+      filippovSecondaryMin: 0,
+      filippovSecondaryMax: 1,
+    })
+    expect(issues).toContain('Filippov primary and secondary parameters must be different.')
+  })
+})
+
 describe('chaos_design cross-field validation', () => {
   const chaosSchema: AnalysisOptionDescriptor[] = [
     { key: 'bifurcationParam', type: 'select', label: 'Bifurcation parameter', appliesTo: ['chaos_design'] },

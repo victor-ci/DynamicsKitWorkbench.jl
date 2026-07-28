@@ -1972,6 +1972,12 @@ function _plot_layout_payload(session::WorkbenchSession)
             "yTitle" => state_label,
             "title" => "$(session.system_label) — Power spectrum"
         )
+    elseif analysis_type == "filippov_grazing"
+        return Dict(
+            "xTitle" => "Time",
+            "yTitle" => "Switching guard",
+            "title" => "$(session.system_label) — Filippov grazing"
+        )
     elseif analysis_type == "skeleton"
         return Dict(
             "xTitle" => "Period",
@@ -2937,6 +2943,26 @@ function _plot_payload(session::WorkbenchSession;
                 )
                 for (idx, result) in enumerate(spectra)
             ]
+        )
+    elseif analysis_type == "filippov_grazing"
+        locus = get(session.data, "filippov_locus", nothing)
+        if !isnothing(locus)
+            return Dict(
+                "kind" => "filippov",
+                "layout" => _plot_layout_payload(session),
+                "mode" => "locus",
+                "locus" => _serialize_filippov_grazing_locus_result(locus),
+                "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            )
+        end
+        result = get(session.data, "filippov_grazing", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "filippov",
+            "layout" => _plot_layout_payload(session),
+            "mode" => "points",
+            "grazing" => _serialize_filippov_grazing_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
     elseif analysis_type == "skeleton"
         skeleton = session.data["skeleton"]

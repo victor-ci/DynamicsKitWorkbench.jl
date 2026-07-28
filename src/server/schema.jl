@@ -241,6 +241,19 @@ function _workbench_analysis_specs()
             )
         ),
         Dict(
+            "id" => "filippov_grazing",
+            "label" => "Filippov grazing",
+            "description" => "Detects flow-side tangencies to a declared switching guard, and can trace a two-parameter grazing locus by slicing the guard margin. Degenerate tangencies are reported explicitly.",
+            "supportsRefinement" => false,
+            "capabilities" => Dict(
+                "plotKind" => "filippov",
+                "producesBranches" => false,
+                "supportsRefinement" => false,
+                "supportsSlice" => false,
+                "viewToggles" => String[]
+            )
+        ),
+        Dict(
             "id" => "collocation",
             "label" => "Collocation orbits",
             "description" => "Continues the full time-parameterized periodic orbit and its period as an orthogonal-collocation boundary-value problem (an alternative to return-map shooting), plotting orbit amplitude against the continuation parameter with return-map stability.",
@@ -558,6 +571,23 @@ function _workbench_analysis_option_docs()
         "branchDiagnosticMaxPoints" => "Maximum branch points evaluated when computing residuals and Floquet multipliers; blank uses every point.",
         "initialPoint" => "Comma-separated full initial state overriding the system default for brute-force, continuation, atlas, and robust-chaos certificate runs. Blank uses the system default.",
         "phaseMaxIters" => "Maximum ODE solver steps for the phase-portrait integration; blank uses the solver default.",
+        "filippovMode" => "Detect isolated grazing points along one trajectory, or trace a two-parameter grazing locus by solving the selected guard margin on repeated slices.",
+        "filippovEventName" => "SwitchingEvent guard name. Leave blank to use the first guard declared by the system.",
+        "filippovTimeStart" => "Start time for the flow integration used by grazing detection.",
+        "filippovTimeStop" => "Stop time for the flow integration used by grazing detection.",
+        "filippovSampleCount" => "Number of time samples used to bracket candidate grazing points before refinement.",
+        "filippovGuardTolerance" => "Absolute guard-value tolerance for accepting h(x,p)=0.",
+        "filippovVelocityTolerance" => "Absolute normal-velocity tolerance for accepting ∇h·f=0.",
+        "filippovAccelerationTolerance" => "Minimum absolute second normal derivative required for a generic grazing point. Smaller values are reported as degenerate.",
+        "filippovDerivativeStep" => "Finite-difference scale used for the second normal derivative along the flow.",
+        "filippovPrimaryParam" => "Primary parameter solved while tracing a grazing locus.",
+        "filippovPrimaryMin" => "Lower bound of the primary parameter during grazing-locus root finding.",
+        "filippovPrimaryMax" => "Upper bound of the primary parameter during grazing-locus root finding.",
+        "filippovSecondaryParam" => "Secondary parameter swept when tracing a grazing locus.",
+        "filippovSecondaryMin" => "Lower bound of the secondary parameter on the grazing locus.",
+        "filippovSecondaryMax" => "Upper bound of the secondary parameter on the grazing locus.",
+        "filippovSecondarySteps" => "Number of secondary-parameter intervals used for the grazing locus.",
+        "filippovMargin" => "Which signed orbit guard margin is solved on each locus slice: minimum for lower contacts, maximum for upper contacts.",
         # Caching
         "fileCache" => "Reuse a cached result when the configuration is identical instead of recomputing; disable to force a fresh run.",
         "cacheSalt" => "Optional text mixed into the result-cache key to force a distinct cache entry without changing any other setting.",
@@ -700,6 +730,23 @@ function _workbench_analysis_option_schema()
         Dict("key" => "spectrumTailFraction", "label" => "Tail fraction", "type" => "number", "group" => "spectrum", "fieldId" => "spectrumTailFractionField", "inputId" => "spectrumTailFraction", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => 0.6),
         Dict("key" => "spectrumStateIndex", "label" => "State index", "type" => "int", "group" => "spectrum", "fieldId" => "spectrumStateIndexField", "inputId" => "spectrumStateIndex", "appliesTo" => ["power_spectrum"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "spectrumWindow", "label" => "Window", "type" => "select", "group" => "spectrum", "fieldId" => "spectrumWindowField", "inputId" => "spectrumWindow", "appliesTo" => ["power_spectrum", "chaos_design"], "systemKinds" => ["continuous"], "default" => "hann", "options" => [Dict("value" => "hann", "label" => "Hann"), Dict("value" => "none", "label" => "None")]),
+        Dict("key" => "filippovMode", "label" => "Mode", "type" => "select", "group" => "analysis", "fieldId" => "filippovModeField", "inputId" => "filippovMode", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => "points", "options" => [Dict("value" => "points", "label" => "Grazing points"), Dict("value" => "locus", "label" => "Two-parameter locus")]),
+        Dict("key" => "filippovEventName", "label" => "Guard name", "type" => "string", "group" => "analysis", "fieldId" => "filippovEventNameField", "inputId" => "filippovEventName", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => ""),
+        Dict("key" => "filippovTimeStart", "label" => "Time start", "type" => "number", "group" => "analysis", "fieldId" => "filippovTimeStartField", "inputId" => "filippovTimeStart", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 0.0),
+        Dict("key" => "filippovTimeStop", "label" => "Time stop", "type" => "number", "group" => "analysis", "fieldId" => "filippovTimeStopField", "inputId" => "filippovTimeStop", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 100.0),
+        Dict("key" => "filippovSampleCount", "label" => "Samples", "type" => "int", "group" => "analysis", "fieldId" => "filippovSampleCountField", "inputId" => "filippovSampleCount", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 800),
+        Dict("key" => "filippovGuardTolerance", "label" => "Guard tolerance", "type" => "number", "group" => "solver", "fieldId" => "filippovGuardToleranceField", "inputId" => "filippovGuardTolerance", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "filippovVelocityTolerance", "label" => "Velocity tolerance", "type" => "number", "group" => "solver", "fieldId" => "filippovVelocityToleranceField", "inputId" => "filippovVelocityTolerance", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "filippovAccelerationTolerance", "label" => "Acceleration tolerance", "type" => "number", "group" => "solver", "fieldId" => "filippovAccelerationToleranceField", "inputId" => "filippovAccelerationTolerance", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "filippovDerivativeStep", "label" => "Derivative step", "type" => "number", "group" => "solver", "fieldId" => "filippovDerivativeStepField", "inputId" => "filippovDerivativeStep", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1e-5, "advanced" => true),
+        Dict("key" => "filippovPrimaryParam", "label" => "Primary parameter", "type" => "select", "group" => "map", "fieldId" => "filippovPrimaryParamField", "inputId" => "filippovPrimaryParam", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => "", "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovPrimaryMin", "label" => "Primary minimum", "type" => "number", "group" => "map", "fieldId" => "filippovPrimaryMinField", "inputId" => "filippovPrimaryMin", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 0.0, "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovPrimaryMax", "label" => "Primary maximum", "type" => "number", "group" => "map", "fieldId" => "filippovPrimaryMaxField", "inputId" => "filippovPrimaryMax", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1.0, "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovSecondaryParam", "label" => "Secondary parameter", "type" => "select", "group" => "map", "fieldId" => "filippovSecondaryParamField", "inputId" => "filippovSecondaryParam", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => "", "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovSecondaryMin", "label" => "Secondary minimum", "type" => "number", "group" => "map", "fieldId" => "filippovSecondaryMinField", "inputId" => "filippovSecondaryMin", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 0.0, "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovSecondaryMax", "label" => "Secondary maximum", "type" => "number", "group" => "map", "fieldId" => "filippovSecondaryMaxField", "inputId" => "filippovSecondaryMax", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 1.0, "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovSecondarySteps", "label" => "Secondary steps", "type" => "int", "group" => "map", "fieldId" => "filippovSecondaryStepsField", "inputId" => "filippovSecondarySteps", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => 20, "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
+        Dict("key" => "filippovMargin", "label" => "Slice margin", "type" => "select", "group" => "map", "fieldId" => "filippovMarginField", "inputId" => "filippovMargin", "appliesTo" => ["filippov_grazing"], "systemKinds" => ["continuous"], "default" => "minimum", "options" => [Dict("value" => "minimum", "label" => "Minimum guard margin"), Dict("value" => "maximum", "label" => "Maximum guard margin")], "dependsOn" => Dict("key" => "filippovMode", "equals" => "locus")),
         Dict("key" => "collocationPeriod", "label" => "Period", "type" => "int", "group" => "collocation", "fieldId" => "collocationPeriodField", "inputId" => "collocationPeriod", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "collocationStateIndex", "label" => "Amplitude state index", "type" => "int", "group" => "collocation", "fieldId" => "collocationStateIndexField", "inputId" => "collocationStateIndex", "appliesTo" => ["collocation"], "systemKinds" => ["continuous"], "default" => 1),
         Dict("key" => "collocationNtst", "label" => "Mesh intervals", "type" => "int", "group" => "collocation", "fieldId" => "collocationNtstField", "inputId" => "collocationNtst", "appliesTo" => ["collocation", "homoclinic"], "systemKinds" => ["continuous"], "default" => 40),
@@ -730,7 +777,7 @@ function _workbench_analysis_option_schema()
         Dict("key" => "homoclinicMaxSavedOrbits", "label" => "Max saved orbits", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicMaxSavedOrbitsField", "inputId" => "homoclinicMaxSavedOrbits", "appliesTo" => ["homoclinic"], "default" => 25, "advanced" => true),
         Dict("key" => "homoclinicBothside", "label" => "Continue both directions", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicBothsideField", "inputId" => "homoclinicBothside", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
         Dict("key" => "homoclinicSourceSessionId", "label" => "Source session", "type" => "string", "group" => "homoclinic", "fieldId" => "homoclinicSourceSessionIdField", "inputId" => "homoclinicSourceSessionId", "appliesTo" => ["homoclinic"], "default" => ""),
-        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "collocation", "homoclinic", "skeleton", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => "auto"),
+        Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "filippov_grazing", "collocation", "homoclinic", "skeleton", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => "auto"),
         Dict("key" => "nInitial", "label" => "Initial seeds", "type" => "int", "group" => "solver", "fieldId" => "nInitialField", "inputId" => "nInitial", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 8),
         Dict("key" => "maxBranchesPerPeriod", "label" => "Max branches per period", "type" => "int", "group" => "continuation", "fieldId" => "maxBranchesPerPeriodField", "inputId" => "maxBranchesPerPeriod", "appliesTo" => ["continuation"], "default" => 3),
         Dict("key" => "ds", "label" => "Initial step size", "type" => "number", "group" => "continuation", "fieldId" => "dsField", "inputId" => "ds", "appliesTo" => ["atlas", "continuation", "collocation", "homoclinic", "codim2_curves", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 0.01),
@@ -818,10 +865,10 @@ function _workbench_analysis_option_schema()
         Dict("key" => "phaseTailFraction", "label" => "Tail fraction", "type" => "optional_number", "group" => "phase", "fieldId" => "phaseTailFractionField", "inputId" => "phaseTailFraction", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 0.35),
         Dict("key" => "phasePoincareCrossings", "label" => "Poincaré crossings", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phasePoincareCrossingsField", "inputId" => "phasePoincareCrossings", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 50),
         Dict("key" => "phaseMaxSavedPoints", "label" => "Max saved points", "type" => "optional_nonnegative_int", "group" => "phase", "fieldId" => "phaseMaxSavedPointsField", "inputId" => "phaseMaxSavedPoints", "appliesTo" => ["phase_portrait"], "systemKinds" => ["continuous"], "default" => 5000),
-        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => true, "advanced" => true),
-        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => "", "advanced" => true),
-        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
-        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "fileCache", "label" => "File cache", "type" => "bool", "group" => "analysis", "fieldId" => "fileCacheField", "inputId" => "fileCache", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "filippov_grazing", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => true, "advanced" => true),
+        Dict("key" => "cacheSalt", "label" => "Cache salt", "type" => "string", "group" => "analysis", "fieldId" => "cacheSaltField", "inputId" => "cacheSalt", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "lyapunov_field", "phase_portrait", "power_spectrum", "filippov_grazing", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => "", "advanced" => true),
+        Dict("key" => "reltol", "label" => "ODE relative tolerance", "type" => "number", "group" => "solver", "fieldId" => "reltolField", "inputId" => "reltol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "filippov_grazing", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
+        Dict("key" => "abstol", "label" => "ODE absolute tolerance", "type" => "number", "group" => "solver", "fieldId" => "abstolField", "inputId" => "abstol", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_spectrum", "collocation", "homoclinic", "lyapunov_field", "phase_portrait", "power_spectrum", "filippov_grazing", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-8, "advanced" => true),
         Dict("key" => "minCrossingTime", "label" => "Minimum crossing time", "type" => "number", "group" => "solver", "fieldId" => "minCrossingTimeField", "inputId" => "minCrossingTime", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_diagram", "lyapunov_field", "collocation", "phase_portrait", "power_spectrum", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => 1e-6, "advanced" => true),
         Dict("key" => "odeJacobianMethod", "label" => "ODE Jacobian method", "type" => "select", "group" => "continuation", "fieldId" => "odeJacobianMethodField", "inputId" => "odeJacobianMethod", "appliesTo" => ["atlas", "continuation", "collocation", "codim2_curves", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => "finite_difference", "options" => [Dict("value" => "finite_difference", "label" => "Finite difference"), Dict("value" => "variational", "label" => "Variational")], "advanced" => true),
         Dict("key" => "detectBifurcation", "label" => "Detect bifurcation points", "type" => "bool", "group" => "continuation", "fieldId" => "detectBifurcationField", "inputId" => "detectBifurcation", "appliesTo" => ["atlas", "continuation", "codim2_curves"], "default" => true, "advanced" => true),
@@ -1206,6 +1253,23 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["spectrumStateIndex"] = get(defaults, "spectrumStateIndex", 1)
         defaults["spectrumWindow"] = get(defaults, "spectrumWindow", "hann")
         defaults["spectrumMaxIters"] = get(defaults, "spectrumMaxIters", 10_000_000)
+        defaults["filippovMode"] = get(defaults, "filippovMode", "points")
+        defaults["filippovEventName"] = get(defaults, "filippovEventName", "")
+        defaults["filippovTimeStart"] = get(defaults, "filippovTimeStart", 0.0)
+        defaults["filippovTimeStop"] = get(defaults, "filippovTimeStop", get(defaults, "phaseTimeStop", 20.0))
+        defaults["filippovSampleCount"] = get(defaults, "filippovSampleCount", 800)
+        defaults["filippovGuardTolerance"] = get(defaults, "filippovGuardTolerance", 1e-8)
+        defaults["filippovVelocityTolerance"] = get(defaults, "filippovVelocityTolerance", 1e-8)
+        defaults["filippovAccelerationTolerance"] = get(defaults, "filippovAccelerationTolerance", 1e-8)
+        defaults["filippovDerivativeStep"] = get(defaults, "filippovDerivativeStep", 1e-5)
+        defaults["filippovPrimaryParam"] = get(defaults, "filippovPrimaryParam", get(defaults, "mapAParam", get(defaults, "bifurcationParam", "")))
+        defaults["filippovPrimaryMin"] = get(defaults, "filippovPrimaryMin", get(defaults, "mapAMin", get(defaults, "paramMin", 0.0)))
+        defaults["filippovPrimaryMax"] = get(defaults, "filippovPrimaryMax", get(defaults, "mapAMax", get(defaults, "paramMax", 1.0)))
+        defaults["filippovSecondaryParam"] = get(defaults, "filippovSecondaryParam", get(defaults, "mapBParam", ""))
+        defaults["filippovSecondaryMin"] = get(defaults, "filippovSecondaryMin", get(defaults, "mapBMin", 0.0))
+        defaults["filippovSecondaryMax"] = get(defaults, "filippovSecondaryMax", get(defaults, "mapBMax", 1.0))
+        defaults["filippovSecondarySteps"] = get(defaults, "filippovSecondarySteps", 20)
+        defaults["filippovMargin"] = get(defaults, "filippovMargin", "minimum")
         defaults["collocationPeriod"] = get(defaults, "collocationPeriod", 1)
         defaults["collocationNtst"] = get(defaults, "collocationNtst", 40)
         defaults["collocationDegree"] = get(defaults, "collocationDegree", 4)

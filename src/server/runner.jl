@@ -3192,6 +3192,131 @@ function _run_chaos_design_analysis(sys::DynamicalSystem,
     return Dict{String, Any}("chaos_design_result" => result), nothing
 end
 
+function _filippov_event_name(run_config::Dict{String, Any})
+    raw = strip(_as_string(get(run_config, "filippovEventName", ""), ""))
+    return isempty(raw) ? nothing : raw
+end
+
+function _workbench_filippov_grazing_config(run_config::Dict{String, Any})
+    t_start = _as_float(get(run_config, "filippovTimeStart", 0.0), 0.0)
+    t_stop = _as_float(get(run_config, "filippovTimeStop", 20.0), 20.0)
+    t_stop > t_start || error("filippovTimeStop must be greater than filippovTimeStart.")
+    sample_count = _as_int(get(run_config, "filippovSampleCount", 800), 800)
+    sample_count >= 5 || error("filippovSampleCount must be at least 5.")
+    guard_tolerance = _as_float(get(run_config, "filippovGuardTolerance", 1e-8), 1e-8)
+    velocity_tolerance = _as_float(get(run_config, "filippovVelocityTolerance", 1e-8), 1e-8)
+    acceleration_tolerance = _as_float(get(run_config, "filippovAccelerationTolerance", 1e-8), 1e-8)
+    derivative_step = _as_float(get(run_config, "filippovDerivativeStep", 1e-5), 1e-5)
+    guard_tolerance >= 0 || error("filippovGuardTolerance must be non-negative.")
+    velocity_tolerance >= 0 || error("filippovVelocityTolerance must be non-negative.")
+    acceleration_tolerance >= 0 || error("filippovAccelerationTolerance must be non-negative.")
+    derivative_step > 0 || error("filippovDerivativeStep must be positive.")
+    return _filippov_grazing_config(
+        event_name=_filippov_event_name(run_config),
+        t_start=t_start,
+        t_stop=t_stop,
+        sample_count=sample_count,
+        guard_tolerance=guard_tolerance,
+        velocity_tolerance=velocity_tolerance,
+        acceleration_tolerance=acceleration_tolerance,
+        derivative_step=derivative_step,
+    )
+end
+
+function _filippov_param_index(sys::ContinuousODE,
+                               run_config::Dict{String, Any},
+                               key::AbstractString,
+                               fallback_index::Int)
+    isempty(sys.param_names) && error("Filippov grazing locus requires a system with parameters.")
+    fallback = clamp(fallback_index, 1, length(sys.param_names))
+    raw = haskey(run_config, key) ? strip(_as_string(get(run_config, key, ""), "")) : ""
+    isempty(raw) && return fallback
+    name = Symbol(raw)
+    idx = findfirst(==(name), sys.param_names)
+    isnothing(idx) && error("Unknown $(key) $(repr(raw)); choose one of $(join(String.(sys.param_names), ", ")).")
+    return idx
+end
+
+function _filippov_status_counts(statuses)
+    counts = Dict{String, Int}()
+    for status in statuses
+        key = String(status)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    return counts
+end
+
+function _run_filippov_grazing_analysis(sys::ContinuousODE,
+                                        base_params::Vector{Float64},
+                                        run_config::Dict{String, Any};
+                                        log::Union{Nothing, Function}=nothing)
+    isempty(switching_events(sys)) && error(
+        "Filippov grazing requires the continuous system to declare at least one scalar SwitchingEvent guard.")
+    cfg = _workbench_filippov_grazing_config(run_config)
+    solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    mode = _as_string(get(run_config, "filippovMode", "points"), "points")
+    mode in ("points", "locus") || error("filippovMode must be \"points\" or \"locus\".")
+    !isnothing(log) && log("Filippov grazing started: mode=$(mode), event=$(something(cfg.event_name, "first guard")), tspan=($(cfg.t_start), $(cfg.t_stop)), samples=$(cfg.sample_count)")
+    started_ns = time_ns()
+    if mode == "locus"
+        length(sys.param_names) >= 2 || error("Filippov grazing locus requires at least two system parameters.")
+        primary_index = _filippov_param_index(sys, run_config, "filippovPrimaryParam", 1)
+        secondary_index = _filippov_param_index(sys, run_config, "filippovSecondaryParam", min(2, length(sys.param_names)))
+        primary_index != secondary_index || error("Filippov grazing locus primary and secondary parameters must differ.")
+        margin = Symbol(_as_string(get(run_config, "filippovMargin", "minimum"), "minimum"))
+        locus_cfg = _filippov_grazing_locus_config(
+            grazing=cfg,
+            primary_index=primary_index,
+            secondary_index=secondary_index,
+            primary_min=_as_float(get(run_config, "filippovPrimaryMin", base_params[primary_index]), base_params[primary_index]),
+            primary_max=_as_float(get(run_config, "filippovPrimaryMax", base_params[primary_index]), base_params[primary_index]),
+            secondary_min=_as_float(get(run_config, "filippovSecondaryMin", base_params[secondary_index]), base_params[secondary_index]),
+            secondary_max=_as_float(get(run_config, "filippovSecondaryMax", base_params[secondary_index]), base_params[secondary_index]),
+            secondary_steps=_as_int(get(run_config, "filippovSecondarySteps", 20), 20),
+            fixed_params=copy(base_params),
+            margin=margin,
+        )
+        result = _filippov_grazing_locus(
+            sys,
+            locus_cfg;
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+        )
+        summary = Dict{String, Any}(
+            "mode" => "locus",
+            "eventName" => result.event_name,
+            "sampleCount" => length(result.secondary_values),
+            "statusCounts" => _filippov_status_counts(result.statuses),
+        )
+        !isnothing(log) && log("Filippov grazing locus complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms; statuses=$(summary["statusCounts"])")
+        return Dict("filippov_locus" => result, "diagnostics" => Dict("filippov" => summary)), nothing
+    end
+
+    result = _filippov_grazing_points(
+        sys,
+        cfg;
+        params=copy(base_params),
+        initial_point=copy(initial_point),
+        solver=solver,
+        reltol=reltol,
+        abstol=abstol,
+    )
+    summary = Dict{String, Any}(
+        "mode" => "points",
+        "eventName" => result.event_name,
+        "pointCount" => length(result.points),
+        "status" => String(result.status),
+        "statusCounts" => _filippov_status_counts(point.status for point in result.points),
+    )
+    !isnothing(log) && log("Filippov grazing complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms; points=$(length(result.points)), status=$(result.status)")
+    return Dict("filippov_grazing" => result, "diagnostics" => Dict("filippov" => summary)), nothing
+end
+
 function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
                                       log::Union{Nothing, Function}=nothing)
     cfg = PhasePortraitConfig(
@@ -3796,6 +3921,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         elseif analysis_type == "power_spectrum"
             sys isa ContinuousODE || error("Power spectra are currently available only for continuous ODE systems.")
             _run_power_spectrum_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "filippov_grazing"
+            sys isa ContinuousODE || error("Filippov grazing is currently available only for continuous ODE systems.")
+            _run_filippov_grazing_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "collocation"
             sys isa ContinuousODE || error("Collocation orbit continuation is currently available only for continuous ODE systems.")
             _run_collocation_analysis(sys, base_params, merged_run_config; log=log)

@@ -486,6 +486,16 @@ function _serialize_session_data(session::WorkbenchSession)
             "spectrum_param_name" => String(get(session.data, "spectrum_param_name", Symbol("p"))),
             "spectrum_param_values" => copy(get(session.data, "spectrum_param_values", Float64[]))
         )
+    elseif session.analysis_type == "filippov_grazing"
+        d = Dict{String, Any}(
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(session.data, "filippov_locus")
+            d["filippov_locus"] = _serialize_filippov_grazing_locus_result(session.data["filippov_locus"])
+        else
+            d["filippov_grazing"] = _serialize_filippov_grazing_result(session.data["filippov_grazing"])
+        end
+        return d
     elseif session.analysis_type == "skeleton"
         return Dict("skeleton" => _plain(session.data["skeleton"]), "skeleton_param" => session.data["skeleton_param"])
     elseif session.analysis_type == "basins"
@@ -702,6 +712,18 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "spectrum_param_name" => Symbol(_as_string(data["spectrum_param_name"], "")),
             "spectrum_param_values" => Float64[_as_float(v) for v in data["spectrum_param_values"]]
         )
+    elseif analysis_type == "filippov_grazing"
+        d = Dict{String, Any}(
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(data, "filippov_locus")
+            d["filippov_locus"] = _deserialize_filippov_grazing_locus_result(
+                _jsonish_dict(data["filippov_locus"]))
+        else
+            d["filippov_grazing"] = _deserialize_filippov_grazing_result(
+                _jsonish_dict(data["filippov_grazing"]))
+        end
+        return d
     elseif analysis_type == "skeleton"
         return Dict(
             "skeleton" => [_jsonish_dict(item) for item in data["skeleton"]],

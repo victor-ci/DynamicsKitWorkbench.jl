@@ -43,6 +43,18 @@ const _deserialize_border_collision_point = deserialize_border_collision_point
 const _border_scenario_predict = border_scenario_predict
 const _serialize_border_scenario_prediction = serialize_border_scenario_prediction
 
+# Flow-side Filippov grazing/sliding diagnostics for ContinuousODE systems with scalar SwitchingEvent
+# guards. The library owns the numerical definitions and wire format.
+const _filippov_grazing_config = FilippovGrazingConfig
+const _filippov_grazing_locus_config = FilippovGrazingLocusConfig
+const _filippov_guard_diagnostic = filippov_guard_diagnostic
+const _filippov_grazing_points = filippov_grazing_points
+const _filippov_grazing_locus = filippov_grazing_locus
+const _serialize_filippov_grazing_result = serialize_filippov_grazing_result
+const _deserialize_filippov_grazing_result = deserialize_filippov_grazing_result
+const _serialize_filippov_grazing_locus_result = serialize_filippov_grazing_locus_result
+const _deserialize_filippov_grazing_locus_result = deserialize_filippov_grazing_locus_result
+
 # Result & diagnostics accessors
 const _branch_points = branch_points
 const _trim_branch_to_period = trim_branch_to_period
