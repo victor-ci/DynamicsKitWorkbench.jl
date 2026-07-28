@@ -22,7 +22,7 @@ import { usePlotViewStore } from '../store/plot-view'
 import { useReferenceStore } from '../store/reference'
 import { useSliceStore } from '../store/slice'
 import { useRefineStore } from '../store/refine'
-import { useRunStore } from '../store/run'
+import { preserveClientDerivedFrom, useRunStore } from '../store/run'
 
 // Plotly is ~1 MB gzipped, so it loads as its own chunk on first use instead
 // of inflating the app bundle.
@@ -116,7 +116,9 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
   const branchView = useBranchViewStore()
   const referenceSession = useReferenceStore((s) => s.session)
   const sliceOrientation = useSliceStore((s) => s.orientation)
-  const sliceFixedValue = useSliceStore((s) => s.fixedValue)
+  const sliceFixedValue = useSliceStore((s) =>
+    s.fixedSessionId === session.id ? s.fixedValue : null,
+  )
   const refineMode = useRefineStore((s) => s.mode)
   const refineSelection = useRefineStore((s) => s.selection)
   const clickWidth = useRefineStore((s) => s.clickWidth)
@@ -168,8 +170,9 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         if (!current) return
         if (enrichment.status === 'complete' || enrichment.status === 'partial') {
           const response = await getRun(session.id)
-          if (!current || useRunStore.getState().session?.id !== session.id) return
-          useRunStore.getState().setSession(response.session)
+          const currentSession = useRunStore.getState().session
+          if (!current || currentSession?.id !== session.id) return
+          useRunStore.getState().setSession(preserveClientDerivedFrom(response.session, currentSession))
           useRunStore.getState().addLog(
             enrichment.status === 'complete'
               ? 'Atlas branch diagnostics and special points are ready.'
@@ -199,6 +202,27 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
       clearInterval(timer)
     }
   }, [session.id, enrichmentStatus])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.closest?.('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return
+      }
+      const runSession = useRunStore.getState().session
+      if (!runSession || runSession.id !== session.id) return
+      if (!analysisCapabilities(runSession.analysisType)?.supportsSlice) return
+      const slice = useSliceStore.getState()
+      if (slice.fixedSessionId !== runSession.id || slice.fixedValue === null) return
+      slice.clearFixedValue()
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [session.id])
 
   useEffect(() => {
     if (!cloudRequest) {

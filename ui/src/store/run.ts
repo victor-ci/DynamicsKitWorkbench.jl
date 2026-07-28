@@ -35,6 +35,23 @@ export function formatDurationMs(ms: number): string {
   return `${Math.floor(ms / 60_000)} m ${Math.round((ms % 60_000) / 1000)} s`
 }
 
+export function preserveClientDerivedFrom(
+  incoming: SessionPayload,
+  current: SessionPayload | null,
+): SessionPayload {
+  if (!current || current.id !== incoming.id) return incoming
+  const currentDerived = (current.uiState as { derivedFrom?: unknown } | undefined)?.derivedFrom
+  const incomingDerived = (incoming.uiState as { derivedFrom?: unknown } | undefined)?.derivedFrom
+  if (currentDerived == null || incomingDerived != null) return incoming
+  return {
+    ...incoming,
+    uiState: {
+      ...((incoming.uiState as Record<string, unknown> | undefined) ?? {}),
+      derivedFrom: currentDerived,
+    },
+  }
+}
+
 interface RunState {
   phase: RunPhase
   session: SessionPayload | null

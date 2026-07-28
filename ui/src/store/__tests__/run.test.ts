@@ -22,6 +22,7 @@ vi.mock('../../api/client', () => ({
 let useRunStore: typeof import('../run').useRunStore
 let beginRunPhase: typeof import('../run').beginRunPhase
 let endRunPhase: typeof import('../run').endRunPhase
+let preserveClientDerivedFrom: typeof import('../run').preserveClientDerivedFrom
 
 const baseSession = (id: string): SessionPayload => ({
   id,
@@ -47,7 +48,7 @@ beforeAll(async () => {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
   })
-  ;({ useRunStore, beginRunPhase, endRunPhase } = await import('../run'))
+  ;({ useRunStore, beginRunPhase, endRunPhase, preserveClientDerivedFrom } = await import('../run'))
 })
 
 describe('run store lifecycle', () => {
@@ -84,6 +85,37 @@ describe('run store lifecycle', () => {
     expect(useRunStore.getState().session?.id).toBe('s1')
     expect(useRunStore.getState().lastRun?.outcome).toBe('complete')
     expect(useRunStore.getState().progressLabel).toBeNull()
+  })
+
+  it('preserves client-only slice provenance on same-session refreshes', () => {
+    const current = {
+      ...baseSession('s1'),
+      uiState: {
+        derivedFrom: {
+          sourceMapSessionId: 'map-1',
+          sourceMapLabel: 'Bifurcation map — Hénon map',
+        },
+      },
+    }
+    const incoming = { ...baseSession('s1'), uiState: {} }
+    const merged = preserveClientDerivedFrom(incoming, current)
+
+    expect((merged.uiState as { derivedFrom?: unknown }).derivedFrom).toEqual(
+      (current.uiState as { derivedFrom?: unknown }).derivedFrom,
+    )
+  })
+
+  it('does not preserve client provenance across different sessions or over server provenance', () => {
+    const current = {
+      ...baseSession('s1'),
+      uiState: { derivedFrom: { sourceMapSessionId: 'map-1' } },
+    }
+    expect(preserveClientDerivedFrom(baseSession('s2'), current).uiState).toBeUndefined()
+    const incoming = {
+      ...baseSession('s1'),
+      uiState: { derivedFrom: { sourceMapSessionId: 'server-map' } },
+    }
+    expect(preserveClientDerivedFrom(incoming, current).uiState).toEqual(incoming.uiState)
   })
 
   it('counts an elapsed timer while running', async () => {

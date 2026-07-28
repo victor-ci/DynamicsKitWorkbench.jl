@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { AdaptiveHeatmapPlotSpec } from '../types'
 import { buildAdaptiveHeatmapFigure } from '../adaptive-heatmap-figure'
-import { adaptiveHeatmapTelemetry, periodHeatmapTicks } from '../build-figure'
+import { adaptiveHeatmapTelemetry, buildPlotFigure, periodHeatmapTicks } from '../build-figure'
+import type { BranchViewState } from '../../store/branch-view'
+import type { PlotControlsState } from '../../store/plot-controls'
 
 const theme = { font: '#eee', grid: '#333', muted: '#888', surface: '#222', border: '#444', accent: '#e8a33c', critical: '#c22f2f' }
+const controls = {
+  showAdaptiveBoundarySegments: true,
+  adaptiveBoundaryLimit: 20_000,
+  labelOverrides: null,
+} as PlotControlsState
+const branchView = {
+  sessionId: null,
+  hidden: {},
+  isolatedIds: null,
+  selectedPeriods: null,
+  selectedSources: null,
+  selectedGenerations: null,
+  hoveredBranchId: null,
+} satisfies BranchViewState
 const emptyBoundary = {
   a: [], b: [], ambiguity: [], kaCode: [], kaPeriod: [], kbCode: [], kbPeriod: [],
   renderedCount: 0, originalCount: 0, capApplied: false,
@@ -264,6 +280,32 @@ describe('buildAdaptiveHeatmapFigure', () => {
       expect(entry.statusCategory).toBeDefined()
       expect(typeof entry.statusCategory).toBe('string')
     }
+  })
+
+  it('can draw the staged slice guide on adaptive maps', () => {
+    const figure = buildPlotFigure(
+      {
+        id: 'adaptive-map',
+        analysisType: 'bifurcation_map',
+        systemKey: 'henon',
+        plot: minimalSpec,
+      },
+      theme,
+      controls,
+      branchView,
+      { sliceLine: { orientation: 'sweepA', value: 0.25 } },
+    )
+
+    expect(figure?.layout.shapes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'line',
+          yref: 'y',
+          y0: 0.25,
+          y1: 0.25,
+        }),
+      ]),
+    )
   })
 })
 
