@@ -33,6 +33,8 @@ export {
  * same config-adoption path presets and slices use. */
 
 const HEATMAP_ZOOM_ANALYSES = new Set(['basins', 'bifurcation_map', 'lyapunov_field', 'codim2_curves'])
+const DERIVED_PARAM_HALF_SPAN_FRACTION = 0.1
+const DERIVED_PARAM_MIN_HALF_SPAN = 0.1
 
 export function heatmapZoomRerunAvailable(
   session: SessionPayload | null,
@@ -249,6 +251,117 @@ export function continueSaddleLoopAvailable(session: SessionPayload | null): boo
     systemSupports(session, 'homoclinic')
 }
 
+interface CycleConnectionSource {
+  kind: 'cycle-connection-source'
+  sourceSessionId: string
+  sourceLabel: string
+  sourceAnalysisType: 'collocation'
+  sourceSystemKey: string
+  sourceBifurcationParam: string
+}
+
+function pendingCycleConnectionSource(): CycleConnectionSource | null {
+  const pending = useRunStore.getState().pendingDerivedFrom as Partial<CycleConnectionSource> | null
+  return pending?.kind === 'cycle-connection-source' &&
+    typeof pending.sourceSessionId === 'string' &&
+    typeof pending.sourceLabel === 'string' &&
+    pending.sourceAnalysisType === 'collocation' &&
+    typeof pending.sourceSystemKey === 'string' &&
+    typeof pending.sourceBifurcationParam === 'string'
+    ? pending as CycleConnectionSource
+    : null
+}
+
+export function markCycleConnectionSourceAvailable(session: SessionPayload | null): boolean {
+  return continueSaddleLoopAvailable(session)
+}
+
+export function markCycleConnectionSource() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !markCycleConnectionSourceAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const primary = typeof rc.bifurcationParam === 'string' ? rc.bifurcationParam : ''
+  if (!primary) {
+    run.addLog('Cannot mark a source cycle: the collocation parameter is missing.', 'error')
+    useUiStore.getState().toast('A valid collocation parameter is required', 'warn')
+    return
+  }
+  run.setPendingDerivedFrom({
+    kind: 'cycle-connection-source',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('collocation')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'collocation',
+    sourceSystemKey: session.systemKey,
+    sourceBifurcationParam: primary,
+  })
+  run.addLog('Cycle-connection source marked. Open the target collocation run, then connect to it.', 'success')
+  useUiStore.getState().toast('Source cycle marked — open the target collocation run')
+}
+
+export function cycleConnectionTargetAvailable(session: SessionPayload | null): boolean {
+  const source = pendingCycleConnectionSource()
+  return !!source &&
+    !!session &&
+    session.id !== source.sourceSessionId &&
+    session.systemKey === source.sourceSystemKey &&
+    continueSaddleLoopAvailable(session)
+}
+
+export function continueCycleConnectionToTarget() {
+  const run = useRunStore.getState()
+  const session = run.session
+  const source = pendingCycleConnectionSource()
+  if (!session || !source || run.phase !== 'idle' || !cycleConnectionTargetAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const analysisParams = (rc.analysisParams as Record<string, unknown>) ?? {}
+  const names = session.paramNames?.length ? session.paramNames : Object.keys(analysisParams)
+  const primary = source.sourceBifurcationParam
+  if (!names.includes(primary)) {
+    run.addLog('Cannot stage a cycle-to-cycle connection: the source parameter is not present on the target system.', 'error')
+    useUiStore.getState().toast('Source and target cycles need the same parameter layout', 'warn')
+    return
+  }
+  const secondary = names.find((name) => name !== primary)
+  if (!secondary) {
+    run.addLog('Cannot stage a cycle-to-cycle connection: the system needs a distinct second parameter.', 'error')
+    useUiStore.getState().toast('A second model parameter is required', 'warn')
+    return
+  }
+  const centerValue = Number(analysisParams[secondary])
+  if (!Number.isFinite(centerValue)) {
+    run.addLog(`Cannot stage a cycle-to-cycle connection: ${secondary} has no finite source value.`, 'error')
+    useUiStore.getState().toast(`A finite ${secondary} value is required`, 'warn')
+    return
+  }
+  const halfSpan = Math.max(
+    Math.abs(centerValue) * DERIVED_PARAM_HALF_SPAN_FRACTION,
+    DERIVED_PARAM_MIN_HALF_SPAN,
+  )
+  const carried: Record<string, unknown> = {
+    ...rc,
+    bifurcationParam: primary,
+    homoclinicParam: secondary,
+    homoclinicMin: centerValue - halfSpan,
+    homoclinicMax: centerValue + halfSpan,
+    homoclinicConnectionKind: 'cycle_connection',
+    homoclinicSourceSessionId: source.sourceSessionId,
+    homoclinicTargetSessionId: session.id,
+  }
+  if (!stageIntoConfigure(session, 'homoclinic', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'cycle-connection',
+    sourceSessionId: source.sourceSessionId,
+    sourceLabel: source.sourceLabel,
+    sourceAnalysisType: 'collocation',
+    targetSessionId: session.id,
+    targetLabel: `${analysisLabel('collocation')} — ${session.systemLabel ?? session.systemKey}`,
+    targetAnalysisType: 'collocation',
+  })
+  run.addLog(`Cycle-to-cycle connection staged in ${secondary}. Review automatic seed settings, then Run.`, 'success')
+  useUiStore.getState().toast(`Cycle-to-cycle connection staged in ${secondary} — review seed settings, then Run`, 'warn')
+}
+
 /** Stage the two-parameter homoclinic locus from a collocation source. */
 export function continueSaddleLoop() {
   const run = useRunStore.getState()
@@ -282,7 +395,10 @@ export function continueSaddleLoop() {
     return
   }
   const center = centerValue
-  const halfSpan = Math.max(Math.abs(center) * 0.1, 0.1)
+  const halfSpan = Math.max(
+    Math.abs(center) * DERIVED_PARAM_HALF_SPAN_FRACTION,
+    DERIVED_PARAM_MIN_HALF_SPAN,
+  )
   const carried: Record<string, unknown> = {
     ...rc,
     homoclinicParam: secondary,

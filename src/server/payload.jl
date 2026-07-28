@@ -2160,6 +2160,7 @@ function _homoclinic_plot_payload(session::WorkbenchSession)
     connection_kind = _as_string(get(branch, "connectionKind", "homoclinic"), "homoclinic")
     series_name = connection_kind == "heteroclinic" ? "Heteroclinic locus" :
                   connection_kind == "saddle_cycle" ? "Saddle-cycle homoclinic locus" :
+                  connection_kind == "cycle_connection" ? "Cycle-to-cycle connection locus" :
                   "Homoclinic locus"
     series = Dict{String, Any}[
         Dict(

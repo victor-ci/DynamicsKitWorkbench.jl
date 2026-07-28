@@ -498,6 +498,73 @@
                 config;
                 sessions_override=Dict{String, Any}(source_id => source_session),
             )
+
+            cycle_config = deepcopy(config)
+            cycle_config["homoclinicConnectionKind"] = "cycle_connection"
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(source_id => source_session),
+            )
+
+            target_session = deepcopy(source_session)
+            target_session.id = "collocation-target"
+            target_session.base_params = [-0.002, 1.2, 0.4]
+            target_session.run_config = deepcopy(config)
+            target_session.run_config["analysisParams"] = Dict("c" => -0.002, "q" => 1.2, "damping" => 0.4)
+            cycle_config["homoclinicTargetSessionId"] = target_session.id
+            resolved_cycle = DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => target_session,
+                ),
+            )
+            @test resolved_cycle.connection_kind === :cycle_connection
+            @test resolved_cycle.target_session_id == target_session.id
+
+            bad_target = deepcopy(target_session)
+            bad_seed = deepcopy(bad_target.data["orbit_branch"]["connectingOrbitSeed"])
+            bad_seed["primaryParamIndex"] = 2
+            bad_target.data = Dict("orbit_branch" => Dict("connectingOrbitSeed" => bad_seed))
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => bad_target,
+                ),
+            )
+
+            far_target = deepcopy(target_session)
+            far_seed = deepcopy(far_target.data["orbit_branch"]["connectingOrbitSeed"])
+            far_seed["primaryParam"] = 0.01
+            far_target.data = Dict("orbit_branch" => Dict("connectingOrbitSeed" => far_seed))
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => far_target,
+                ),
+            )
     end
 
     @testset "Codim-2 organising points" begin

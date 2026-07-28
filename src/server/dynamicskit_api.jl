@@ -169,7 +169,9 @@ const _serialize_codim2_special_point = serialize_codim2_special_point
 const _deserialize_codim2_special_point = deserialize_codim2_special_point
 
 const _connecting_orbit_config = ConnectingOrbitConfig
+const _cycle_connection_seed_config = CycleConnectionSeedConfig
 const _homoclinic_orbit_continuation = homoclinic_orbit_continuation
+const _cycle_connection_continuation = cycle_connection_continuation
 const _serialize_homoclinic_branch_result = serialize_homoclinic_branch_result
 
 # Chaos-source inverse design: coarse-to-fine parameter-space search that finds design

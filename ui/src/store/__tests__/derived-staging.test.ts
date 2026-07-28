@@ -6,6 +6,7 @@ let useCatalogStore: typeof import('../catalog').useCatalogStore
 let useConfigStore: typeof import('../config').useConfigStore
 let useRunStore: typeof import('../run').useRunStore
 let useUiStore: typeof import('../ui').useUiStore
+let adoptSession: typeof import('../session-actions').adoptSession
 
 const system: SystemSpec = {
   id: 'henon',
@@ -94,6 +95,7 @@ beforeAll(async () => {
   ;({ useConfigStore } = await import('../config'))
   ;({ useRunStore } = await import('../run'))
   ;({ useUiStore } = await import('../ui'))
+  ;({ adoptSession } = await import('../session-actions'))
 })
 
 beforeEach(() => {
@@ -196,6 +198,60 @@ describe('propagateTolerances', () => {
         sourceAnalysisType: 'collocation',
       })
       expect(useRunStore.getState().phase).toBe('idle')
+    })
+
+    it('marks a cycle-connection source and stages a target collocation session', () => {
+      derived.markCycleConnectionSource()
+      expect(useRunStore.getState().pendingDerivedFrom).toMatchObject({
+        kind: 'cycle-connection-source',
+        sourceSessionId: 'source-collocation',
+        sourceSystemKey: 'henon',
+        sourceBifurcationParam: 'c',
+      })
+
+      const target = collocationSession()
+      target.id = 'target-collocation'
+      target.runConfig = {
+        ...target.runConfig,
+        analysisParams: { c: -0.002, q: 1.2, damping: 0.4 },
+      }
+      useRunStore.setState({ session: target })
+      expect(derived.cycleConnectionTargetAvailable(target)).toBe(true)
+
+      derived.continueCycleConnectionToTarget()
+      expect(useCatalogStore.getState().selectedAnalysisId).toBe('homoclinic')
+      expect(useConfigStore.getState().runConfig).toMatchObject({
+        bifurcationParam: 'c',
+        homoclinicParam: 'q',
+        homoclinicConnectionKind: 'cycle_connection',
+        homoclinicSourceSessionId: 'source-collocation',
+        homoclinicTargetSessionId: 'target-collocation',
+      })
+      expect(useRunStore.getState().pendingDerivedFrom).toMatchObject({
+        kind: 'cycle-connection',
+        sourceSessionId: 'source-collocation',
+        targetSessionId: 'target-collocation',
+      })
+    })
+
+    it('keeps a marked source while loading a compatible target session', () => {
+      derived.markCycleConnectionSource()
+      const target = collocationSession()
+      target.id = 'target-collocation'
+
+      adoptSession(target, 'target cycle')
+
+      expect(useRunStore.getState().session?.id).toBe('target-collocation')
+      expect(useRunStore.getState().pendingDerivedFrom).toMatchObject({
+        kind: 'cycle-connection-source',
+        sourceSessionId: 'source-collocation',
+      })
+      expect(derived.cycleConnectionTargetAvailable(target)).toBe(true)
+    })
+
+    it('does not offer target staging for the marked source session itself', () => {
+      derived.markCycleConnectionSource()
+      expect(derived.cycleConnectionTargetAvailable(collocationSession())).toBe(false)
     })
 
     it('is unavailable when the collocation result has no finite orbit periods', () => {

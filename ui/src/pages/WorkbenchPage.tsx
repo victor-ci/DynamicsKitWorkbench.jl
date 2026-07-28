@@ -9,9 +9,13 @@ import {
   certifyThisRegion,
   continueSaddleLoop,
   continueSaddleLoopAvailable,
+  continueCycleConnectionToTarget,
+  cycleConnectionTargetAvailable,
   derivedProvenance,
   goBackToDerivedSource,
   heatmapZoomRerunAvailable,
+  markCycleConnectionSource,
+  markCycleConnectionSourceAvailable,
   measureBasinReach,
   measureBasinReachAvailable,
   promoteToAtlas,
@@ -139,6 +143,8 @@ export function WorkbenchPage() {
   const canMeasureBasinReach = measureBasinReachAvailable(session) && runPhase === 'idle'
   const canPropagateTolerances = propagateTolerancesAvailable(session) && runPhase === 'idle'
   const canContinueSaddleLoop = continueSaddleLoopAvailable(session) && runPhase === 'idle'
+  const canMarkCycleConnectionSource = markCycleConnectionSourceAvailable(session) && runPhase === 'idle'
+  const canConnectCycleTarget = cycleConnectionTargetAvailable(session) && runPhase === 'idle'
 
   // Lazy regime-boundary margins (bifurcation_map only).
   const isBifurcationMapSession = session?.analysisType === 'bifurcation_map'
@@ -685,6 +691,7 @@ export function WorkbenchPage() {
           )}
           {canContinueSaddleLoop && (
             <button
+              type="button"
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
               title="Stage the connecting-orbit locus (saddle-loop continuation) from the longest-period collocation orbit"
@@ -693,8 +700,31 @@ export function WorkbenchPage() {
               ⤴ Continue connecting orbit
             </button>
           )}
+          {canMarkCycleConnectionSource && (
+            <button
+              type="button"
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Mark this collocation orbit as the source cycle for a cycle-to-cycle connection"
+              onClick={markCycleConnectionSource}
+            >
+              ⊙ Mark source cycle
+            </button>
+          )}
+          {canConnectCycleTarget && (
+            <button
+              type="button"
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a cycle-to-cycle connection from the marked source cycle to this target cycle"
+              onClick={continueCycleConnectionToTarget}
+            >
+              ⟿ Connect marked cycle
+            </button>
+          )}
           {canPropagateTolerances && !showModeComparison && (
             <button
+              type="button"
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
               title="Stage a tolerance regime-map run from this bifurcation map"

@@ -557,6 +557,17 @@ function _workbench_analysis_option_docs()
         "homoclinicOrbitStride" => "Retain one normalized trajectory every N locus samples, plus endpoints and detected special points.",
         "homoclinicMaxSavedOrbits" => "Maximum retained normalized trajectories. Endpoints are always kept; detected special-point orbits take priority when the cap permits. The full parameter locus is always kept.",
         "homoclinicBothside" => "Continue in both directions from the corrected saddle-loop seed.",
+        "homoclinicConnectionKind" => "Connection type: a single-source saddle loop, or an automatically seeded source-cycle to target-cycle connection staged from two collocation runs.",
+        "homoclinicTargetSessionId" => "Target collocation session used only for cycle-to-cycle connections.",
+        "cycleSeedSourcePhases" => "Number of source-cycle phases sampled when launching automatic seed trajectories.",
+        "cycleSeedTargetPhases" => "Number of target-cycle phases used when scoring automatic seed trajectories.",
+        "cycleSeedPerturbation" => "Initial distance from the source cycle along an unstable Floquet direction.",
+        "cycleSeedMaxTime" => "Maximum forward integration time for each automatic seed launch.",
+        "cycleSeedMinTime" => "Ignore automatic seed approaches before this elapsed time.",
+        "cycleSeedSamples" => "Saved time samples per automatic seed launch.",
+        "cycleSeedDistanceTolerance" => "Required approach distance to the target cycle before an automatic seed is accepted.",
+        "cycleSeedMaxDirections" => "Maximum number of unstable Floquet basis directions sampled at each source phase.",
+        "cycleSeedPrimaryTolerance" => "Allowed difference between the source and target collocation parameter values before the workbench refuses two-source staging.",
         # Solver / continuation (advanced)
         "reltol" => "Relative error tolerance for the ODE integrator on continuous systems.",
         "abstol" => "Absolute error tolerance for the ODE integrator on continuous systems.",
@@ -776,7 +787,18 @@ function _workbench_analysis_option_schema()
         Dict("key" => "homoclinicOrbitStride", "label" => "Saved-orbit stride", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicOrbitStrideField", "inputId" => "homoclinicOrbitStride", "appliesTo" => ["homoclinic"], "default" => 10, "advanced" => true),
         Dict("key" => "homoclinicMaxSavedOrbits", "label" => "Max saved orbits", "type" => "int", "group" => "homoclinic", "fieldId" => "homoclinicMaxSavedOrbitsField", "inputId" => "homoclinicMaxSavedOrbits", "appliesTo" => ["homoclinic"], "default" => 25, "advanced" => true),
         Dict("key" => "homoclinicBothside", "label" => "Continue both directions", "type" => "bool", "group" => "homoclinic", "fieldId" => "homoclinicBothsideField", "inputId" => "homoclinicBothside", "appliesTo" => ["homoclinic"], "default" => true, "advanced" => true),
+        Dict("key" => "homoclinicConnectionKind", "label" => "Connection type", "type" => "select", "group" => "homoclinic", "fieldId" => "homoclinicConnectionKindField", "inputId" => "homoclinicConnectionKind", "appliesTo" => ["homoclinic"], "default" => "homoclinic", "options" => [Dict("value" => "homoclinic", "label" => "Saddle loop"), Dict("value" => "cycle_connection", "label" => "Cycle-to-cycle")], "advanced" => true),
         Dict("key" => "homoclinicSourceSessionId", "label" => "Source session", "type" => "string", "group" => "homoclinic", "fieldId" => "homoclinicSourceSessionIdField", "inputId" => "homoclinicSourceSessionId", "appliesTo" => ["homoclinic"], "default" => ""),
+        Dict("key" => "homoclinicTargetSessionId", "label" => "Target session", "type" => "string", "group" => "homoclinic", "fieldId" => "homoclinicTargetSessionIdField", "inputId" => "homoclinicTargetSessionId", "appliesTo" => ["homoclinic"], "default" => "", "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection")),
+        Dict("key" => "cycleSeedSourcePhases", "label" => "Source phases", "type" => "int", "group" => "homoclinic", "fieldId" => "cycleSeedSourcePhasesField", "inputId" => "cycleSeedSourcePhases", "appliesTo" => ["homoclinic"], "default" => 24, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedTargetPhases", "label" => "Target phases", "type" => "int", "group" => "homoclinic", "fieldId" => "cycleSeedTargetPhasesField", "inputId" => "cycleSeedTargetPhases", "appliesTo" => ["homoclinic"], "default" => 24, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedPerturbation", "label" => "Seed perturbation", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "cycleSeedPerturbationField", "inputId" => "cycleSeedPerturbation", "appliesTo" => ["homoclinic"], "default" => 1e-3, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedMaxTime", "label" => "Seed max time", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "cycleSeedMaxTimeField", "inputId" => "cycleSeedMaxTime", "appliesTo" => ["homoclinic"], "default" => 100.0, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedMinTime", "label" => "Seed min time", "type" => "optional_number", "group" => "homoclinic", "fieldId" => "cycleSeedMinTimeField", "inputId" => "cycleSeedMinTime", "appliesTo" => ["homoclinic"], "default" => 1e-3, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedSamples", "label" => "Seed samples", "type" => "int", "group" => "homoclinic", "fieldId" => "cycleSeedSamplesField", "inputId" => "cycleSeedSamples", "appliesTo" => ["homoclinic"], "default" => 1200, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedDistanceTolerance", "label" => "Seed distance tolerance", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "cycleSeedDistanceToleranceField", "inputId" => "cycleSeedDistanceTolerance", "appliesTo" => ["homoclinic"], "default" => 5e-2, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedMaxDirections", "label" => "Seed directions", "type" => "int", "group" => "homoclinic", "fieldId" => "cycleSeedMaxDirectionsField", "inputId" => "cycleSeedMaxDirections", "appliesTo" => ["homoclinic"], "default" => 4, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
+        Dict("key" => "cycleSeedPrimaryTolerance", "label" => "Source-target parameter tolerance", "type" => "optional_positive_number", "group" => "homoclinic", "fieldId" => "cycleSeedPrimaryToleranceField", "inputId" => "cycleSeedPrimaryTolerance", "appliesTo" => ["homoclinic"], "default" => 1e-4, "dependsOn" => Dict("key" => "homoclinicConnectionKind", "equals" => "cycle_connection"), "advanced" => true),
         Dict("key" => "solver", "label" => "Solver", "type" => "select", "group" => "solver", "fieldId" => "solverField", "inputId" => "solverSelect", "appliesTo" => ["atlas", "continuation", "codim2_curves", "brute_force", "lyapunov_spectrum", "power_spectrum", "filippov_grazing", "collocation", "homoclinic", "skeleton", "robust_chaos", "robust_chaos_region", "chaos_design"], "systemKinds" => ["continuous"], "default" => "auto"),
         Dict("key" => "nInitial", "label" => "Initial seeds", "type" => "int", "group" => "solver", "fieldId" => "nInitialField", "inputId" => "nInitial", "appliesTo" => ["atlas", "continuation", "skeleton"], "default" => 8),
         Dict("key" => "maxBranchesPerPeriod", "label" => "Max branches per period", "type" => "int", "group" => "continuation", "fieldId" => "maxBranchesPerPeriodField", "inputId" => "maxBranchesPerPeriod", "appliesTo" => ["continuation"], "default" => 3),
@@ -1284,6 +1306,17 @@ function _apply_workbench_extended_analysis_support!(specs::Vector{<:AbstractDic
         defaults["homoclinicMin"] = get(defaults, "homoclinicMin", 0.0)
         defaults["homoclinicMax"] = get(defaults, "homoclinicMax", 1.0)
         defaults["homoclinicMaxReturnTime"] = get(defaults, "homoclinicMaxReturnTime", 100.0)
+        defaults["homoclinicConnectionKind"] = get(defaults, "homoclinicConnectionKind", "homoclinic")
+        defaults["homoclinicTargetSessionId"] = get(defaults, "homoclinicTargetSessionId", "")
+        defaults["cycleSeedSourcePhases"] = get(defaults, "cycleSeedSourcePhases", 24)
+        defaults["cycleSeedTargetPhases"] = get(defaults, "cycleSeedTargetPhases", 24)
+        defaults["cycleSeedPerturbation"] = get(defaults, "cycleSeedPerturbation", 1e-3)
+        defaults["cycleSeedMaxTime"] = get(defaults, "cycleSeedMaxTime", defaults["homoclinicMaxReturnTime"])
+        defaults["cycleSeedMinTime"] = get(defaults, "cycleSeedMinTime", 1e-3)
+        defaults["cycleSeedSamples"] = get(defaults, "cycleSeedSamples", 1200)
+        defaults["cycleSeedDistanceTolerance"] = get(defaults, "cycleSeedDistanceTolerance", 5e-2)
+        defaults["cycleSeedMaxDirections"] = get(defaults, "cycleSeedMaxDirections", 4)
+        defaults["cycleSeedPrimaryTolerance"] = get(defaults, "cycleSeedPrimaryTolerance", 1e-4)
         defaults["rcMinLyapunovPositiveFraction"] = get(defaults, "rcMinLyapunovPositiveFraction", 0.9)
         defaults["rcMinLyapunovResolvedFraction"] = get(defaults, "rcMinLyapunovResolvedFraction", 0.9)
         defaults["rcMinChaoticBasinFraction"] = get(defaults, "rcMinChaoticBasinFraction", 0.8)

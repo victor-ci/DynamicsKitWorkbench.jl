@@ -1507,6 +1507,7 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
                                   source;
                                   log::Union{Nothing, Function}=nothing)
     primary_index = source.primary_param_index
+    connection_kind = get(source, :connection_kind, :homoclinic)
     secondary_name = Symbol(_as_string(
         get(run_config, "homoclinicParam", ""),
         "",
@@ -1532,7 +1533,7 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
     )
     config = _connecting_orbit_config(
         continuation=hom_continuation,
-        kind=:homoclinic,
+        kind=connection_kind,
         epsilon_start=_as_float(get(run_config, "homoclinicEpsilonStart", nothing), NaN),
         epsilon_end=_as_float(get(run_config, "homoclinicEpsilonEnd", nothing), NaN),
         max_return_time=_as_float(get(run_config, "homoclinicMaxReturnTime", 100.0), 100.0),
@@ -1544,26 +1545,57 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
         max_saved_orbits=_as_int(get(run_config, "homoclinicMaxSavedOrbits", 25), 25),
         bothside=_as_bool(get(run_config, "homoclinicBothside", true), true),
     )
-    !isnothing(log) && log(
-        "Homoclinic continuation started: source=$(String(sys.param_names[primary_index])), " *
-        "locus=$(String(secondary_name)), range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], " *
-        "collocationSession=$(source.source_session_id), sourceReturnTime=$(round(source.return_time; digits=6))")
     seed_params = copy(base_params)
     seed_params[primary_index] = source.primary_param
-    result = _homoclinic_orbit_continuation(
-        sys,
-        config;
-        primary_param_index=primary_index,
-        orbit_guess=source.states,
-        truncation_time=last(source.t) - first(source.t),
-        base_params=seed_params,
-        source_period=source.orbit_period,
-        source_index=source.branch_index,
-        provenance="collocation-session-seed",
-    )
+    result = if connection_kind === :cycle_connection
+        target = source.target
+        seed_params[primary_index] = 0.5 * (source.primary_param + target.primary_param)
+        seed_cfg = _cycle_connection_seed_config(
+            source_phase_samples=_as_int(get(run_config, "cycleSeedSourcePhases", 24), 24),
+            target_phase_samples=_as_int(get(run_config, "cycleSeedTargetPhases", 24), 24),
+            perturbation=_as_float(get(run_config, "cycleSeedPerturbation", 1e-3), 1e-3),
+            max_time=_as_float(get(run_config, "cycleSeedMaxTime", min(config.max_return_time, 100.0)), min(config.max_return_time, 100.0)),
+            min_time=_as_float(get(run_config, "cycleSeedMinTime", 1e-3), 1e-3),
+            sample_count=_as_int(get(run_config, "cycleSeedSamples", 1200), 1200),
+            distance_tolerance=_as_float(get(run_config, "cycleSeedDistanceTolerance", 5e-2), 5e-2),
+            max_directions=_as_int(get(run_config, "cycleSeedMaxDirections", 4), 4),
+        )
+        !isnothing(log) && log(
+            "Cycle-connection continuation started: sourceSession=$(source.source_session_id), " *
+            "targetSession=$(source.target_session_id), locus=$(String(secondary_name)), " *
+            "range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], automatic seed search")
+        _cycle_connection_continuation(
+            sys,
+            config;
+            primary_param_index=primary_index,
+            source_cycle_states=source.states,
+            source_cycle_period=last(source.t) - first(source.t),
+            target_cycle_states=target.states,
+            target_cycle_period=last(target.t) - first(target.t),
+            base_params=seed_params,
+            seed_config=seed_cfg,
+            provenance="two-collocation-session-seed",
+        )
+    else
+        !isnothing(log) && log(
+            "Homoclinic continuation started: source=$(String(sys.param_names[primary_index])), " *
+            "locus=$(String(secondary_name)), range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], " *
+            "collocationSession=$(source.source_session_id), sourceReturnTime=$(round(source.return_time; digits=6))")
+        _homoclinic_orbit_continuation(
+            sys,
+            config;
+            primary_param_index=primary_index,
+            orbit_guess=source.states,
+            truncation_time=last(source.t) - first(source.t),
+            base_params=seed_params,
+            source_period=source.orbit_period,
+            source_index=source.branch_index,
+            provenance="collocation-session-seed",
+        )
+    end
     wire = _serialize_homoclinic_branch_result(result)
     !isnothing(log) && log(
-        "Homoclinic continuation complete: $(length(result.primary_values)) locus samples, " *
+        "Connecting-orbit continuation complete: $(length(result.primary_values)) locus samples, " *
         "$(length(result.orbits)) stored trajectories")
     return Dict(
         "homoclinic_branch" => wire,
@@ -3379,7 +3411,8 @@ function _validate_source_session_compatibility(
         system_key::AbstractString,
         resolved_options::AbstractDict,
         import_source::AbstractDict,
-        base_params::Vector{Float64})
+        base_params::Vector{Float64};
+        check_base_params::Bool=true)
     same_system = isempty(system_key) ?
         (source.system.name == sys.name) :
         (source.system_key == String(system_key))
@@ -3390,8 +3423,10 @@ function _validate_source_session_compatibility(
     _workbench_import_fingerprint(source.import_source) ==
         _workbench_import_fingerprint(import_source) || throw(ArgumentError(
         "Source session '$source_id' used a different imported-system source; re-stage from a matching run."))
-    source.base_params == base_params || throw(ArgumentError(
-        "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    if check_base_params
+        source.base_params == base_params || throw(ArgumentError(
+            "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    end
     return source
 end
 
@@ -3420,7 +3455,11 @@ function _resolve_homoclinic_source(
         import_source::AbstractDict,
         base_params::Vector{Float64},
         run_config::Dict{String, Any};
-        sessions_override::Union{Nothing, AbstractDict}=nothing)
+        sessions_override::Union{Nothing, AbstractDict}=nothing,
+        check_base_params::Bool=true)
+    connection_kind = Symbol(_as_string(get(run_config, "homoclinicConnectionKind", "homoclinic"), "homoclinic"))
+    connection_kind in (:homoclinic, :cycle_connection) || throw(ArgumentError(
+        "Unsupported connecting-orbit kind '$(connection_kind)'."))
     source_id = _as_string(get(run_config, "homoclinicSourceSessionId", ""), "")
     isempty(source_id) && throw(ArgumentError(
         "Homoclinic continuation is a derived analysis: stage it from a completed collocation run."))
@@ -3431,7 +3470,8 @@ function _resolve_homoclinic_source(
     source.analysis_type == "collocation" || throw(ArgumentError(
         "Homoclinic continuation must derive from a collocation run; source session '$source_id' is a '$(source.analysis_type)' run."))
     _validate_source_session_compatibility(
-        source, source_id, sys, system_key, resolved_options, import_source, base_params)
+        source, source_id, sys, system_key, resolved_options, import_source, base_params;
+        check_base_params=check_base_params && connection_kind === :homoclinic)
 
     source_primary_index = _resolve_param_index(sys, source.run_config)
     requested_primary_index = _resolve_param_index(sys, run_config)
@@ -3470,7 +3510,7 @@ function _resolve_homoclinic_source(
         throw(ArgumentError(
             "Stored collocation seed return time does not match its time samples."))
 
-    return (
+    source_tuple = (
         source_session_id=source_id,
         evidence_key=_evidence_key(seed),
         branch_index=branch_index,
@@ -3481,6 +3521,31 @@ function _resolve_homoclinic_source(
         t=t,
         states=states,
     )
+    connection_kind === :homoclinic && return merge(source_tuple, (connection_kind=:homoclinic,))
+
+    target_id = _as_string(get(run_config, "homoclinicTargetSessionId", ""), "")
+    isempty(target_id) && throw(ArgumentError(
+        "Cycle-to-cycle connection needs a target collocation session. Mark a source cycle, open a target collocation run, and stage the connection."))
+    target_id == source_id && throw(ArgumentError(
+        "Cycle-to-cycle connection requires distinct source and target collocation sessions."))
+    target_run_config = copy(run_config)
+    target_run_config["homoclinicSourceSessionId"] = target_id
+    delete!(target_run_config, "homoclinicTargetSessionId")
+    delete!(target_run_config, "homoclinicConnectionKind")
+    target_tuple = _resolve_homoclinic_source(
+        sys, system_key, resolved_options, import_source, base_params,
+        target_run_config; sessions_override=sessions_override, check_base_params=false)
+    target_tuple.primary_param_index == source_tuple.primary_param_index || throw(ArgumentError(
+        "Source and target collocation sessions must use the same continuation parameter."))
+    tolerance = _as_float(get(run_config, "cycleSeedPrimaryTolerance", 1e-4), 1e-4)
+    abs(target_tuple.primary_param - source_tuple.primary_param) <= tolerance || throw(ArgumentError(
+        "Source and target cycle parameter values differ by $(abs(target_tuple.primary_param - source_tuple.primary_param)); " *
+        "increase Cycle seed primary tolerance only when the cycles are intentionally nearby seeds for the same connection."))
+    return merge(source_tuple, (
+        connection_kind=:cycle_connection,
+        target=target_tuple,
+        target_session_id=target_id,
+    ))
 end
 
 function _reach_same_param_roles(sys::DynamicalSystem, source_cfg::AbstractDict, derived_cfg::Dict{String, Any})
