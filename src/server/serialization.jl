@@ -212,13 +212,28 @@ function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
         "systemName" => result.system_name,
         "paramNames" => [String(result.param_names[1]), String(result.param_names[2])],
         "timestamp" => _serialize_timestamp(result.timestamp),
-        "computeBackend" => String(result.compute_backend)
+        "computeBackend" => String(result.compute_backend),
+        "lyapunovMethod" => String(_lyapunov_field_method(result)),
+        "normalization" => String(_lyapunov_field_normalization(result))
     )
 end
 
+const _VALID_LYAPUNOV_METHODS = ("variational", "two_trajectory")
+const _VALID_NORMALIZATIONS = ("flow_time", "per_return", "per_iteration", "unspecified")
+
 function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString, <:Any})
     param_names = data["paramNames"]
-    return LyapunovFieldResult(
+    # Backward compatibility: older results may lack lyapunovMethod/normalization; default to
+    # two_trajectory/unspecified so they are not guessed as the newer variational path.
+    raw_method = _as_string(get(data, "lyapunovMethod", "two_trajectory"), "two_trajectory")
+    raw_method in _VALID_LYAPUNOV_METHODS || error(
+        "Unknown serialized Lyapunov method $(repr(raw_method)); expected one of $(_VALID_LYAPUNOV_METHODS).")
+    lyapunov_method = Symbol(raw_method)
+    raw_norm = _as_string(get(data, "normalization", "unspecified"), "unspecified")
+    raw_norm in _VALID_NORMALIZATIONS || error(
+        "Unknown serialized Lyapunov normalization $(repr(raw_norm)); expected one of $(_VALID_NORMALIZATIONS).")
+    normalization = Symbol(raw_norm)
+    return _workbench_lyapunov_field_result(
         Float64[_as_float(v) for v in data["aGrid"]],
         Float64[_as_float(v) for v in data["bGrid"]],
         _matrix_from_rows(data["exponents"], Float64),
@@ -229,7 +244,9 @@ function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString,
         _as_string(data["systemName"], ""),
         (Symbol(_as_string(first(param_names), "a")), Symbol(_as_string(last(param_names), "b"))),
         _deserialize_timestamp(data["timestamp"]);
-        compute_backend=_workbench_deserialize_compute_backend(data)
+        compute_backend=_workbench_deserialize_compute_backend(data),
+        lyapunov_method=lyapunov_method,
+        normalization=normalization
     )
 end
 
@@ -469,6 +486,16 @@ function _serialize_session_data(session::WorkbenchSession)
             "spectrum_param_name" => String(get(session.data, "spectrum_param_name", Symbol("p"))),
             "spectrum_param_values" => copy(get(session.data, "spectrum_param_values", Float64[]))
         )
+    elseif session.analysis_type == "filippov_grazing"
+        d = Dict{String, Any}(
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(session.data, "filippov_locus")
+            d["filippov_locus"] = _serialize_filippov_grazing_locus_result(session.data["filippov_locus"])
+        else
+            d["filippov_grazing"] = _serialize_filippov_grazing_result(session.data["filippov_grazing"])
+        end
+        return d
     elseif session.analysis_type == "skeleton"
         return Dict("skeleton" => _plain(session.data["skeleton"]), "skeleton_param" => session.data["skeleton_param"])
     elseif session.analysis_type == "basins"
@@ -488,6 +515,11 @@ function _serialize_session_data(session::WorkbenchSession)
            session.data["mode_assimilation"] isa ModeSequenceAlignment
             d["mode_assimilation"] =
                 _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
         end
         return d
     elseif session.analysis_type == "branch_reachability"
@@ -515,13 +547,43 @@ function _serialize_session_data(session::WorkbenchSession)
             "Robust-chaos session is missing its atlas snapshot.")
         cont_config isa ContinuationConfig || error(
             "Robust-chaos session is missing its continuation config.")
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_certificate" => _serialize_robust_chaos_certificate(cert),
             "robust_chaos_evidence" => _serialize_robust_chaos_evidence(evidence),
             "robust_chaos_atlas_snapshot" => _serialize_snapshot(atlas_snapshot),
             "robust_chaos_cont_config" => _serialize_continuation_config(cont_config),
             "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
+        end
+        return d
+    elseif session.analysis_type == "robust_chaos_region"
+        result = get(session.data, "robust_chaos_region_result", nothing)
+        _is_robust_chaos_region_result(result) || error(
+            "Robust-chaos region session is missing its result.")
+        d = Dict{String, Any}(
+            "robust_chaos_region_result" => _serialize_robust_chaos_region_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(session.data, "mode_assimilation") &&
+           session.data["mode_assimilation"] isa ModeSequenceAlignment
+            d["mode_assimilation"] =
+                _serialize_mode_sequence_alignment(session.data["mode_assimilation"])
+        end
+        if haskey(session.data, "hardware_acceptance") &&
+           session.data["hardware_acceptance"] isa HardwareAcceptanceResult
+            d["hardware_acceptance"] =
+                _serialize_hardware_acceptance_result(session.data["hardware_acceptance"])
+        end
+        return d
     elseif session.analysis_type == "chaos_design"
         result = get(session.data, "chaos_design_result", nothing)
         result isa ChaosDesignResult || error(
@@ -650,6 +712,18 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             "spectrum_param_name" => Symbol(_as_string(data["spectrum_param_name"], "")),
             "spectrum_param_values" => Float64[_as_float(v) for v in data["spectrum_param_values"]]
         )
+    elseif analysis_type == "filippov_grazing"
+        d = Dict{String, Any}(
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(data, "filippov_locus")
+            d["filippov_locus"] = _deserialize_filippov_grazing_locus_result(
+                _jsonish_dict(data["filippov_locus"]))
+        else
+            d["filippov_grazing"] = _deserialize_filippov_grazing_result(
+                _jsonish_dict(data["filippov_grazing"]))
+        end
+        return d
     elseif analysis_type == "skeleton"
         return Dict(
             "skeleton" => [_jsonish_dict(item) for item in data["skeleton"]],
@@ -671,6 +745,10 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
             d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
                 _jsonish_dict(data["mode_assimilation"]))
         end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
         return d
     elseif analysis_type == "branch_reachability"
         return Dict(
@@ -687,7 +765,7 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
     elseif analysis_type == "robust_chaos"
         evidence = _deserialize_robust_chaos_evidence(
             _jsonish_dict(data["robust_chaos_evidence"]))
-        return Dict{String, Any}(
+        d = Dict{String, Any}(
             "robust_chaos_certificate" => evidence.certificate,
             "robust_chaos_evidence" => evidence,
             "robust_chaos_atlas_snapshot" => _deserialize_snapshot(
@@ -696,6 +774,30 @@ function _deserialize_session_data(analysis_type::String, data::AbstractDict{<:A
                 _jsonish_dict(data["robust_chaos_cont_config"])),
             "diagnostics" => _jsonish_dict(data["diagnostics"]),
         )
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
+        end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
+        return d
+    elseif analysis_type == "robust_chaos_region"
+        d = Dict{String, Any}(
+            "robust_chaos_region_result" => _deserialize_robust_chaos_region_result(
+                _jsonish_dict(data["robust_chaos_region_result"])),
+            "diagnostics" => _jsonish_dict(get(data, "diagnostics", Dict{String, Any}())),
+        )
+        if haskey(data, "mode_assimilation") && data["mode_assimilation"] isa AbstractDict
+            d["mode_assimilation"] = _deserialize_mode_sequence_alignment(
+                _jsonish_dict(data["mode_assimilation"]))
+        end
+        if haskey(data, "hardware_acceptance") && data["hardware_acceptance"] isa AbstractDict
+            d["hardware_acceptance"] = _deserialize_hardware_acceptance_result(
+                _jsonish_dict(data["hardware_acceptance"]))
+        end
+        return d
     elseif analysis_type == "chaos_design"
         return Dict{String, Any}(
             "chaos_design_result" => _deserialize_chaos_design_result(

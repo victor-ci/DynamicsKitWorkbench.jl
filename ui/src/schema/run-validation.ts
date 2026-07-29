@@ -199,6 +199,19 @@ export function validateRunConfig(
   if (analysisType === 'phase_portrait') {
     pair('phaseTimeStart', 'phaseTimeStop', 'Phase time range')
   }
+  if (analysisType === 'filippov_grazing') {
+    pair('filippovTimeStart', 'filippovTimeStop', 'Filippov time range')
+    if (runConfig.filippovMode === 'locus') {
+      pair('filippovPrimaryMin', 'filippovPrimaryMax', 'Filippov primary range')
+      pair('filippovSecondaryMin', 'filippovSecondaryMax', 'Filippov secondary range')
+      const message = validateDistinctValues(
+        runConfig.filippovPrimaryParam,
+        runConfig.filippovSecondaryParam,
+        'Filippov primary and secondary parameters must be different.',
+      )
+      if (message) issues.push(message)
+    }
+  }
   if (analysisType === 'power_spectrum' || (analysisType === 'chaos_design' && systemKind === 'continuous')) {
     pair('spectrumTimeStart', 'spectrumTimeStop', 'Spectrum time range')
     const start = finite('spectrumTimeStart')

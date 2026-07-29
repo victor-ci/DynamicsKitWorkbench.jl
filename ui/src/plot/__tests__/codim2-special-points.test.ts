@@ -161,6 +161,70 @@ describe('codim2TableRow', () => {
     expect(row!.normalFormSummary).toContain('supercritical')
   })
 
+  it('prefers codim-2 normal-form summaries when present', () => {
+    const row = codim2TableRow(
+      makePt({
+        kind: 'cusp',
+        normalForm: {
+          kind: 'fold',
+          coefficientName: 'b',
+          coefficient: 0,
+          criticality: 'degenerate',
+          status: 'degenerate',
+          convention: 'default',
+        },
+        codim2NormalForm: {
+          kind: 'cusp',
+          coefficientNames: ['cusp_cubic'],
+          coefficients: [1.25],
+          criticality: 'positive',
+          status: 'ok',
+          convention: 'default',
+        },
+      }),
+      0,
+    )
+    expect(row!.normalFormSummary).toContain('cusp_cubic =')
+    expect(row!.normalFormSummary).toContain('positive')
+    expect(row!.normalFormSummary).not.toContain('b =')
+  })
+
+  it('omits normalized ok status from codim-2 summaries', () => {
+    const row = codim2TableRow(
+      makePt({
+        codim2NormalForm: {
+          kind: 'fold_flip',
+          coefficientNames: ['fold_gap'],
+          coefficients: [1e-8],
+          criticality: 'nondegenerate',
+          status: ':OK ',
+          convention: 'default',
+        },
+      }),
+      0,
+    )
+    expect(row!.normalFormSummary).toContain('fold_gap =')
+    expect(row!.normalFormSummary).not.toContain('OK')
+    expect(row!.normalFormSummary).not.toContain('ok')
+  })
+
+  it('reports non-ok codim-2 status when coefficients are invalid', () => {
+    const row = codim2TableRow(
+      makePt({
+        codim2NormalForm: {
+          kind: 'bautin',
+          coefficientNames: ['second_lyapunov'],
+          coefficients: [Number.POSITIVE_INFINITY, Number.NaN],
+          criticality: 'unclassified',
+          status: ' reduction_unavailable ',
+          convention: 'default',
+        },
+      }),
+      0,
+    )
+    expect(row!.normalFormSummary).toBe('codim-2 reduction_unavailable')
+  })
+
   it('produces a stable unique id per row', () => {
     const row1 = codim2TableRow(makePt(), 0)
     const row2 = codim2TableRow(makePt({ primaryParam: 0.7 }), 1)

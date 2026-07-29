@@ -92,6 +92,10 @@ function _ode_jacobian_method_from_run_config(run_config::AbstractDict{<:Abstrac
     return method
 end
 
+function _atlas_recon_calibration_from_run_config(run_config::AbstractDict{<:AbstractString, <:Any})
+    return _workbench_atlas_recon_calibration_mode(get(run_config, "atlasReconCalibration", "fixed"))
+end
+
 
 function _as_float_vector_list(value, field_name::AbstractString)
     isnothing(value) && return Vector{Vector{Float64}}()
@@ -143,8 +147,22 @@ _workbench_solver(sys::ContinuousODE, solver_key::String, base_params::Vector{Fl
 _workbench_solver(sys::DiscreteMap, solver_key::String, base_params::Vector{Float64}) = nothing
 
 """Whether `key` names CPU or a GPU backend currently available to this process."""
+_workbench_test_compute_backend_enabled() =
+    lowercase(strip(get(ENV, "DYNAMICSKIT_WORKBENCH_ENABLE_TEST_BACKEND", ""))) in ("1", "true", "yes", "on")
+
 _workbench_known_compute_backend_key(key::AbstractString) =
-    key == "cpu" || key in String.(available_gpu_backends())
+    key == "cpu" || (_workbench_test_compute_backend_enabled() && key == "_ka_cpu_test") || key in String.(available_gpu_backends())
+
+"""
+Normalize the raw `run_config["computeBackend"]` value to lowercase/stripped form. Shared by
+`_workbench_compute_backend` and any caller (e.g. the two-trajectory GPU guard in
+`_run_lyapunov_field_analysis`) that needs to classify the requested backend as CPU/auto vs. an
+explicit vendor pick before DynamicsKit resolves it — keeping the two in lockstep prevents a
+differently-cased or whitespace-padded value from being read as CPU/auto by one and as an unknown
+vendor by the other.
+"""
+_workbench_compute_backend_key(run_config::AbstractDict{<:AbstractString, <:Any}, default::AbstractString="cpu") =
+    lowercase(strip(_as_string(get(run_config, "computeBackend", default), default)))
 
 """
 Resolve the workbench `computeBackend` run-config key ("cpu" | "auto" | a GPU vendor name, e.g.
@@ -152,7 +170,7 @@ Resolve the workbench `computeBackend` run-config key ("cpu" | "auto" | a GPU ve
 conversion; DynamicsKit performs the run-specific eligibility check.
 """
 function _workbench_compute_backend(run_config::AbstractDict{<:AbstractString, <:Any})
-    key = lowercase(strip(_as_string(get(run_config, "computeBackend", "cpu"), "cpu")))
+    key = _workbench_compute_backend_key(run_config)
     isempty(key) && return cpu_backend()
     key == "cpu" && return cpu_backend()
     key == "auto" && return auto_backend()
@@ -216,7 +234,10 @@ function _imported_system_spec(source::Dict{String, Any}, sys::DynamicalSystem, 
         key = String(name)
         param_docs[key] = get(provided_docs, key, "User-defined parameter $(key).")
     end
-    default_supported = sys isa ContinuousODE ? ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"] : ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map"]
+    default_supported = sys isa ContinuousODE ?
+        vcat(["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
+             isempty(switching_events(sys)) ? String[] : ["filippov_grazing"]) :
+        ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map"]
     supported = String[_as_string(item, "") for item in get(source, "supportedAnalyses", Any[]) if !isempty(strip(_as_string(item, "")))]
     isempty(supported) && (supported = default_supported)
     default_analysis_defaults = Dict(
@@ -365,6 +386,18 @@ function _instantiate_workbench_system(key::String, system_options::AbstractDict
             "T" => 100e-6
         ])
         return _invoke_constructor(boost_converter, resolved), resolved
+    elseif key == "cuk_converter"
+        resolved = _resolve_numeric_system_options(
+            system_options,
+            _fourth_order_converter_constructor_defaults(:cuk),
+        )
+        return _invoke_constructor(cuk_converter, resolved), resolved
+    elseif key == "sepic_converter"
+        resolved = _resolve_numeric_system_options(
+            system_options,
+            _fourth_order_converter_constructor_defaults(:sepic),
+        )
+        return _invoke_constructor(sepic_converter, resolved), resolved
     elseif key == "colpitts_simple"
         resolved = _resolve_numeric_system_options(system_options, [
             "R1" => 425.0,

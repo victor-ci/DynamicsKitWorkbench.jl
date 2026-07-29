@@ -4,6 +4,39 @@
 # Default state-variable names for an n-dimensional system (x1, x2, …).
 _default_state_names(dim::Int) = [Symbol(:x, i) for i in 1:dim]
 
+function _workbench_atlas_recon_calibration_mode(value)
+    raw = lowercase(strip(string(value)))
+    raw in ("fixed", "auto") ||
+        error("Expected atlasReconCalibration to be fixed or auto; got $(repr(value)).")
+    return Symbol(raw)
+end
+
+_lyapunov_field_method(result::LyapunovFieldResult) = result.lyapunov_method
+
+_lyapunov_field_normalization(result::LyapunovFieldResult) = result.normalization
+
+function _workbench_lyapunov_field_result(a_grid,
+                                          b_grid,
+                                          exponents,
+                                          classification_status_codes,
+                                          estimation_status_codes,
+                                          sample_counts,
+                                          neutral_tolerance,
+                                          system_name,
+                                          param_names,
+                                          timestamp;
+                                          compute_backend::Symbol=:cpu,
+                                          lyapunov_method::Symbol=:two_trajectory,
+                                          normalization::Symbol=:unspecified)
+    return LyapunovFieldResult(
+        a_grid, b_grid, exponents, classification_status_codes, estimation_status_codes,
+        sample_counts, neutral_tolerance, system_name, param_names, timestamp;
+        compute_backend=compute_backend,
+        lyapunov_method=lyapunov_method,
+        normalization=normalization,
+    )
+end
+
 # Reject `lyapunov_field` configs that the exact fixed-seed field cannot honour.
 function _validate_direct_lyapunov_field_config(config::BifurcationMapConfig)
     config.a_index != config.b_index || throw(ArgumentError(

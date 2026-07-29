@@ -33,6 +33,8 @@ export {
  * same config-adoption path presets and slices use. */
 
 const HEATMAP_ZOOM_ANALYSES = new Set(['basins', 'bifurcation_map', 'lyapunov_field', 'codim2_curves'])
+const DERIVED_PARAM_HALF_SPAN_FRACTION = 0.1
+const DERIVED_PARAM_MIN_HALF_SPAN = 0.1
 
 export function heatmapZoomRerunAvailable(
   session: SessionPayload | null,
@@ -225,6 +227,15 @@ export function propagateTolerancesAvailable(session: SessionPayload | null): bo
   return systemSupports(session, 'tolerance_map')
 }
 
+/** "Certify regions" is offered on completed 2D bifurcation-map sessions
+ * whose system supports the two-parameter region certificate. */
+export function certifyRegionsAvailable(session: SessionPayload | null): boolean {
+  if (!session) return false
+  if (session.analysisType !== 'bifurcation_map') return false
+  if (session.plot == null) return false
+  return systemSupports(session, 'robust_chaos_region')
+}
+
 /** "Continue saddle loop" is offered only from a completed collocation branch
  * when the server advertised homoclinic continuation for this system. */
 export function continueSaddleLoopAvailable(session: SessionPayload | null): boolean {
@@ -238,6 +249,117 @@ export function continueSaddleLoopAvailable(session: SessionPayload | null): boo
     Array.isArray(periods) &&
     periods.some((value) => typeof value === 'number' && Number.isFinite(value)) &&
     systemSupports(session, 'homoclinic')
+}
+
+interface CycleConnectionSource {
+  kind: 'cycle-connection-source'
+  sourceSessionId: string
+  sourceLabel: string
+  sourceAnalysisType: 'collocation'
+  sourceSystemKey: string
+  sourceBifurcationParam: string
+}
+
+function pendingCycleConnectionSource(): CycleConnectionSource | null {
+  const pending = useRunStore.getState().pendingDerivedFrom as Partial<CycleConnectionSource> | null
+  return pending?.kind === 'cycle-connection-source' &&
+    typeof pending.sourceSessionId === 'string' &&
+    typeof pending.sourceLabel === 'string' &&
+    pending.sourceAnalysisType === 'collocation' &&
+    typeof pending.sourceSystemKey === 'string' &&
+    typeof pending.sourceBifurcationParam === 'string'
+    ? pending as CycleConnectionSource
+    : null
+}
+
+export function markCycleConnectionSourceAvailable(session: SessionPayload | null): boolean {
+  return continueSaddleLoopAvailable(session)
+}
+
+export function markCycleConnectionSource() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !markCycleConnectionSourceAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const primary = typeof rc.bifurcationParam === 'string' ? rc.bifurcationParam : ''
+  if (!primary) {
+    run.addLog('Cannot mark a source cycle: the collocation parameter is missing.', 'error')
+    useUiStore.getState().toast('A valid collocation parameter is required', 'warn')
+    return
+  }
+  run.setPendingDerivedFrom({
+    kind: 'cycle-connection-source',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel('collocation')} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: 'collocation',
+    sourceSystemKey: session.systemKey,
+    sourceBifurcationParam: primary,
+  })
+  run.addLog('Cycle-connection source marked. Open the target collocation run, then connect to it.', 'success')
+  useUiStore.getState().toast('Source cycle marked — open the target collocation run')
+}
+
+export function cycleConnectionTargetAvailable(session: SessionPayload | null): boolean {
+  const source = pendingCycleConnectionSource()
+  return !!source &&
+    !!session &&
+    session.id !== source.sourceSessionId &&
+    session.systemKey === source.sourceSystemKey &&
+    continueSaddleLoopAvailable(session)
+}
+
+export function continueCycleConnectionToTarget() {
+  const run = useRunStore.getState()
+  const session = run.session
+  const source = pendingCycleConnectionSource()
+  if (!session || !source || run.phase !== 'idle' || !cycleConnectionTargetAvailable(session)) return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const analysisParams = (rc.analysisParams as Record<string, unknown>) ?? {}
+  const names = session.paramNames?.length ? session.paramNames : Object.keys(analysisParams)
+  const primary = source.sourceBifurcationParam
+  if (!names.includes(primary)) {
+    run.addLog('Cannot stage a cycle-to-cycle connection: the source parameter is not present on the target system.', 'error')
+    useUiStore.getState().toast('Source and target cycles need the same parameter layout', 'warn')
+    return
+  }
+  const secondary = names.find((name) => name !== primary)
+  if (!secondary) {
+    run.addLog('Cannot stage a cycle-to-cycle connection: the system needs a distinct second parameter.', 'error')
+    useUiStore.getState().toast('A second model parameter is required', 'warn')
+    return
+  }
+  const centerValue = Number(analysisParams[secondary])
+  if (!Number.isFinite(centerValue)) {
+    run.addLog(`Cannot stage a cycle-to-cycle connection: ${secondary} has no finite source value.`, 'error')
+    useUiStore.getState().toast(`A finite ${secondary} value is required`, 'warn')
+    return
+  }
+  const halfSpan = Math.max(
+    Math.abs(centerValue) * DERIVED_PARAM_HALF_SPAN_FRACTION,
+    DERIVED_PARAM_MIN_HALF_SPAN,
+  )
+  const carried: Record<string, unknown> = {
+    ...rc,
+    bifurcationParam: primary,
+    homoclinicParam: secondary,
+    homoclinicMin: centerValue - halfSpan,
+    homoclinicMax: centerValue + halfSpan,
+    homoclinicConnectionKind: 'cycle_connection',
+    homoclinicSourceSessionId: source.sourceSessionId,
+    homoclinicTargetSessionId: session.id,
+  }
+  if (!stageIntoConfigure(session, 'homoclinic', carried)) return
+  run.setPendingDerivedFrom({
+    kind: 'cycle-connection',
+    sourceSessionId: source.sourceSessionId,
+    sourceLabel: source.sourceLabel,
+    sourceAnalysisType: 'collocation',
+    targetSessionId: session.id,
+    targetLabel: `${analysisLabel('collocation')} — ${session.systemLabel ?? session.systemKey}`,
+    targetAnalysisType: 'collocation',
+  })
+  run.addLog(`Cycle-to-cycle connection staged in ${secondary}. Review automatic seed settings, then Run.`, 'success')
+  useUiStore.getState().toast(`Cycle-to-cycle connection staged in ${secondary} — review seed settings, then Run`, 'warn')
 }
 
 /** Stage the two-parameter homoclinic locus from a collocation source. */
@@ -273,7 +395,10 @@ export function continueSaddleLoop() {
     return
   }
   const center = centerValue
-  const halfSpan = Math.max(Math.abs(center) * 0.1, 0.1)
+  const halfSpan = Math.max(
+    Math.abs(center) * DERIVED_PARAM_HALF_SPAN_FRACTION,
+    DERIVED_PARAM_MIN_HALF_SPAN,
+  )
   const carried: Record<string, unknown> = {
     ...rc,
     homoclinicParam: secondary,
@@ -363,9 +488,82 @@ export function propagateTolerances() {
   useUiStore.getState().toast('Tolerance regime map staged — review tolerances, then Run', 'warn')
 }
 
+/** Stage a two-parameter robust-chaos region certificate from a completed 2D map. */
+export function certifyRegions() {
+  const run = useRunStore.getState()
+  const session = run.session
+  if (!session || run.phase !== 'idle' || !certifyRegionsAvailable(session)) return
+  if (run.pendingDerivedFrom?.kind === 'robust-chaos-region') return
+  const rc = (session.runConfig as Record<string, unknown>) ?? {}
+  const carried: Record<string, unknown> = {
+    analysisParams: rc.analysisParams,
+    mapAParam: rc.mapAParam,
+    mapBParam: rc.mapBParam,
+    mapALinkedParams: rc.mapALinkedParams,
+    mapBLinkedParams: rc.mapBLinkedParams,
+    mapAMin: rc.mapAMin,
+    mapAMax: rc.mapAMax,
+    mapASteps: rc.mapASteps,
+    mapBMin: rc.mapBMin,
+    mapBMax: rc.mapBMax,
+    mapBSteps: rc.mapBSteps,
+    mapMaxPeriod: rc.mapMaxPeriod,
+    mapPrecision: rc.mapPrecision,
+    mapIterations: rc.mapIterations,
+    mapDivergenceBailout: rc.mapDivergenceBailout,
+    mapAmplitudeCutoff: rc.mapAmplitudeCutoff,
+    mapInitialPoint: rc.mapInitialPoint,
+    mapLyapunovIterations: rc.mapLyapunovIterations,
+    mapLyapunovTransient: rc.mapLyapunovTransient,
+    mapLyapunovPerturbation: rc.mapLyapunovPerturbation,
+    mapLyapunovNeutralTolerance: rc.mapLyapunovNeutralTolerance,
+    mapSamplingMode: 'adaptive',
+    mapAdaptiveTotalBudget: rc.mapAdaptiveTotalBudget,
+    mapAdaptiveMaxDepth: rc.mapAdaptiveMaxDepth,
+    mapAdaptiveMinConfidence: rc.mapAdaptiveMinConfidence,
+    mapAdaptiveConfidenceDelta: rc.mapAdaptiveConfidenceDelta,
+    bfSteps: rc.bfSteps,
+    bfIterations: rc.bfIterations,
+    bfTransient: rc.bfTransient,
+    atlasMaxPeriod: rc.atlasMaxPeriod ?? rc.mapMaxPeriod,
+    basinsXIndex: rc.basinsXIndex,
+    basinsYIndex: rc.basinsYIndex,
+    basinsIcTemplate: rc.basinsIcTemplate,
+    gridXMin: rc.gridXMin,
+    gridXMax: rc.gridXMax,
+    gridXSteps: rc.gridXSteps,
+    gridYMin: rc.gridYMin,
+    gridYMax: rc.gridYMax,
+    gridYSteps: rc.gridYSteps,
+    basinsMaxPeriod: rc.basinsMaxPeriod ?? rc.mapMaxPeriod,
+    basinsPrecision: rc.basinsPrecision ?? rc.mapPrecision,
+    rcMinLyapunovPositiveFraction: rc.rcMinLyapunovPositiveFraction,
+    rcMinLyapunovResolvedFraction: rc.rcMinLyapunovResolvedFraction,
+    rcMinChaoticBasinFraction: rc.rcMinChaoticBasinFraction,
+    rcMinBasinResolvedFraction: rc.rcMinBasinResolvedFraction,
+    rcrSliceAxis: 'b',
+    rcrMaxAtlasSlices: rc.rcrMaxAtlasSlices,
+    rcrMaxBasinKnots: rc.rcrMaxBasinKnots,
+    rcrMinRegionArea: rc.rcrMinRegionArea,
+  }
+  const clean = Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined && value !== null))
+  if (!stageIntoConfigure(session, 'robust_chaos_region', clean)) return
+  run.setPendingDerivedFrom({
+    kind: 'robust-chaos-region',
+    sourceSessionId: session.id,
+    sourceLabel: `${analysisLabel(session.analysisType)} — ${session.systemLabel ?? session.systemKey}`,
+    sourceAnalysisType: session.analysisType,
+  })
+  run.addLog(
+    'Robust-chaos region certificate staged — review adaptive budget, evidence thresholds, atlas slices, and basin knots, then Run.',
+    'success',
+  )
+  useUiStore.getState().toast('Region certificate staged — review budgets and thresholds, then Run', 'warn')
+}
+
 /** Provenance for the two derived render-only analyses (source back-nav). */
 export interface DerivedProvenance {
-  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic' | 'adaptive-map-refinement'
+  kind: 'branch-reachability' | 'tolerance-map' | 'homoclinic' | 'adaptive-map-refinement' | 'robust-chaos-region'
   sourceSessionId: string
   sourceLabel: string
   sourceAnalysisType: string
@@ -376,6 +574,7 @@ const DERIVED_PROVENANCE_KINDS = new Set([
   'tolerance-map',
   'homoclinic',
   'adaptive-map-refinement',
+  'robust-chaos-region',
 ])
 
 /** Extract derived provenance from a session's uiState.derivedFrom if present. */

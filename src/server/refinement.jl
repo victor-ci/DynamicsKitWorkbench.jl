@@ -68,8 +68,13 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "runConfig" => copy(session.run_config),
         "diagnostics" => diagnostics,
         "modeAssimilationView" => let alignment = get(session.data, "mode_assimilation", nothing)
+            acceptance = get(session.data, "hardware_acceptance", nothing)
             alignment isa ModeSequenceAlignment ?
-                _mode_assimilation_view_payload(session, alignment) :
+                _mode_assimilation_view_payload(
+                    session,
+                    alignment,
+                    acceptance isa HardwareAcceptanceResult ? acceptance : nothing,
+                ) :
                 nothing
         end,
         "uiState" => _plain(session.ui_state),

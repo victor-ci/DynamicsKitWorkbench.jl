@@ -2,6 +2,15 @@
 # (`_run_bifurcation_map_analysis`) is exercised here, against the workbench package, rather than in
 # the library suite where it no longer belongs.
 @testset "Workbench analysis runner" begin
+    @testset "Atlas recon calibration mode parser normalizes inputs" begin
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}()) == :fixed
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}("atlasReconCalibration" => " Auto ")) == :auto
+        @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}("atlasReconCalibration" => :AUTO)) == :auto
+        @test_throws ErrorException DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(
+            Dict{String, Any}("atlasReconCalibration" => "adaptive")
+        )
+    end
+
     @testset "Bifurcation map runner coerces optional controls" begin
         stable_sys = DiscreteMap(
             (x, p) -> SVector(p[1] + p[2]),
@@ -86,6 +95,100 @@
         @test_throws ArgumentError DynamicsKitWorkbench._run_basins_analysis(
             stable_sys, [1.4, 0.3], merge(deepcopy(run_config), Dict{String, Any}("computeBackend" => "amdgpu"))
         )
+    end
+
+    @testset "Filippov grazing report for guarded flows" begin
+        function f!(du, u, p, t)
+            omega = p[2]
+            du[1] = u[2]
+            du[2] = -(omega^2) * u[1]
+            nothing
+        end
+        section = PoincareSection(
+            (u, t, integrator) -> u[2];
+            direction=:up,
+            projection=[1],
+            template=[1.0, 0.0],
+            constant_normal=[0.0, 1.0],
+        )
+        event = SwitchingEvent("impact-stop", (x, p) -> x[1] - p[1]; kind=:grazing)
+        sys = ContinuousODE(
+            f!, 2, section, [:stop, :omega], "Harmonic impact";
+            default_initial_state=[1.0, 0.0],
+            default_params=[-1.0, 1.0],
+            switching_events=[event],
+        )
+        data, snapshot = DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStop" => 2pi,
+                "filippovSampleCount" => 401,
+                "filippovGuardTolerance" => 1e-7,
+                "filippovVelocityTolerance" => 1e-7,
+                "filippovAccelerationTolerance" => 1e-7,
+                "solver" => "tsit5",
+            )
+        )
+        @test isnothing(snapshot)
+        @test data["filippov_grazing"].status === :grazing
+        @test length(data["filippov_grazing"].points) == 1
+        @test isapprox(only(data["filippov_grazing"].points).time, pi; atol=1e-5)
+        @test data["diagnostics"]["filippov"]["pointCount"] == 1
+        @test_throws ErrorException DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStart" => 2.0,
+                "filippovTimeStop" => 1.0,
+            )
+        )
+        @test_throws ErrorException DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovTimeStop" => 2.0,
+                "filippovSampleCount" => 4,
+            )
+        )
+
+        session = DynamicsKitWorkbench.WorkbenchSession(
+            "filippov-test", "filippov_grazing", "analytic", sys.name, sys,
+            Dict{String, Any}(), Dict{String, Any}(), [-1.0, 1.0],
+            Dict{String, Any}("analysisParams" => Dict("stop" => -1.0, "omega" => 1.0)),
+            data, DynamicsKitWorkbench.WorkbenchSnapshot[], nothing, nothing, nothing,
+            0.0, 0.0, nothing, nothing, nothing, false, Dict{String, Any}(),
+        )
+        plot = DynamicsKitWorkbench._plot_payload(session)
+        @test plot["kind"] == "filippov"
+        @test plot["mode"] == "points"
+        @test plot["grazing"]["status"] == "grazing"
+
+        locus_data, _ = DynamicsKitWorkbench._run_filippov_grazing_analysis(
+            sys,
+            [-1.0, 1.0],
+            Dict{String, Any}(
+                "filippovMode" => "locus",
+                "filippovTimeStop" => 5.0,
+                "filippovSampleCount" => 401,
+                "filippovPrimaryParam" => "stop",
+                "filippovPrimaryMin" => -1.1,
+                "filippovPrimaryMax" => -0.9,
+                "filippovSecondaryParam" => "omega",
+                "filippovSecondaryMin" => 0.9,
+                "filippovSecondaryMax" => 1.1,
+                "filippovSecondarySteps" => 2,
+                "filippovGuardTolerance" => 1e-6,
+                "filippovVelocityTolerance" => 1e-6,
+            )
+        )
+        @test all(status -> status === :grazing, locus_data["filippov_locus"].statuses)
+        @test maximum(abs.(locus_data["filippov_locus"].primary_values .+ 1.0)) <= 1e-5
+        session.data = locus_data
+        plot_locus = DynamicsKitWorkbench._plot_payload(session)
+        @test plot_locus["kind"] == "filippov"
+        @test plot_locus["mode"] == "locus"
+        @test plot_locus["locus"]["statuses"] == ["grazing", "grazing", "grazing"]
     end
 
     @testset "Homoclinic schema and payload" begin
@@ -395,14 +498,76 @@
                 config;
                 sessions_override=Dict{String, Any}(source_id => source_session),
             )
+
+            cycle_config = deepcopy(config)
+            cycle_config["homoclinicConnectionKind"] = "cycle_connection"
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(source_id => source_session),
+            )
+
+            target_session = deepcopy(source_session)
+            target_session.id = "collocation-target"
+            target_session.base_params = [-0.002, 1.2, 0.4]
+            target_session.run_config = deepcopy(config)
+            target_session.run_config["analysisParams"] = Dict("c" => -0.002, "q" => 1.2, "damping" => 0.4)
+            cycle_config["homoclinicTargetSessionId"] = target_session.id
+            resolved_cycle = DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => target_session,
+                ),
+            )
+            @test resolved_cycle.connection_kind === :cycle_connection
+            @test resolved_cycle.target_session_id == target_session.id
+
+            bad_target = deepcopy(target_session)
+            bad_seed = deepcopy(bad_target.data["orbit_branch"]["connectingOrbitSeed"])
+            bad_seed["primaryParamIndex"] = 2
+            bad_target.data = Dict("orbit_branch" => Dict("connectingOrbitSeed" => bad_seed))
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => bad_target,
+                ),
+            )
+
+            far_target = deepcopy(target_session)
+            far_seed = deepcopy(far_target.data["orbit_branch"]["connectingOrbitSeed"])
+            far_seed["primaryParam"] = 0.01
+            far_target.data = Dict("orbit_branch" => Dict("connectingOrbitSeed" => far_seed))
+            @test_throws ArgumentError DynamicsKitWorkbench._resolve_homoclinic_source(
+                system,
+                "analytic",
+                Dict{String, Any}(),
+                Dict{String, Any}(),
+                [-0.002, 1.2, 0.4],
+                cycle_config;
+                sessions_override=Dict{String, Any}(
+                    source_id => source_session,
+                    target_session.id => far_target,
+                ),
+            )
     end
 
-    # Codim-2 organising-points detection.
-    # Only run against the local DynamicsKit checkout; pinned 0.2.0 does not have
-    # codim2_special_points.  The guard keeps the test file loadable in CI without
-    # any engine-detection logic bleeding into the committed test suite.
-    if isdefined(DynamicsKit, :codim2_special_points)
-        @testset "Codim-2 organising points" begin
+    @testset "Codim-2 organising points" begin
             henon = DynamicsKit.DiscreteMap(
                 (x, p) -> SVector(1.0 - p[1]*x[1]^2 + x[2], p[2]*x[1]),
                 2, [:a, :b], "Hénon (organising points)"
@@ -444,7 +609,6 @@
                         @test pt.status in (:sampled, :interpolated, :unavailable)
                         @test isfinite(pt.primary_param)
                         @test isfinite(pt.secondary_param)
-                    end
                 end
             end
 

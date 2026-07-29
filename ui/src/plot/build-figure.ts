@@ -40,7 +40,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
-import { computeBackendTelemetryNote } from '../schema/compute-backend'
+import { computeBackendTelemetryNote, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -1127,8 +1127,12 @@ function buildHeatmap(
       telemetry += ` · masking x < ${controls.lyapunovMaskXBelow.toFixed(4)}`
     }
   }
-  const backendNote = computeBackendTelemetryNote(spec.computeBackend)
-  if (backendNote) telemetry += ` · ${backendNote}`
+  // Standalone lyapunov_field: carry estimator + normalization + GPU provenance together.
+  // Non-lyapunov_field heatmaps (bifurcation_map, codim2_curves): only the backend note.
+  const provenanceNote = spec.analysisType === 'lyapunov_field' && spec.lyapunovMethod && spec.normalization
+    ? lyapunovFieldProvenanceNote(spec.lyapunovMethod, spec.normalization, spec.computeBackend)
+    : computeBackendTelemetryNote(spec.computeBackend)
+  if (provenanceNote) telemetry += ` · ${provenanceNote}`
   return { traces, layout: baseLayout(spec, session, theme, controls), subtitle, telemetry }
 }
 
@@ -1393,6 +1397,21 @@ function selectionShape(selection: SelectionBoundsLike) {
   }
 }
 
+function sliceLineShape(sliceLine: { orientation: 'sweepA' | 'sweepB'; value: number }) {
+  // sweepA holds B fixed -> horizontal guide at y = value; sweepB -> vertical.
+  const horizontal = sliceLine.orientation === 'sweepA'
+  return {
+    type: 'line',
+    xref: horizontal ? 'paper' : 'x',
+    yref: horizontal ? 'y' : 'paper',
+    x0: horizontal ? 0 : sliceLine.value,
+    x1: horizontal ? 1 : sliceLine.value,
+    y0: horizontal ? sliceLine.value : 0,
+    y1: horizontal ? sliceLine.value : 1,
+    line: { color: '#e8a33c', width: 1.8, dash: 'dash' },
+  }
+}
+
 function _adaptiveHeatmapSubtitle(spec: AdaptiveHeatmapPlotSpec): string {
   const sysName = spec.layout?.title ?? ''
   return sysName ? `Adaptive operating map — ${sysName}` : 'Adaptive operating map'
@@ -1438,21 +1457,9 @@ export function buildPlotFigure(
   if (spec.kind === 'overlay' && options?.selectDrag) {
     figure.layout.dragmode = 'select'
   }
-  if (spec.kind === 'heatmap' && options?.sliceLine) {
-    // sweepA holds B fixed → horizontal guide at y = value; sweepB → vertical.
-    const horizontal = options.sliceLine.orientation === 'sweepA'
-    figure.layout.shapes = [
-      {
-        type: 'line',
-        xref: horizontal ? 'paper' : 'x',
-        yref: horizontal ? 'y' : 'paper',
-        x0: horizontal ? 0 : options.sliceLine.value,
-        x1: horizontal ? 1 : options.sliceLine.value,
-        y0: horizontal ? options.sliceLine.value : 0,
-        y1: horizontal ? options.sliceLine.value : 1,
-        line: { color: '#e8a33c', width: 1.8, dash: 'dash' },
-      },
-    ]
+  if ((spec.kind === 'heatmap' || spec.kind === 'adaptiveHeatmap') && options?.sliceLine) {
+    const existing = Array.isArray(figure.layout.shapes) ? figure.layout.shapes : []
+    figure.layout.shapes = [...existing, sliceLineShape(options.sliceLine)]
   }
   return figure
 }

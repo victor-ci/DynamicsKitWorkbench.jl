@@ -202,6 +202,7 @@ function _matching_workbench_cache_targets(payload::Dict{String, Any})
             lyapunov_transient=haskey(merged_run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(merged_run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
             lyapunov_perturbation=_as_float(get(merged_run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
             lyapunov_neutral_tolerance=_as_float(get(merged_run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+            lyapunov_method=_workbench_lyapunov_method(merged_run_config),
             min_crossing_time=_workbench_min_crossing_time(merged_run_config)
         )
         solver = sys isa ContinuousODE ? _workbench_solver(sys, _as_string(get(merged_run_config, "solver", "auto"), "auto"), base_params) : nothing
@@ -855,7 +856,15 @@ function _continuation_border_collision_points(sys::DynamicalSystem,
             points = _border_collision_points(sys, entry.branch, base_params;
                 linked_param_indices=cont_config.linked_param_indices)
             for pt in points
-                push!(located, _serialize_border_collision_point(pt))
+                data = _serialize_border_collision_point(pt)
+                try
+                    data["scenarioPrediction"] = _serialize_border_scenario_prediction(
+                        _border_scenario_predict(pt))
+                catch err
+                    err isa InterruptException && rethrow()
+                    !isnothing(log) && log("WARNING: border-scenario prediction failed for branch $(entry.id): $(sprint(showerror, err))")
+                end
+                push!(located, data)
             end
         catch err
             err isa InterruptException && rethrow()
@@ -956,6 +965,12 @@ function _run_atlas_analysis(sys::DynamicalSystem,
             recommended_bf_steps  # ensure atlas recon resolves narrow high-period windows
         ),
         recon_precision=_as_float(get(run_config, "atlasReconPrecision", sys isa ContinuousODE ? 1e-3 : 1e-4), sys isa ContinuousODE ? 1e-3 : 1e-4),
+        recon_calibration=_atlas_recon_calibration_from_run_config(run_config),
+        recon_calibration_min_separation=_as_float(get(run_config, "atlasReconCalibrationMinSeparation", 3.0), 3.0),
+        recon_calibration_max_periodic_anchors=_as_int(get(run_config, "atlasReconCalibrationMaxPeriodicAnchors", 6), 6),
+        recon_calibration_max_aperiodic_anchors=_as_int(get(run_config, "atlasReconCalibrationMaxAperiodicAnchors", 8), 8),
+        recon_calibration_transient_multiplier=_as_int(get(run_config, "atlasReconCalibrationTransientMultiplier", 4), 4),
+        recon_calibration_newton_tol=_as_float(get(run_config, "atlasReconCalibrationNewtonTol", 1e-8), 1e-8),
         adaptive_recon=_as_bool(get(run_config, "atlasAdaptiveRecon", false), false),
         adaptive_recon_max_samples=_as_int(get(run_config, "atlasAdaptiveReconMaxSamples", 24), 24),
         adaptive_recon_max_depth=_as_int(get(run_config, "atlasAdaptiveReconMaxDepth", 1), 1),
@@ -1492,6 +1507,7 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
                                   source;
                                   log::Union{Nothing, Function}=nothing)
     primary_index = source.primary_param_index
+    connection_kind = get(source, :connection_kind, :homoclinic)
     secondary_name = Symbol(_as_string(
         get(run_config, "homoclinicParam", ""),
         "",
@@ -1517,7 +1533,7 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
     )
     config = _connecting_orbit_config(
         continuation=hom_continuation,
-        kind=:homoclinic,
+        kind=connection_kind,
         epsilon_start=_as_float(get(run_config, "homoclinicEpsilonStart", nothing), NaN),
         epsilon_end=_as_float(get(run_config, "homoclinicEpsilonEnd", nothing), NaN),
         max_return_time=_as_float(get(run_config, "homoclinicMaxReturnTime", 100.0), 100.0),
@@ -1529,26 +1545,57 @@ function _run_homoclinic_analysis(sys::ContinuousODE,
         max_saved_orbits=_as_int(get(run_config, "homoclinicMaxSavedOrbits", 25), 25),
         bothside=_as_bool(get(run_config, "homoclinicBothside", true), true),
     )
-    !isnothing(log) && log(
-        "Homoclinic continuation started: source=$(String(sys.param_names[primary_index])), " *
-        "locus=$(String(secondary_name)), range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], " *
-        "collocationSession=$(source.source_session_id), sourceReturnTime=$(round(source.return_time; digits=6))")
     seed_params = copy(base_params)
     seed_params[primary_index] = source.primary_param
-    result = _homoclinic_orbit_continuation(
-        sys,
-        config;
-        primary_param_index=primary_index,
-        orbit_guess=source.states,
-        truncation_time=last(source.t) - first(source.t),
-        base_params=seed_params,
-        source_period=source.orbit_period,
-        source_index=source.branch_index,
-        provenance="collocation-session-seed",
-    )
+    result = if connection_kind === :cycle_connection
+        target = source.target
+        seed_params[primary_index] = 0.5 * (source.primary_param + target.primary_param)
+        seed_cfg = _cycle_connection_seed_config(
+            source_phase_samples=_as_int(get(run_config, "cycleSeedSourcePhases", 24), 24),
+            target_phase_samples=_as_int(get(run_config, "cycleSeedTargetPhases", 24), 24),
+            perturbation=_as_float(get(run_config, "cycleSeedPerturbation", 1e-3), 1e-3),
+            max_time=_as_float(get(run_config, "cycleSeedMaxTime", min(config.max_return_time, 100.0)), min(config.max_return_time, 100.0)),
+            min_time=_as_float(get(run_config, "cycleSeedMinTime", 1e-3), 1e-3),
+            sample_count=_as_int(get(run_config, "cycleSeedSamples", 1200), 1200),
+            distance_tolerance=_as_float(get(run_config, "cycleSeedDistanceTolerance", 5e-2), 5e-2),
+            max_directions=_as_int(get(run_config, "cycleSeedMaxDirections", 4), 4),
+        )
+        !isnothing(log) && log(
+            "Cycle-connection continuation started: sourceSession=$(source.source_session_id), " *
+            "targetSession=$(source.target_session_id), locus=$(String(secondary_name)), " *
+            "range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], automatic seed search")
+        _cycle_connection_continuation(
+            sys,
+            config;
+            primary_param_index=primary_index,
+            source_cycle_states=source.states,
+            source_cycle_period=last(source.t) - first(source.t),
+            target_cycle_states=target.states,
+            target_cycle_period=last(target.t) - first(target.t),
+            base_params=seed_params,
+            seed_config=seed_cfg,
+            provenance="two-collocation-session-seed",
+        )
+    else
+        !isnothing(log) && log(
+            "Homoclinic continuation started: source=$(String(sys.param_names[primary_index])), " *
+            "locus=$(String(secondary_name)), range=[$(hom_continuation.p_min), $(hom_continuation.p_max)], " *
+            "collocationSession=$(source.source_session_id), sourceReturnTime=$(round(source.return_time; digits=6))")
+        _homoclinic_orbit_continuation(
+            sys,
+            config;
+            primary_param_index=primary_index,
+            orbit_guess=source.states,
+            truncation_time=last(source.t) - first(source.t),
+            base_params=seed_params,
+            source_period=source.orbit_period,
+            source_index=source.branch_index,
+            provenance="collocation-session-seed",
+        )
+    end
     wire = _serialize_homoclinic_branch_result(result)
     !isnothing(log) && log(
-        "Homoclinic continuation complete: $(length(result.primary_values)) locus samples, " *
+        "Connecting-orbit continuation complete: $(length(result.primary_values)) locus samples, " *
         "$(length(result.orbits)) stored trajectories")
     return Dict(
         "homoclinic_branch" => wire,
@@ -1637,6 +1684,16 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
         parsed = _as_float_vector(raw_map_initial_point, Float64[])
         isempty(parsed) ? (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) : parsed
     end
+    lyapunov_method = _workbench_lyapunov_method(run_config)
+    # Explicit GPU backend + two_trajectory is unsupported by the library on ContinuousODE.
+    # Surface a clear message rather than letting the library error bubble up unlabeled.
+    if sys isa ContinuousODE && lyapunov_method === :two_trajectory
+        backend_str = _workbench_compute_backend_key(run_config, "auto")
+        if backend_str != "cpu" && backend_str != "auto"
+            error("The two-trajectory estimator is CPU-only for continuous systems. " *
+                  "Set Compute backend to CPU or Auto, or switch the estimator to Variational transverse.")
+        end
+    end
     cfg = BifurcationMapConfig(
         a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
         a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
@@ -1658,6 +1715,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
         lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
         lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
         lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        lyapunov_method=lyapunov_method,
         min_crossing_time=_workbench_min_crossing_time(run_config)
     )
     _validate_direct_lyapunov_field_config(cfg)
@@ -1688,6 +1746,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
             solver=solver,
             reltol=reltol,
             abstol=abstol,
+            backend=_workbench_compute_backend(run_config),
             log=log
         )
     else
@@ -1701,10 +1760,6 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
             run_config=run_config,
             initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point)
         )
-        # ContinuousODE never reaches this branch (dispatched above); GPU acceleration for the direct
-        # Lyapunov field is DiscreteMap-only (a coupled two-trajectory computation on ContinuousODE,
-        # not the independent-cell pattern the GPU path implements), matching the schema's
-        # systemKinds=["discrete"] restriction on this analysis's `computeBackend` descriptor.
         _grid_cached_lyapunov_field(sys, cfg, cache_spec; initial_point=isnothing(map_initial_point) ? nothing : copy(map_initial_point), backend=_workbench_compute_backend(run_config), log=log)
     end
     !isnothing(log) && log("Lyapunov field complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
@@ -2769,6 +2824,219 @@ function _run_robust_chaos_analysis(sys::DynamicalSystem,
     return result_data, nothing
 end
 
+function _region_axis_params(sys::DynamicalSystem, run_config::Dict{String, Any})
+    length(sys.param_names) >= 2 || error("Robust-chaos region certification requires a system with at least two parameters.")
+    a_param = Symbol(_as_string(get(run_config, "mapAParam", String(first(sys.param_names))), String(first(sys.param_names))))
+    b_param = Symbol(_as_string(get(run_config, "mapBParam", String(sys.param_names[min(2, end)])), String(sys.param_names[min(2, end)])))
+    a_index = something(findfirst(==(a_param), sys.param_names), 1)
+    b_index = something(findfirst(==(b_param), sys.param_names), min(length(sys.param_names), 2))
+    a_linked = _resolve_map_linked_param_indices(sys, run_config, "mapALinkedParams", a_index, b_index)
+    b_linked = _resolve_map_linked_param_indices(sys, run_config, "mapBLinkedParams", b_index, a_index)
+    return a_index, b_index, a_linked, b_linked
+end
+
+function _region_map_config(
+    sys::DynamicalSystem,
+    base_params::Vector{Float64},
+    run_config::Dict{String, Any};
+    lyapunov_enabled::Bool=false,
+)
+    a_index, b_index, a_linked, b_linked = _region_axis_params(sys, run_config)
+    map_bailout_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
+    cutoff_raw = get(run_config, "mapAmplitudeCutoff", nothing)
+    cutoff = isnothing(cutoff_raw) ? 500.0 : _as_float(cutoff_raw, 500.0)
+    cutoff = isfinite(cutoff) && cutoff > 0 ? cutoff : 500.0
+    cfg = BifurcationMapConfig(
+        a_min=_as_float(get(run_config, "mapAMin", 0.0), 0.0),
+        a_max=_as_float(get(run_config, "mapAMax", 1.0), 1.0),
+        a_steps=_as_int(get(run_config, "mapASteps", 30), 30),
+        b_min=_as_float(get(run_config, "mapBMin", 0.0), 0.0),
+        b_max=_as_float(get(run_config, "mapBMax", 1.0), 1.0),
+        b_steps=_as_int(get(run_config, "mapBSteps", 30), 30),
+        a_index=a_index,
+        b_index=b_index,
+        a_linked_param_indices=a_linked,
+        b_linked_param_indices=b_linked,
+        max_period=_as_int(get(run_config, "mapMaxPeriod", 8), 8),
+        precision=_as_float(get(run_config, "mapPrecision", 1e-4), 1e-4),
+        iterations=_as_int(get(run_config, "mapIterations", 240), 240),
+        base_params=copy(base_params),
+        divergence_cutoff=map_bailout_enabled ? cutoff : Inf,
+        reuse_neighbor_seeds=false,
+        lyapunov_enabled=lyapunov_enabled,
+        lyapunov_iterations=_as_int(get(run_config, "mapLyapunovIterations", 0), 0),
+        lyapunov_transient=haskey(run_config, "mapLyapunovTransient") ? _optional_nonnegative_int(get(run_config, "mapLyapunovTransient", nothing), "mapLyapunovTransient") : nothing,
+        lyapunov_perturbation=_as_float(get(run_config, "mapLyapunovPerturbation", 1e-8), 1e-8),
+        lyapunov_neutral_tolerance=_as_float(get(run_config, "mapLyapunovNeutralTolerance", 1e-3), 1e-3),
+        lyapunov_method=_workbench_lyapunov_method(run_config),
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    return cfg, a_index, b_index, a_linked, b_linked
+end
+
+function _region_adaptive_config(run_config::Dict{String, Any}, map_cfg::BifurcationMapConfig)
+    na = map_cfg.a_steps + 1
+    nb = map_cfg.b_steps + 1
+    raw_budget = get(run_config, "mapAdaptiveTotalBudget", nothing)
+    default_budget = max(4 * na * nb, 1024)
+    total_budget = isnothing(raw_budget) ? default_budget : max(_as_int(raw_budget, default_budget), 1)
+    total_budget >= na * nb || error("mapAdaptiveTotalBudget ($(total_budget)) must be at least (A steps+1)×(B steps+1) = $(na * nb).")
+    max_depth = something(_optional_nonnegative_int(get(run_config, "mapAdaptiveMaxDepth", 4), "mapAdaptiveMaxDepth"), 4)
+    min_confidence = isnothing(get(run_config, "mapAdaptiveMinConfidence", nothing)) ? 0.0 :
+        _as_float(get(run_config, "mapAdaptiveMinConfidence", nothing), NaN)
+    confidence_delta = isnothing(get(run_config, "mapAdaptiveConfidenceDelta", nothing)) ? 0.0 :
+        _as_float(get(run_config, "mapAdaptiveConfidenceDelta", nothing), NaN)
+    isfinite(min_confidence) && 0.0 <= min_confidence <= 1.0 ||
+        error("mapAdaptiveMinConfidence must be a finite number in [0, 1].")
+    isfinite(confidence_delta) && 0.0 <= confidence_delta <= 1.0 ||
+        error("mapAdaptiveConfidenceDelta must be a finite number in [0, 1].")
+    return AdaptiveMapConfig(
+        total_budget=total_budget,
+        max_depth=max_depth,
+        refine_on_period_disagreement=true,
+        refine_on_status_disagreement=true,
+        min_confidence=min_confidence,
+        confidence_delta=confidence_delta,
+    )
+end
+
+function _build_robust_chaos_region_config(
+    sys::DynamicalSystem,
+    base_params::Vector{Float64},
+    run_config::Dict{String, Any},
+)
+    map_cfg, a_index, b_index, a_linked, b_linked = _region_map_config(sys, base_params, run_config)
+    field_cfg, _, _, _, _ = _region_map_config(sys, base_params, run_config; lyapunov_enabled=true)
+    adaptive_cfg = _region_adaptive_config(run_config, map_cfg)
+    axis = Symbol(_as_string(get(run_config, "rcrSliceAxis", "b"), "b"))
+    axis in (:a, :b) || error("rcrSliceAxis must be \"a\" or \"b\".")
+    primary_index = axis == :a ? a_index : b_index
+    primary_links = axis == :a ? a_linked : b_linked
+    primary_min = axis == :a ? map_cfg.a_min : map_cfg.b_min
+    primary_max = axis == :a ? map_cfg.a_max : map_cfg.b_max
+    center_a = (map_cfg.a_min + map_cfg.a_max) / 2
+    center_b = (map_cfg.b_min + map_cfg.b_max) / 2
+    fixed_params = build_map_params(map_cfg, center_a, center_b)
+    bf_steps = _as_int(get(run_config, "bfSteps", max(map_cfg.a_steps, map_cfg.b_steps)), max(map_cfg.a_steps, map_cfg.b_steps))
+    bf = BruteForceConfig(
+        param_min=primary_min,
+        param_max=primary_max,
+        param_steps=bf_steps,
+        iterations=_as_int(get(run_config, "bfIterations", map_cfg.iterations), map_cfg.iterations),
+        transient=_as_int(get(run_config, "bfTransient", max(1, map_cfg.iterations ÷ 2)), max(1, map_cfg.iterations ÷ 2)),
+        param_index=primary_index,
+        fixed_params=copy(fixed_params),
+        linked_param_indices=copy(primary_links),
+        min_crossing_time=_workbench_min_crossing_time(run_config)
+    )
+    cont = ContinuationConfig(
+        p_min=primary_min,
+        p_max=primary_max,
+        ds=_as_float(get(run_config, "ds", 0.01), 0.01),
+        dsmax=_as_float(get(run_config, "dsmax", 0.05), 0.05),
+        dsmin=_as_float(get(run_config, "dsmin", 1e-6), 1e-6),
+        max_steps=_as_int(get(run_config, "maxSteps", 600), 600),
+        newton_tol=_as_float(get(run_config, "newtonTol", 1e-8), 1e-8),
+        newton_max_iter=_as_int(get(run_config, "newtonMaxIter", 30), 30),
+        detect_bifurcation=1,
+        param_index=primary_index,
+        linked_param_indices=copy(primary_links),
+        a=_as_float(get(run_config, "palcAggressiveness", 0.5), 0.5),
+        ode_jacobian_method=_ode_jacobian_method_from_run_config(run_config)
+    )
+    max_period = _as_int(get(run_config, "atlasMaxPeriod", map_cfg.max_period), map_cfg.max_period)
+    atlas = AtlasConfig(
+        max_period=max_period,
+        periods=collect(1:max_period),
+        brute_force=bf,
+        continuation=cont,
+        recon_steps=max(12, bf_steps ÷ 2),
+        cache_enabled=false,
+        threaded=_as_bool(get(run_config, "threaded", Threads.nthreads() > 1), Threads.nthreads() > 1),
+        time_budget_s=haskey(run_config, "atlasTimeBudget") && !isnothing(get(run_config, "atlasTimeBudget", nothing)) ?
+            _as_float(get(run_config, "atlasTimeBudget", 0.0), 0.0) : nothing,
+    )
+    basin_primary = (primary_min + primary_max) / 2
+    basin_params = copy(fixed_params)
+    for idx in vcat([primary_index], primary_links)
+        basin_params[idx] = basin_primary
+    end
+    basins = BasinsConfig(
+        bif_param=basin_primary,
+        max_period=_as_int(get(run_config, "basinsMaxPeriod", map_cfg.max_period), map_cfg.max_period),
+        precision=_as_float(get(run_config, "basinsPrecision", map_cfg.precision), map_cfg.precision),
+        iterations=_as_int(get(run_config, "bfIterations", map_cfg.iterations), map_cfg.iterations),
+        x_min=_as_float(get(run_config, "gridXMin", -2.0), -2.0),
+        x_max=_as_float(get(run_config, "gridXMax", 2.0), 2.0),
+        x_steps=_as_int(get(run_config, "gridXSteps", 20), 20),
+        y_min=_as_float(get(run_config, "gridYMin", -2.0), -2.0),
+        y_max=_as_float(get(run_config, "gridYMax", 2.0), 2.0),
+        y_steps=_as_int(get(run_config, "gridYSteps", 20), 20),
+        fixed_params=basin_params,
+        param_index=primary_index,
+        min_crossing_time=sys isa ContinuousODE ? _workbench_min_crossing_time(run_config) : 0.0,
+        x_index=clamp(_as_int(get(run_config, "basinsXIndex", 1), 1), 1, sys.dim),
+        y_index=clamp(_as_int(get(run_config, "basinsYIndex", min(sys.dim, 2)), min(sys.dim, 2)), 1, sys.dim),
+        ic_template=sys isa ContinuousODE ?
+            _as_float_vector(get(run_config, "basinsIcTemplate", sys.default_initial_state), sys.default_initial_state) :
+            _as_float_vector(get(run_config, "basinsIcTemplate", Float64[]), Float64[])
+    )
+    return _robust_chaos_region_config(
+        map=map_cfg,
+        adaptive=adaptive_cfg,
+        lyapunov_field=field_cfg,
+        atlas=atlas,
+        basins=basins,
+        slice_axis=axis,
+        min_region_area=_as_float(get(run_config, "rcrMinRegionArea", 0.0), 0.0),
+        min_lyapunov_positive_fraction=_as_float(get(run_config, "rcMinLyapunovPositiveFraction", 0.9), 0.9),
+        min_lyapunov_resolved_fraction=_as_float(get(run_config, "rcMinLyapunovResolvedFraction", 0.9), 0.9),
+        min_atlas_slice_fraction=1.0,
+        min_chaotic_basin_fraction=_as_float(get(run_config, "rcMinChaoticBasinFraction", 0.8), 0.8),
+        min_basin_resolved_fraction=_as_float(get(run_config, "rcMinBasinResolvedFraction", 0.8), 0.8),
+        max_atlas_slices_per_region=_as_int(get(run_config, "rcrMaxAtlasSlices", 3), 3),
+        max_basin_knots_per_region=_as_int(get(run_config, "rcrMaxBasinKnots", 3), 3),
+    )
+end
+
+function _run_robust_chaos_region_analysis(sys::DynamicalSystem,
+                                           base_params::Vector{Float64},
+                                           run_config::Dict{String, Any};
+                                           log::Union{Nothing, Function}=nothing)
+    config = _build_robust_chaos_region_config(sys, base_params, run_config)
+    raw_initial = get(run_config, "mapInitialPoint", get(run_config, "initialPoint", nothing))
+    initial_point = isnothing(raw_initial) ?
+        (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) :
+        _as_float_vector(raw_initial, Float64[])
+    !isnothing(initial_point) && isempty(initial_point) && (initial_point = nothing)
+    !isnothing(log) && log("Robust-chaos region certificate started: grid=$(config.map.a_steps + 1)x$(config.map.b_steps + 1), budget=$(config.adaptive.total_budget), max_depth=$(config.adaptive.max_depth), slice_axis=$(config.slice_axis)")
+    started_ns = time_ns()
+    result = if sys isa ContinuousODE
+        solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+        _robust_chaos_region_certificate(
+            sys,
+            config;
+            initial_point=initial_point,
+            solver=solver,
+            reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
+            abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8),
+            min_crossing_time=_workbench_min_crossing_time(run_config),
+            log=log,
+            compute_backend=_workbench_compute_backend(run_config),
+        )
+    else
+        _robust_chaos_region_certificate(
+            sys,
+            config;
+            initial_point=initial_point,
+            log=log,
+            compute_backend=_workbench_compute_backend(run_config),
+        )
+    end
+    !isnothing(log) && log("Robust-chaos region certificate complete: regions=$(length(result.regions)), certified=$(count(r -> r.verdict == :certified, result.regions)) in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
+    return Dict{String, Any}("robust_chaos_region_result" => result), nothing
+end
+
 function _run_chaos_design_analysis(sys::DynamicalSystem,
                                     base_params::Vector{Float64},
                                     run_config::Dict{String, Any};
@@ -2956,6 +3224,131 @@ function _run_chaos_design_analysis(sys::DynamicalSystem,
     return Dict{String, Any}("chaos_design_result" => result), nothing
 end
 
+function _filippov_event_name(run_config::Dict{String, Any})
+    raw = strip(_as_string(get(run_config, "filippovEventName", ""), ""))
+    return isempty(raw) ? nothing : raw
+end
+
+function _workbench_filippov_grazing_config(run_config::Dict{String, Any})
+    t_start = _as_float(get(run_config, "filippovTimeStart", 0.0), 0.0)
+    t_stop = _as_float(get(run_config, "filippovTimeStop", 20.0), 20.0)
+    t_stop > t_start || error("filippovTimeStop must be greater than filippovTimeStart.")
+    sample_count = _as_int(get(run_config, "filippovSampleCount", 800), 800)
+    sample_count >= 5 || error("filippovSampleCount must be at least 5.")
+    guard_tolerance = _as_float(get(run_config, "filippovGuardTolerance", 1e-8), 1e-8)
+    velocity_tolerance = _as_float(get(run_config, "filippovVelocityTolerance", 1e-8), 1e-8)
+    acceleration_tolerance = _as_float(get(run_config, "filippovAccelerationTolerance", 1e-8), 1e-8)
+    derivative_step = _as_float(get(run_config, "filippovDerivativeStep", 1e-5), 1e-5)
+    guard_tolerance >= 0 || error("filippovGuardTolerance must be non-negative.")
+    velocity_tolerance >= 0 || error("filippovVelocityTolerance must be non-negative.")
+    acceleration_tolerance >= 0 || error("filippovAccelerationTolerance must be non-negative.")
+    derivative_step > 0 || error("filippovDerivativeStep must be positive.")
+    return _filippov_grazing_config(
+        event_name=_filippov_event_name(run_config),
+        t_start=t_start,
+        t_stop=t_stop,
+        sample_count=sample_count,
+        guard_tolerance=guard_tolerance,
+        velocity_tolerance=velocity_tolerance,
+        acceleration_tolerance=acceleration_tolerance,
+        derivative_step=derivative_step,
+    )
+end
+
+function _filippov_param_index(sys::ContinuousODE,
+                               run_config::Dict{String, Any},
+                               key::AbstractString,
+                               fallback_index::Int)
+    isempty(sys.param_names) && error("Filippov grazing locus requires a system with parameters.")
+    fallback = clamp(fallback_index, 1, length(sys.param_names))
+    raw = haskey(run_config, key) ? strip(_as_string(get(run_config, key, ""), "")) : ""
+    isempty(raw) && return fallback
+    name = Symbol(raw)
+    idx = findfirst(==(name), sys.param_names)
+    isnothing(idx) && error("Unknown $(key) $(repr(raw)); choose one of $(join(String.(sys.param_names), ", ")).")
+    return idx
+end
+
+function _filippov_status_counts(statuses)
+    counts = Dict{String, Int}()
+    for status in statuses
+        key = String(status)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    return counts
+end
+
+function _run_filippov_grazing_analysis(sys::ContinuousODE,
+                                        base_params::Vector{Float64},
+                                        run_config::Dict{String, Any};
+                                        log::Union{Nothing, Function}=nothing)
+    isempty(switching_events(sys)) && error(
+        "Filippov grazing requires the continuous system to declare at least one scalar SwitchingEvent guard.")
+    cfg = _workbench_filippov_grazing_config(run_config)
+    solver = _workbench_solver(sys, _as_string(get(run_config, "solver", "auto"), "auto"), base_params)
+    reltol = _as_float(get(run_config, "reltol", 1e-8), 1e-8)
+    abstol = _as_float(get(run_config, "abstol", 1e-8), 1e-8)
+    initial_point = _workbench_initial_point_override(sys, run_config)
+    mode = _as_string(get(run_config, "filippovMode", "points"), "points")
+    mode in ("points", "locus") || error("filippovMode must be \"points\" or \"locus\".")
+    !isnothing(log) && log("Filippov grazing started: mode=$(mode), event=$(something(cfg.event_name, "first guard")), tspan=($(cfg.t_start), $(cfg.t_stop)), samples=$(cfg.sample_count)")
+    started_ns = time_ns()
+    if mode == "locus"
+        length(sys.param_names) >= 2 || error("Filippov grazing locus requires at least two system parameters.")
+        primary_index = _filippov_param_index(sys, run_config, "filippovPrimaryParam", 1)
+        secondary_index = _filippov_param_index(sys, run_config, "filippovSecondaryParam", min(2, length(sys.param_names)))
+        primary_index != secondary_index || error("Filippov grazing locus primary and secondary parameters must differ.")
+        margin = Symbol(_as_string(get(run_config, "filippovMargin", "minimum"), "minimum"))
+        locus_cfg = _filippov_grazing_locus_config(
+            grazing=cfg,
+            primary_index=primary_index,
+            secondary_index=secondary_index,
+            primary_min=_as_float(get(run_config, "filippovPrimaryMin", base_params[primary_index]), base_params[primary_index]),
+            primary_max=_as_float(get(run_config, "filippovPrimaryMax", base_params[primary_index]), base_params[primary_index]),
+            secondary_min=_as_float(get(run_config, "filippovSecondaryMin", base_params[secondary_index]), base_params[secondary_index]),
+            secondary_max=_as_float(get(run_config, "filippovSecondaryMax", base_params[secondary_index]), base_params[secondary_index]),
+            secondary_steps=_as_int(get(run_config, "filippovSecondarySteps", 20), 20),
+            fixed_params=copy(base_params),
+            margin=margin,
+        )
+        result = _filippov_grazing_locus(
+            sys,
+            locus_cfg;
+            initial_point=copy(initial_point),
+            solver=solver,
+            reltol=reltol,
+            abstol=abstol,
+        )
+        summary = Dict{String, Any}(
+            "mode" => "locus",
+            "eventName" => result.event_name,
+            "sampleCount" => length(result.secondary_values),
+            "statusCounts" => _filippov_status_counts(result.statuses),
+        )
+        !isnothing(log) && log("Filippov grazing locus complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms; statuses=$(summary["statusCounts"])")
+        return Dict("filippov_locus" => result, "diagnostics" => Dict("filippov" => summary)), nothing
+    end
+
+    result = _filippov_grazing_points(
+        sys,
+        cfg;
+        params=copy(base_params),
+        initial_point=copy(initial_point),
+        solver=solver,
+        reltol=reltol,
+        abstol=abstol,
+    )
+    summary = Dict{String, Any}(
+        "mode" => "points",
+        "eventName" => result.event_name,
+        "pointCount" => length(result.points),
+        "status" => String(result.status),
+        "statusCounts" => _filippov_status_counts(point.status for point in result.points),
+    )
+    !isnothing(log) && log("Filippov grazing complete in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms; points=$(length(result.points)), status=$(result.status)")
+    return Dict("filippov_grazing" => result, "diagnostics" => Dict("filippov" => summary)), nothing
+end
+
 function _run_phase_portrait_analysis(sys::ContinuousODE, base_params::Vector{Float64}, run_config::Dict{String, Any};
                                       log::Union{Nothing, Function}=nothing)
     cfg = PhasePortraitConfig(
@@ -3018,7 +3411,8 @@ function _validate_source_session_compatibility(
         system_key::AbstractString,
         resolved_options::AbstractDict,
         import_source::AbstractDict,
-        base_params::Vector{Float64})
+        base_params::Vector{Float64};
+        check_base_params::Bool=true)
     same_system = isempty(system_key) ?
         (source.system.name == sys.name) :
         (source.system_key == String(system_key))
@@ -3029,8 +3423,10 @@ function _validate_source_session_compatibility(
     _workbench_import_fingerprint(source.import_source) ==
         _workbench_import_fingerprint(import_source) || throw(ArgumentError(
         "Source session '$source_id' used a different imported-system source; re-stage from a matching run."))
-    source.base_params == base_params || throw(ArgumentError(
-        "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    if check_base_params
+        source.base_params == base_params || throw(ArgumentError(
+            "Source session '$source_id' used different base parameters; re-stage from a matching run."))
+    end
     return source
 end
 
@@ -3059,7 +3455,11 @@ function _resolve_homoclinic_source(
         import_source::AbstractDict,
         base_params::Vector{Float64},
         run_config::Dict{String, Any};
-        sessions_override::Union{Nothing, AbstractDict}=nothing)
+        sessions_override::Union{Nothing, AbstractDict}=nothing,
+        check_base_params::Bool=true)
+    connection_kind = Symbol(_as_string(get(run_config, "homoclinicConnectionKind", "homoclinic"), "homoclinic"))
+    connection_kind in (:homoclinic, :cycle_connection) || throw(ArgumentError(
+        "Unsupported connecting-orbit kind '$(connection_kind)'."))
     source_id = _as_string(get(run_config, "homoclinicSourceSessionId", ""), "")
     isempty(source_id) && throw(ArgumentError(
         "Homoclinic continuation is a derived analysis: stage it from a completed collocation run."))
@@ -3070,7 +3470,8 @@ function _resolve_homoclinic_source(
     source.analysis_type == "collocation" || throw(ArgumentError(
         "Homoclinic continuation must derive from a collocation run; source session '$source_id' is a '$(source.analysis_type)' run."))
     _validate_source_session_compatibility(
-        source, source_id, sys, system_key, resolved_options, import_source, base_params)
+        source, source_id, sys, system_key, resolved_options, import_source, base_params;
+        check_base_params=check_base_params && connection_kind === :homoclinic)
 
     source_primary_index = _resolve_param_index(sys, source.run_config)
     requested_primary_index = _resolve_param_index(sys, run_config)
@@ -3109,7 +3510,7 @@ function _resolve_homoclinic_source(
         throw(ArgumentError(
             "Stored collocation seed return time does not match its time samples."))
 
-    return (
+    source_tuple = (
         source_session_id=source_id,
         evidence_key=_evidence_key(seed),
         branch_index=branch_index,
@@ -3120,6 +3521,31 @@ function _resolve_homoclinic_source(
         t=t,
         states=states,
     )
+    connection_kind === :homoclinic && return merge(source_tuple, (connection_kind=:homoclinic,))
+
+    target_id = _as_string(get(run_config, "homoclinicTargetSessionId", ""), "")
+    isempty(target_id) && throw(ArgumentError(
+        "Cycle-to-cycle connection needs a target collocation session. Mark a source cycle, open a target collocation run, and stage the connection."))
+    target_id == source_id && throw(ArgumentError(
+        "Cycle-to-cycle connection requires distinct source and target collocation sessions."))
+    target_run_config = copy(run_config)
+    target_run_config["homoclinicSourceSessionId"] = target_id
+    delete!(target_run_config, "homoclinicTargetSessionId")
+    delete!(target_run_config, "homoclinicConnectionKind")
+    target_tuple = _resolve_homoclinic_source(
+        sys, system_key, resolved_options, import_source, base_params,
+        target_run_config; sessions_override=sessions_override, check_base_params=false)
+    target_tuple.primary_param_index == source_tuple.primary_param_index || throw(ArgumentError(
+        "Source and target collocation sessions must use the same continuation parameter."))
+    tolerance = _as_float(get(run_config, "cycleSeedPrimaryTolerance", 1e-4), 1e-4)
+    abs(target_tuple.primary_param - source_tuple.primary_param) <= tolerance || throw(ArgumentError(
+        "Source and target cycle parameter values differ by $(abs(target_tuple.primary_param - source_tuple.primary_param)); " *
+        "increase Cycle seed primary tolerance only when the cycles are intentionally nearby seeds for the same connection."))
+    return merge(source_tuple, (
+        connection_kind=:cycle_connection,
+        target=target_tuple,
+        target_session_id=target_id,
+    ))
 end
 
 function _reach_same_param_roles(sys::DynamicalSystem, source_cfg::AbstractDict, derived_cfg::Dict{String, Any})
@@ -3486,8 +3912,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
 
         default_params = get(spec["analysisDefaults"], "analysisParams", Dict{String, Any}())
         merged_run_config = _merge_workbench_run_config(spec["analysisDefaults"], run_config)
-        merged_run_config = _workbench_normalize_compute_backend(
-            analysis_type, sys isa ContinuousODE ? "continuous" : "discrete", merged_run_config)
+        system_kind_str = sys isa ContinuousODE ? "continuous" : "discrete"
+        merged_run_config = _workbench_normalize_compute_backend(analysis_type, system_kind_str, merged_run_config)
+        merged_run_config = _workbench_normalize_lyapunov_method(analysis_type, system_kind_str, merged_run_config)
         base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
         _apply_workbench_runtime_overrides!(sys, base_params, analysis_type, merged_run_config; log=log)
         log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")
@@ -3559,6 +3986,9 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         elseif analysis_type == "power_spectrum"
             sys isa ContinuousODE || error("Power spectra are currently available only for continuous ODE systems.")
             _run_power_spectrum_analysis(sys, base_params, merged_run_config; log=log)
+        elseif analysis_type == "filippov_grazing"
+            sys isa ContinuousODE || error("Filippov grazing is currently available only for continuous ODE systems.")
+            _run_filippov_grazing_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "collocation"
             sys isa ContinuousODE || error("Collocation orbit continuation is currently available only for continuous ODE systems.")
             _run_collocation_analysis(sys, base_params, merged_run_config; log=log)
@@ -3585,6 +4015,8 @@ function _run_workbench_analysis(payload::Dict{String, Any})
                 system_options=resolved_options,
                 import_source=import_source,
             )
+        elseif analysis_type == "robust_chaos_region"
+            _run_robust_chaos_region_analysis(sys, base_params, merged_run_config; log=log)
         elseif analysis_type == "chaos_design"
             _run_chaos_design_analysis(sys, base_params, merged_run_config; log=log)
         else

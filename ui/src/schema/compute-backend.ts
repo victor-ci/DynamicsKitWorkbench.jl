@@ -5,6 +5,9 @@
 import type { ComputeCapabilities } from '../api/types'
 import type { AnalysisOptionDescriptor, SystemKind } from './types'
 
+export type LyapunovMethod = 'auto' | 'variational' | 'two_trajectory'
+export type LyapunovNormalization = 'flow_time' | 'per_return' | 'per_iteration' | 'unspecified'
+
 export interface GpuEligibleAnalysis {
   id: string
   label: string
@@ -63,4 +66,44 @@ export function gpuAvailabilityStatus(
 export function computeBackendTelemetryNote(backend: string | null | undefined): string {
   if (!backend || backend === 'cpu') return ''
   return `GPU: ${backend.toUpperCase()}`
+}
+
+/** Humanize a lyapunov_method symbol ("variational" → "Variational transverse",
+ * "two_trajectory" → "Two-trajectory screen"). Returns null for unknown/missing values. */
+export function humanizeLyapunovMethod(method: LyapunovMethod | null | undefined): string | null {
+  if (!method) return null
+  if (method === 'auto') return 'Automatic'
+  if (method === 'variational') return 'Variational transverse'
+  if (method === 'two_trajectory') return 'Two-trajectory screen'
+  return null
+}
+
+/** Humanize a normalization symbol ("flow_time" → "flow-time normalized", "per_return" →
+ * "per-return", "per_iteration" → "per-iteration"). Returns null for "unspecified" or unknown. */
+export function humanizeNormalization(normalization: LyapunovNormalization | null | undefined): string | null {
+  if (!normalization || normalization === 'unspecified') return null
+  if (normalization === 'flow_time') return 'flow-time normalized'
+  if (normalization === 'per_return') return 'per-return'
+  if (normalization === 'per_iteration') return 'per-iteration'
+  return null
+}
+
+/** Status-strip provenance note for a standalone lyapunov_field result. Estimator,
+ * normalization, and actual backend are scientific provenance, including on CPU. */
+export function lyapunovFieldProvenanceNote(
+  method: LyapunovMethod | null | undefined,
+  normalization: LyapunovNormalization | null | undefined,
+  backend: string | null | undefined,
+): string {
+  const parts: string[] = []
+  const methodLabel = humanizeLyapunovMethod(method)
+  const normLabel = humanizeNormalization(normalization)
+  if (methodLabel) parts.push(methodLabel)
+  if (normLabel) parts.push(normLabel)
+  if (backend === 'cpu') parts.push('CPU')
+  else {
+    const backendNote = computeBackendTelemetryNote(backend)
+    if (backendNote) parts.push(backendNote)
+  }
+  return parts.join(' · ')
 }

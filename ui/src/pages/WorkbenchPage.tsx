@@ -4,12 +4,18 @@ import { useConfigStore } from '../store/config'
 import { formatDurationMs, useRunStore } from '../store/run'
 import {
   certifyEligible,
+  certifyRegions,
+  certifyRegionsAvailable,
   certifyThisRegion,
   continueSaddleLoop,
   continueSaddleLoopAvailable,
+  continueCycleConnectionToTarget,
+  cycleConnectionTargetAvailable,
   derivedProvenance,
   goBackToDerivedSource,
   heatmapZoomRerunAvailable,
+  markCycleConnectionSource,
+  markCycleConnectionSourceAvailable,
   measureBasinReach,
   measureBasinReachAvailable,
   promoteToAtlas,
@@ -44,11 +50,14 @@ import {
   type InspectTab,
 } from '../schema/inspect-tabs'
 import { PlotSurface, type PlotMeta } from '../components/PlotSurface'
+import { getRun } from '../api/client'
 import { startCacheStatusPoll } from '../store/session-actions'
 import { CertificateSurface } from '../components/CertificateSurface'
+import { RegionCertificateSurface } from '../components/RegionCertificateSurface'
 import { ChaosDesignSurface } from '../components/ChaosDesignSurface'
 import { ModeAssimilationModal } from '../components/ModeAssimilationModal'
 import { ModeAssimilationReport } from '../components/ModeAssimilationReport'
+import { FilippovReport } from '../components/FilippovReport'
 import { ViewTab } from '../components/inspect/ViewTab'
 import { BranchesTab } from '../components/inspect/BranchesTab'
 import { RefineTab } from '../components/inspect/RefineTab'
@@ -59,8 +68,10 @@ import type {
   CertificateEvidenceView,
   CertificatePlotPayload,
   ChaosDesignPlotPayload,
+  FilippovPlotPayload,
   ModeAssimilationView,
   ReachabilityPlotPayload,
+  RegionCertificatePlotPayload,
   SessionPayload,
   StableWindowEvidence,
   ToleranceMapPlotPayload,
@@ -132,6 +143,8 @@ export function WorkbenchPage() {
   const canMeasureBasinReach = measureBasinReachAvailable(session) && runPhase === 'idle'
   const canPropagateTolerances = propagateTolerancesAvailable(session) && runPhase === 'idle'
   const canContinueSaddleLoop = continueSaddleLoopAvailable(session) && runPhase === 'idle'
+  const canMarkCycleConnectionSource = markCycleConnectionSourceAvailable(session) && runPhase === 'idle'
+  const canConnectCycleTarget = cycleConnectionTargetAvailable(session) && runPhase === 'idle'
 
   // Lazy regime-boundary margins (bifurcation_map only).
   const isBifurcationMapSession = session?.analysisType === 'bifurcation_map'
@@ -162,6 +175,9 @@ export function WorkbenchPage() {
   const showRegimeMargins = isBifurcationMapSession && regimeActiveKey != null
 
   const [modeModalOpen, setModeModalOpen] = useState(false)
+  const [modeModalSession, setModeModalSession] = useState<SessionPayload | null>(null)
+  const [modeCertificateSessionId, setModeCertificateSessionId] = useState<string | null>(null)
+  const [modeAcceptBusy, setModeAcceptBusy] = useState(false)
   const [modeView, setModeView] = useState<ModeAssimilationView | null>(null)
   const [showModeComparison, setShowModeComparison] = useState(false)
 
@@ -170,17 +186,43 @@ export function WorkbenchPage() {
     setModeView(restored)
     setShowModeComparison(restored != null)
     setModeModalOpen(false)
+    setModeModalSession(null)
+    setModeCertificateSessionId(null)
   }, [session?.id])
 
   const modeSyntheticSession = useMemo<typeof session>(() => {
-    if (!session || !isBifurcationMapSession || !modeView) return null
+    const base = modeModalSession ?? session
+    if (!base || !modeView) return null
     return {
-      ...session,
-      id: `${session.id}:mode-assimilation`,
+      ...base,
+      id: `${base.id}:mode-assimilation`,
       plot: modeView,
       uiState: {},
     }
-  }, [session, isBifurcationMapSession, modeView])
+  }, [session, modeModalSession, modeView])
+
+  const openHardwareAcceptance = useCallback(async () => {
+    if (!session || session.analysisType !== 'robust_chaos_region' || !derivedProv?.sourceSessionId) return
+    const requestedSessionId = session.id
+    setModeAcceptBusy(true)
+    try {
+      const data = await getRun(derivedProv.sourceSessionId)
+      // The user may have navigated to a different session while this fetch was in flight;
+      // applying a stale result here would open the modal bound to the wrong certificate session.
+      if (useRunStore.getState().session?.id !== requestedSessionId) return
+      if (data.session.analysisType !== 'bifurcation_map') {
+        toast('Hardware acceptance needs the source bifurcation map session', 'warn')
+        return
+      }
+      setModeModalSession(data.session)
+      setModeCertificateSessionId(requestedSessionId)
+      setModeModalOpen(true)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'warn')
+    } finally {
+      setModeAcceptBusy(false)
+    }
+  }, [derivedProv?.sourceSessionId, session, toast])
 
   useEffect(() => {
     if (!showModeComparison || !exportOpen) return
@@ -199,6 +241,8 @@ export function WorkbenchPage() {
     const spec = session?.plot as
       | ReachabilityPlotPayload
       | ToleranceMapPlotPayload
+      | RegionCertificatePlotPayload
+      | FilippovPlotPayload
       | { kind?: string }
       | undefined
     if (!spec || typeof spec !== 'object' || !('kind' in spec)) return null
@@ -215,6 +259,19 @@ export function WorkbenchPage() {
       const meanPStr = typeof meanP === 'number' ? `${(meanP * 100).toFixed(1)}%` : '—'
       return `n=${plot.nSamples} (${plot.nEffective} eff) · mean P(nominal) ${meanPStr} · mean entropy ${plot.summary?.meanEntropy?.toFixed(3) ?? '—'}`
     }
+    if (spec.kind === 'regionCertificate') {
+      const plot = spec as RegionCertificatePlotPayload
+      const certified = plot.result.regions.filter((region) => region.verdict === 'certified').length
+      return `${certified}/${plot.result.regions.length} certified · budget ${plot.result.adaptiveBudgetUsed}/${plot.result.adaptiveTotalBudget} · depth ${plot.result.adaptiveMaxDepthReached}/${plot.result.adaptiveMaxDepthAllowed}`
+    }
+    if (spec.kind === 'filippov') {
+      const plot = spec as FilippovPlotPayload
+      if (plot.mode === 'locus' && plot.locus) {
+        const grazing = plot.locus.statuses.filter((status) => status === 'grazing').length
+        return `Filippov locus · ${grazing}/${plot.locus.statuses.length} grazing · guard ${plot.locus.eventName}`
+      }
+      return `Filippov grazing · ${plot.grazing?.points.length ?? 0} points · status ${plot.grazing?.status ?? 'unavailable'}`
+    }
     return null
   }, [showRegimeMargins, activeRegimeView, session?.plot])
 
@@ -224,6 +281,11 @@ export function WorkbenchPage() {
   const canCertify =
     !certificateStaged &&
     certifyEligible(session, parameterAxisVisible) &&
+    runPhase === 'idle'
+  const regionCertificateStaged = pendingDerivedFrom?.kind === 'robust-chaos-region'
+  const canCertifyRegions =
+    !regionCertificateStaged &&
+    certifyRegionsAvailable(session) &&
     runPhase === 'idle'
 
   const [presetId, setPresetId] = useState('')
@@ -281,8 +343,14 @@ export function WorkbenchPage() {
   const certPlot = session?.plot != null && (session.plot as CertificatePlotPayload).kind === 'certificate'
     ? (session.plot as CertificatePlotPayload)
     : null
+  const regionCertPlot = session?.plot != null && (session.plot as RegionCertificatePlotPayload).kind === 'regionCertificate'
+    ? (session.plot as RegionCertificatePlotPayload)
+    : null
   const chaosDesignPlot = session?.plot != null && (session.plot as ChaosDesignPlotPayload).kind === 'chaos_design'
     ? (session.plot as ChaosDesignPlotPayload)
+    : null
+  const filippovPlot = session?.plot != null && (session.plot as FilippovPlotPayload).kind === 'filippov'
+    ? (session.plot as FilippovPlotPayload)
     : null
   const certificateEvidenceViews = useMemo(
     () => certPlot?.evidenceViews ?? [],
@@ -585,6 +653,16 @@ export function WorkbenchPage() {
               ✓ Certify this region
             </button>
           )}
+          {canCertifyRegions && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a robust-chaos certificate over connected regions in this two-parameter map"
+              onClick={certifyRegions}
+            >
+              ✓ Certify regions
+            </button>
+          )}
           {session?.analysisType === 'continuation' && (
             <button
               className="ctx-chip"
@@ -617,6 +695,7 @@ export function WorkbenchPage() {
           )}
           {canContinueSaddleLoop && (
             <button
+              type="button"
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
               title="Stage the connecting-orbit locus (saddle-loop continuation) from the longest-period collocation orbit"
@@ -625,8 +704,31 @@ export function WorkbenchPage() {
               ⤴ Continue connecting orbit
             </button>
           )}
+          {canMarkCycleConnectionSource && (
+            <button
+              type="button"
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Mark this collocation orbit as the source cycle for a cycle-to-cycle connection"
+              onClick={markCycleConnectionSource}
+            >
+              ⊙ Mark source cycle
+            </button>
+          )}
+          {canConnectCycleTarget && (
+            <button
+              type="button"
+              className="ctx-chip"
+              disabled={runPhase !== 'idle'}
+              title="Stage a cycle-to-cycle connection from the marked source cycle to this target cycle"
+              onClick={continueCycleConnectionToTarget}
+            >
+              ⟿ Connect marked cycle
+            </button>
+          )}
           {canPropagateTolerances && !showModeComparison && (
             <button
+              type="button"
               className="ctx-chip"
               disabled={runPhase !== 'idle'}
               title="Stage a tolerance regime-map run from this bifurcation map"
@@ -645,19 +747,29 @@ export function WorkbenchPage() {
               ⇄ Compare measured modes
             </button>
           )}
-          {isBifurcationMapSession && showModeComparison && (
+          {session?.analysisType === 'robust_chaos_region' && derivedProv?.sourceSessionId && !showModeComparison && (
+            <button
+              className="ctx-chip"
+              disabled={runPhase !== 'idle' || modeAcceptBusy}
+              title="Upload measured modes and check them against this certificate and the source map margins"
+              onClick={() => void openHardwareAcceptance()}
+            >
+              ⇄ Accept hardware route
+            </button>
+          )}
+          {showModeComparison && (isBifurcationMapSession || modeCertificateSessionId) && (
             <>
               <button
                 className="ctx-chip"
                 onClick={() => setShowModeComparison(false)}
-                title="Return to the operating map"
+                title={modeCertificateSessionId ? 'Return to the certificate' : 'Return to the operating map'}
               >
-                ◂ Operating map
+                ◂ {modeCertificateSessionId ? 'Certificate' : 'Operating map'}
               </button>
               <button
                 className="ctx-chip"
                 onClick={() => setModeModalOpen(true)}
-                title="Replace or adjust the measured mode comparison"
+                title={modeCertificateSessionId ? 'Replace or adjust the hardware acceptance route' : 'Replace or adjust the measured mode comparison'}
               >
                 Update comparison
               </button>
@@ -745,8 +857,14 @@ export function WorkbenchPage() {
         </div>
         <div className="plot-area">
           {session ? (
-            chaosDesignPlot != null ? (
+            showModeComparison && modeSyntheticSession ? (
+              <PlotSurface session={modeSyntheticSession} onMeta={onPlotMeta} />
+            ) : regionCertPlot != null ? (
+              <RegionCertificateSurface result={regionCertPlot.result} />
+            ) : chaosDesignPlot != null ? (
               <ChaosDesignSurface payload={chaosDesignPlot} />
+            ) : filippovPlot != null ? (
+              <FilippovReport payload={filippovPlot} />
             ) : certPlot != null ? (
               certificateView === 'certificate' ? (
                 <CertificateSurface
@@ -784,8 +902,6 @@ export function WorkbenchPage() {
                   )}
                 </div>
               )
-            ) : showModeComparison && modeSyntheticSession ? (
-              <PlotSurface session={modeSyntheticSession} onMeta={onPlotMeta} />
             ) : showRegimeMargins ? (
               regimeSyntheticSession ? (
                 <PlotSurface session={regimeSyntheticSession} onMeta={onPlotMeta} />
@@ -898,11 +1014,18 @@ export function WorkbenchPage() {
       </SidePanel>
       <ModeAssimilationModal
         open={modeModalOpen}
-        session={isBifurcationMapSession ? session : null}
+        session={modeModalSession ?? (isBifurcationMapSession ? session : null)}
+        certificateSessionId={modeCertificateSessionId}
         onClose={() => setModeModalOpen(false)}
         onComplete={(view) => {
           const activeSession = useRunStore.getState().session
-          if (activeSession && session && activeSession.id === session.id) {
+          const sourceSession = modeModalSession ?? session
+          if (activeSession && sourceSession && activeSession.id === sourceSession.id) {
+            useRunStore.getState().setSession({
+              ...activeSession,
+              modeAssimilationView: view,
+            })
+          } else if (activeSession && modeCertificateSessionId && activeSession.id === modeCertificateSessionId) {
             useRunStore.getState().setSession({
               ...activeSession,
               modeAssimilationView: view,

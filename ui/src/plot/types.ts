@@ -6,6 +6,7 @@ import type {
   ToleranceMapPlotPayload,
   ModeAssimilationView,
 } from '../api/types'
+import type { LyapunovMethod, LyapunovNormalization } from '../schema/compute-backend'
 
 export interface PlotLayoutSpec {
   xTitle?: string
@@ -69,6 +70,24 @@ export interface BorderCollisionClassificationSpec {
   [extra: string]: unknown
 }
 
+export interface BorderScenarioPredictionSpec {
+  status?: string
+  model?: string
+  predictedCascade?: string
+  robustChaosVerdict?: string
+  inference?: string
+  convention?: string
+  bcnfParameters?: Record<string, number>
+  robustChaosConditions?: Record<string, unknown>
+  periodAddingRungs?: Array<{
+    word?: string
+    period?: number
+    rotationNumerator?: number
+  }>
+  warnings?: string[]
+  [extra: string]: unknown
+}
+
 export interface SpecialPointSpec {
   type?: string
   param?: number
@@ -88,6 +107,7 @@ export interface SpecialPointSpec {
   status?: string
   parameterLocated?: boolean
   classification?: BorderCollisionClassificationSpec | null
+  scenarioPrediction?: BorderScenarioPredictionSpec | null
   [extra: string]: unknown
 }
 
@@ -188,6 +208,7 @@ export interface ScatterPlotSpec {
 
 export interface HeatmapPlotSpec {
   kind: 'heatmap'
+  analysisType?: 'lyapunov_field'
   layout?: PlotLayoutSpec
   x?: number[]
   y?: number[]
@@ -221,6 +242,12 @@ export interface HeatmapPlotSpec {
    * provenance from the result's `computeBackend`, not the requested run-config value. Absent
    * on plot kinds without a GPU-capable implementation. */
   computeBackend?: string
+  /** Lyapunov estimator used: "variational" (flow-time-normalized, GPU-eligible) or
+   * "two_trajectory" (per-return cheap screen, CPU-only). Present on standalone lyapunov_field
+   * payloads; absent on embedded lyapunovLayer inside bifurcation_map/codim2_curves. */
+  lyapunovMethod?: LyapunovMethod
+  /** Exponent normalization: "flow_time", "per_return", "per_iteration", or "unspecified". */
+  normalization?: LyapunovNormalization
   [extra: string]: unknown
 }
 
@@ -229,6 +256,17 @@ export interface Codim2SpecialPointNormalForm {
   kind?: string
   coefficientName?: string
   coefficient?: number | null
+  criticality?: string
+  status?: string
+  convention?: string
+  [extra: string]: unknown
+}
+
+/** Codim-2 normal-form wire data attached to an organising point when available. */
+export interface Codim2NormalFormPayload {
+  kind?: string
+  coefficientNames?: string[]
+  coefficients?: number[]
   criticality?: string
   status?: string
   convention?: string
@@ -252,6 +290,8 @@ export interface Codim2SpecialPointSpec {
   curveIndex?: number
   /** Normal-form wire data when available (generalized_flip / bautin only). */
   normalForm?: Codim2SpecialPointNormalForm | null
+  /** Codim-2 normal-form wire data when available. */
+  codim2NormalForm?: Codim2NormalFormPayload | null
   [extra: string]: unknown
 }
 

@@ -20,6 +20,7 @@ const ALL_TEST_FILES = [
     "test_workbench_chaos_design.jl",
     "test_workbench_bcb.jl",
     "test_workbench_derived.jl",
+    "test_workbench_lyapunov_field.jl",
 ]
 
 const TEST_TARGETS = Dict(
@@ -34,6 +35,7 @@ const TEST_TARGETS = Dict(
         "test_workbench_adaptive.jl",
         "test_workbench_bcb.jl",
         "test_workbench_derived.jl",
+        "test_workbench_lyapunov_field.jl",
     ],
     "workbench-catalog" => ["test_workbench_catalog.jl"],
     "workbench_catalog" => ["test_workbench_catalog.jl"],
@@ -55,6 +57,8 @@ const TEST_TARGETS = Dict(
     "workbench_bcb" => ["test_workbench_bcb.jl"],
     "workbench-derived" => ["test_workbench_derived.jl"],
     "workbench_derived" => ["test_workbench_derived.jl"],
+    "workbench-lyapunov-field" => ["test_workbench_lyapunov_field.jl"],
+    "workbench_lyapunov_field" => ["test_workbench_lyapunov_field.jl"],
     "workbench-slow" => ["test_workbench_slow.jl"],
     "workbench_slow" => ["test_workbench_slow.jl"],
 )
@@ -76,8 +80,12 @@ function _selected_test_files(args)
     return unique!(selected)
 end
 
-@testset "DynamicsKitWorkbench" begin
-    for file in _selected_test_files(ARGS)
-        include(file)
+try
+    @testset "DynamicsKitWorkbench" begin
+        for file in _selected_test_files(ARGS)
+            include(file)
+        end
     end
+finally
+    DynamicsKitWorkbench._wait_for_cache_writes_under(DynamicsKitWorkbench._workbench_var_dir(); timeout_s=120.0)
 end

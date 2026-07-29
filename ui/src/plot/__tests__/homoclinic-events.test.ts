@@ -122,10 +122,11 @@ describe('connectionTestStatusRows', () => {
 })
 
 describe('connectionKindLabel', () => {
-  it('labels all three connection kinds', () => {
+  it('labels all connection kinds', () => {
     expect(connectionKindLabel('homoclinic')).toBe('Homoclinic')
     expect(connectionKindLabel('heteroclinic')).toBe('Heteroclinic')
     expect(connectionKindLabel('saddle_cycle')).toBe('Saddle-cycle homoclinic')
+    expect(connectionKindLabel('cycle_connection')).toBe('Cycle-to-cycle connection')
     expect(connectionKindLabel('unknown')).toBe('Connecting orbit')
   })
 })

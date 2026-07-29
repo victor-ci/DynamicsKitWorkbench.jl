@@ -108,5 +108,6 @@ export function connectionKindLabel(kind: string): string {
   if (kind === 'homoclinic') return 'Homoclinic'
   if (kind === 'heteroclinic') return 'Heteroclinic'
   if (kind === 'saddle_cycle') return 'Saddle-cycle homoclinic'
+  if (kind === 'cycle_connection') return 'Cycle-to-cycle connection'
   return 'Connecting orbit'
 }

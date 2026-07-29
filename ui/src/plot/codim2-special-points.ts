@@ -113,6 +113,39 @@ export interface Codim2TableRow {
   normalFormSummary: string | null
 }
 
+function formatScalarNormalForm(nf: Record<string, unknown>): string | null {
+  const name = typeof nf.coefficientName === 'string' ? nf.coefficientName : '?'
+  const val =
+    typeof nf.coefficient === 'number' && Number.isFinite(nf.coefficient)
+      ? nf.coefficient.toPrecision(4)
+      : null
+  const crit = typeof nf.criticality === 'string' && nf.criticality ? nf.criticality : null
+  if (val === null) return null
+  return crit ? `${name} = ${val} · ${crit}` : `${name} = ${val}`
+}
+
+function normalizeWireStatus(status: unknown): string | null {
+  if (typeof status !== 'string') return null
+  const normalized = status.trim().toLowerCase().replace(/^:/, '')
+  return normalized || null
+}
+
+function formatCodim2NormalForm(nf: Record<string, unknown>): string | null {
+  const rawNames = Array.isArray(nf.coefficientNames) ? nf.coefficientNames : []
+  const rawValues = Array.isArray(nf.coefficients) ? nf.coefficients : []
+  const pairs = rawValues
+    .map((value, index) => {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null
+      const name = typeof rawNames[index] === 'string' && rawNames[index] ? rawNames[index] : `a${index + 1}`
+      return `${name} = ${value.toPrecision(4)}`
+    })
+    .filter((value): value is string => value !== null)
+  const crit = typeof nf.criticality === 'string' && nf.criticality ? nf.criticality : null
+  const status = normalizeWireStatus(nf.status)
+  if (pairs.length === 0) return status && status !== 'ok' ? `codim-2 ${status}` : null
+  return `${pairs.join(', ')}${crit ? ` · ${crit}` : ''}${status && status !== 'ok' ? ` · ${status}` : ''}`
+}
+
 export function codim2TableRow(pt: Codim2SpecialPointSpec, index: number): Codim2TableRow | null {
   const primaryParam = Number(pt.primaryParam)
   const secondaryParam = Number(pt.secondaryParam)
@@ -129,17 +162,13 @@ export function codim2TableRow(pt: Codim2SpecialPointSpec, index: number): Codim
 
   // Build a short normal-form summary when the wire carries one.
   let normalFormSummary: string | null = null
+  const c2nf = pt.codim2NormalForm
+  if (c2nf != null && typeof c2nf === 'object') {
+    normalFormSummary = formatCodim2NormalForm(c2nf as Record<string, unknown>)
+  }
   const nf = pt.normalForm
-  if (nf != null && typeof nf === 'object') {
-    const name = typeof nf.coefficientName === 'string' ? nf.coefficientName : '?'
-    const val =
-      typeof nf.coefficient === 'number' && Number.isFinite(nf.coefficient)
-        ? nf.coefficient.toPrecision(4)
-        : null
-    const crit = typeof nf.criticality === 'string' && nf.criticality ? nf.criticality : null
-    if (val !== null) {
-      normalFormSummary = crit ? `${name} = ${val} · ${crit}` : `${name} = ${val}`
-    }
+  if (normalFormSummary === null && nf != null && typeof nf === 'object') {
+    normalFormSummary = formatScalarNormalForm(nf as Record<string, unknown>)
   }
 
   return {

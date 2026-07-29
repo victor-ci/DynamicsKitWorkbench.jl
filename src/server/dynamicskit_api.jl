@@ -40,6 +40,20 @@ const _serialize_map_normal_form = serialize_map_normal_form
 const _border_collision_points = border_collision_points
 const _serialize_border_collision_point = serialize_border_collision_point
 const _deserialize_border_collision_point = deserialize_border_collision_point
+const _border_scenario_predict = border_scenario_predict
+const _serialize_border_scenario_prediction = serialize_border_scenario_prediction
+
+# Flow-side Filippov grazing/sliding diagnostics for ContinuousODE systems with scalar SwitchingEvent
+# guards. The library owns the numerical definitions and wire format.
+const _filippov_grazing_config = FilippovGrazingConfig
+const _filippov_grazing_locus_config = FilippovGrazingLocusConfig
+const _filippov_guard_diagnostic = filippov_guard_diagnostic
+const _filippov_grazing_points = filippov_grazing_points
+const _filippov_grazing_locus = filippov_grazing_locus
+const _serialize_filippov_grazing_result = serialize_filippov_grazing_result
+const _deserialize_filippov_grazing_result = deserialize_filippov_grazing_result
+const _serialize_filippov_grazing_locus_result = serialize_filippov_grazing_locus_result
+const _deserialize_filippov_grazing_locus_result = deserialize_filippov_grazing_locus_result
 
 # Result & diagnostics accessors
 const _branch_points = branch_points
@@ -54,10 +68,8 @@ const _map_lyapunov_diagnostics = map_lyapunov_diagnostics
 const _map_neighbor_seed_diagnostics = map_neighbor_seed_diagnostics
 const _poincare_crossing_diagnostics_summary = poincare_crossing_diagnostics_summary
 const _orbit_geometry_summary = orbit_geometry_summary
-_branch_family_assignments(args...; kwargs...) =
-    isdefined(DynamicsKit, :branch_family_assignments) ? DynamicsKit.branch_family_assignments(args...; kwargs...) : nothing
-_branch_basin_assignments(args...; kwargs...) =
-    isdefined(DynamicsKit, :branch_basin_assignments) ? DynamicsKit.branch_basin_assignments(args...; kwargs...) : nothing
+const _branch_family_assignments = branch_family_assignments
+const _branch_basin_assignments = branch_basin_assignments
 
 # 2D-map effective settings: the library exposes a single `map_effective_settings` accessor; the
 # server's historical per-field helpers are thin projections over it (arities preserved so the
@@ -102,6 +114,11 @@ const _serialize_robust_chaos_certificate = serialize_robust_chaos_certificate
 const _deserialize_robust_chaos_certificate = deserialize_robust_chaos_certificate
 const _serialize_robust_chaos_evidence = serialize_robust_chaos_evidence
 const _deserialize_robust_chaos_evidence = deserialize_robust_chaos_evidence
+const _robust_chaos_region_certificate = robust_chaos_region_certificate
+const _robust_chaos_region_config = RobustChaosRegionConfig
+const _serialize_robust_chaos_region_result = serialize_robust_chaos_region_result
+const _deserialize_robust_chaos_region_result = deserialize_robust_chaos_region_result
+_is_robust_chaos_region_result(result) = result isa RobustChaosRegionResult
 
 # Branch reachability: multistability-aware census that reports, per continuation/atlas
 # branch, the seed-basin fraction that reaches it at each parameter knot. The workbench stages this
@@ -137,6 +154,11 @@ const _assimilate_mode_sequence = assimilate_mode_sequence
 const _mode_assimilation_summary = mode_assimilation_summary
 const _serialize_mode_sequence_alignment = serialize_mode_sequence_alignment
 const _deserialize_mode_sequence_alignment = deserialize_mode_sequence_alignment
+const _hardware_acceptance_config = HardwareAcceptanceConfig
+const _hardware_acceptance_test = hardware_acceptance_test
+const _hardware_acceptance_summary = hardware_acceptance_summary
+const _serialize_hardware_acceptance_result = serialize_hardware_acceptance_result
+const _deserialize_hardware_acceptance_result = deserialize_hardware_acceptance_result
 
 # Codim-2 organising points: test-function pass over Codim2ContinuationResult loci from
 # engine=:defining_system to locate cusp, generalized-flip, fold-flip, 1:1/1:2 resonance, and
@@ -147,7 +169,9 @@ const _serialize_codim2_special_point = serialize_codim2_special_point
 const _deserialize_codim2_special_point = deserialize_codim2_special_point
 
 const _connecting_orbit_config = ConnectingOrbitConfig
+const _cycle_connection_seed_config = CycleConnectionSeedConfig
 const _homoclinic_orbit_continuation = homoclinic_orbit_continuation
+const _cycle_connection_continuation = cycle_connection_continuation
 const _serialize_homoclinic_branch_result = serialize_homoclinic_branch_result
 
 # Chaos-source inverse design: coarse-to-fine parameter-space search that finds design

@@ -2009,6 +2009,259 @@ function _boost_presets()
     ]
 end
 
+"""
+Return schema rows for the fourth-order Cuk/SEPIC constructor options.
+
+Each row is an option descriptor consumed by the Configure panel: `name`,
+`label`, `type`, numeric `default`/bounds/step, and a user-facing description.
+Defaults are in SI units and match the source papers' component sets.
+"""
+function _fourth_order_converter_constructor_options(kind::Symbol)
+    if kind === :cuk
+        return Dict{String, Any}[
+            Dict("name" => "Vin", "label" => "Vin", "type" => "float", "default" => 15.0, "min" => 1.0, "max" => 60.0, "step" => 0.5, "description" => "Input voltage used by the printed Cuk source parameter set."),
+            Dict("name" => "L1", "label" => "L1", "type" => "float", "default" => 75e-3, "min" => 1e-6, "max" => 0.5, "step" => 1e-6, "description" => "Input inductance. Default follows the printed 75 mH source value."),
+            Dict("name" => "L2", "label" => "L2", "type" => "float", "default" => 75e-3, "min" => 1e-6, "max" => 0.5, "step" => 1e-6, "description" => "Output-side inductance. Default follows the printed 75 mH source value."),
+            Dict("name" => "rL1", "label" => "rL1", "type" => "float", "default" => 0.02, "min" => 0.0, "max" => 5.0, "step" => 0.001, "description" => "Series resistance of L1."),
+            Dict("name" => "rL2", "label" => "rL2", "type" => "float", "default" => 0.02, "min" => 0.0, "max" => 5.0, "step" => 0.001, "description" => "Series resistance of L2."),
+            Dict("name" => "C1", "label" => "C1", "type" => "float", "default" => 47e-6, "min" => 1e-9, "max" => 1e-3, "step" => 1e-9, "description" => "Energy-transfer capacitance."),
+            Dict("name" => "C2", "label" => "C2", "type" => "float", "default" => 47e-6, "min" => 1e-9, "max" => 1e-3, "step" => 1e-9, "description" => "Output capacitance."),
+            Dict("name" => "R", "label" => "R", "type" => "float", "default" => 10.0, "min" => 0.5, "max" => 200.0, "step" => 0.1, "description" => "Load resistance."),
+            Dict("name" => "T", "label" => "T", "type" => "float", "default" => 50e-6, "min" => 0.1e-6, "max" => 1e-3, "step" => 0.1e-6, "description" => "Switching period. Default 50 µs (20 kHz).")
+        ]
+    elseif kind === :sepic
+        return Dict{String, Any}[
+            Dict("name" => "Vin", "label" => "Vin", "type" => "float", "default" => 24.0, "min" => 1.0, "max" => 80.0, "step" => 0.5, "description" => "Input voltage used by the SEPIC source parameter set."),
+            Dict("name" => "L1", "label" => "L1", "type" => "float", "default" => 17.8e-6, "min" => 1e-6, "max" => 1e-3, "step" => 0.1e-6, "description" => "Input inductance."),
+            Dict("name" => "L2", "label" => "L2", "type" => "float", "default" => 37e-6, "min" => 1e-6, "max" => 1e-3, "step" => 0.1e-6, "description" => "Second inductance."),
+            Dict("name" => "rL1", "label" => "rL1", "type" => "float", "default" => 0.13, "min" => 0.0, "max" => 5.0, "step" => 0.001, "description" => "Series resistance of L1."),
+            Dict("name" => "rL2", "label" => "rL2", "type" => "float", "default" => 0.019, "min" => 0.0, "max" => 5.0, "step" => 0.001, "description" => "Series resistance of L2."),
+            Dict("name" => "C1", "label" => "C1", "type" => "float", "default" => 0.4e-6, "min" => 1e-9, "max" => 200e-6, "step" => 1e-9, "description" => "Energy-transfer capacitance."),
+            Dict("name" => "C2", "label" => "C2", "type" => "float", "default" => 47e-6, "min" => 1e-9, "max" => 1e-3, "step" => 1e-9, "description" => "Output capacitance."),
+            Dict("name" => "R", "label" => "R", "type" => "float", "default" => 10.0, "min" => 0.5, "max" => 200.0, "step" => 0.1, "description" => "Load resistance."),
+            Dict("name" => "T", "label" => "T", "type" => "float", "default" => 2e-6, "min" => 0.1e-6, "max" => 100e-6, "step" => 0.1e-6, "description" => "Switching period. Default 2 µs (500 kHz).")
+        ]
+    end
+    error("Unsupported fourth-order converter kind: $kind")
+end
+
+"""Return the constructor default pairs used by runtime system instantiation."""
+function _fourth_order_converter_constructor_defaults(kind::Symbol)
+    return Pair{String, Float64}[
+        String(option["name"]) => Float64(option["default"])
+        for option in _fourth_order_converter_constructor_options(kind)
+    ]
+end
+
+"""
+Return parameter help for the generated four-state converter maps.
+
+With `sepic=true`, descriptions name the SEPIC source and published 5.25 A
+flip; otherwise they name the Cuk source and the exact-map threshold observed
+from its printed matrices. State order is `[vC2, iL2, vC1, iL1]` for both.
+"""
+function _fourth_order_converter_docs(; sepic::Bool=false)
+    Dict(
+        "Iref" => sepic ?
+            "Peak sum-current reference iL1+iL2. The published SEPIC period-1 branch loses stability by a flip near Iref ≈ 5.25 A at the default component set." :
+            "Peak sum-current reference iL1+iL2. The printed Cuk source equations give an exact-map first flip near Iref ≈ 3.0 A with the default component set.",
+        "Vin" => sepic ? "Input supply voltage. Default 24 V from the SEPIC discrete-time source." :
+                         "Input supply voltage. Default 15 V from the Cuk current-mode source.",
+        "R" => "Load resistance. Sweeping it against Iref gives a useful operating-plane view of the period-doubling and border structure."
+    )
+end
+
+"""
+Return the default run configuration for Cuk/SEPIC catalog entries.
+
+The config covers brute-force, continuation, atlas, skeleton, bifurcation-map,
+Lyapunov, and derived basin/certificate fields. `sepic=true` switches to the
+SEPIC source operating point and published first-flip window; false uses the
+Cuk printed source matrices and component set.
+"""
+function _fourth_order_converter_default_run_config(; sepic::Bool=false)
+    if sepic
+        return Dict(
+            "analysisParams" => Dict("Iref" => 5.25, "Vin" => 24.0, "R" => 10.0),
+            "bifurcationParam" => "Iref",
+            "paramMin" => 4.8,
+            "paramMax" => 6.4,
+            "periods" => [1, 2],
+            "skeletonParams" => [5.0, 6.0],
+            "skeletonParam" => 5.0,
+            "initialPoint" => [22.0, 1.9, 26.0, 1.4],
+            "mapInitialPoint" => [22.0, 1.9, 26.0, 1.4],
+            "bfSteps" => 120,
+            "bfIterations" => 800,
+            "bfTransient" => 600,
+            "nInitial" => 8,
+            "solver" => "auto",
+            "ds" => 0.01,
+            "dsmax" => 0.04,
+            "dsmin" => 1e-6,
+            "maxSteps" => 500,
+            "newtonTol" => 1e-9,
+            "newtonMaxIter" => 40,
+            "tol" => 1e-8,
+            "maxIter" => 80,
+            "fdStep" => 1e-7,
+            "maxBranchesPerPeriod" => 2,
+            "reuseNeighborSeeds" => false,
+            "signatureParamTol" => 1e-2,
+            "signatureStateTol" => 0.6,
+            "searchMin" => [15.0, 0.2, 15.0, 0.2],
+            "searchMax" => [35.0, 4.0, 40.0, 4.0],
+            "mapAParam" => "Iref",
+            "mapBParam" => "R",
+            "mapAMin" => 4.8,
+            "mapAMax" => 8.0,
+            "mapASteps" => 44,
+            "mapBMin" => 7.0,
+            "mapBMax" => 14.0,
+            "mapBSteps" => 40,
+            "mapMaxPeriod" => 8,
+            "mapPrecision" => 1e-4,
+            "mapIterations" => 700,
+            "basinsBifParam" => 5.25,
+            "basinsMaxPeriod" => 8,
+            "basinsPrecision" => 1e-4,
+            "basinsXIndex" => 1,
+            "basinsYIndex" => 2,
+            "basinsIcTemplate" => [22.0, 1.9, 26.0, 1.4],
+            "gridXMin" => 15.0,
+            "gridXMax" => 35.0,
+            "gridXSteps" => 36,
+            "gridYMin" => 0.0,
+            "gridYMax" => 4.0,
+            "gridYSteps" => 36,
+            "lyapunovSteps" => 120,
+            "lyapunovIterations" => 220,
+            "lyapunovTransient" => 160
+        )
+    end
+    Dict(
+        "analysisParams" => Dict("Iref" => 3.0, "Vin" => 15.0, "R" => 10.0),
+        "bifurcationParam" => "Iref",
+        "paramMin" => 2.6,
+        "paramMax" => 4.2,
+        "periods" => [1, 2],
+        "skeletonParams" => [2.9, 3.2],
+        "skeletonParam" => 2.9,
+        "initialPoint" => [14.9635, 1.4938, 30.3615, 1.4962],
+        "mapInitialPoint" => [14.9635, 1.4938, 30.3615, 1.4962],
+        "bfSteps" => 100,
+        "bfIterations" => 1200,
+        "bfTransient" => 900,
+        "nInitial" => 8,
+        "solver" => "auto",
+        "ds" => 0.01,
+        "dsmax" => 0.04,
+        "dsmin" => 1e-6,
+        "maxSteps" => 500,
+        "newtonTol" => 1e-9,
+        "newtonMaxIter" => 40,
+        "tol" => 1e-8,
+        "maxIter" => 80,
+        "fdStep" => 1e-7,
+        "maxBranchesPerPeriod" => 2,
+        "reuseNeighborSeeds" => false,
+        "signatureParamTol" => 1e-2,
+        "signatureStateTol" => 0.6,
+        "searchMin" => [0.0, -2.0, -90.0, 0.0],
+        "searchMax" => [35.0, 5.0, 120.0, 6.0],
+        "mapAParam" => "Iref",
+        "mapBParam" => "R",
+        "mapAMin" => 2.4,
+        "mapAMax" => 5.0,
+        "mapASteps" => 44,
+        "mapBMin" => 6.0,
+        "mapBMax" => 14.0,
+        "mapBSteps" => 40,
+        "mapMaxPeriod" => 8,
+        "mapPrecision" => 1e-4,
+        "mapIterations" => 900,
+        "basinsBifParam" => 3.0,
+        "basinsMaxPeriod" => 8,
+        "basinsPrecision" => 1e-4,
+        "basinsXIndex" => 1,
+        "basinsYIndex" => 2,
+        "basinsIcTemplate" => [14.9635, 1.4938, 30.3615, 1.4962],
+        "gridXMin" => 5.0,
+        "gridXMax" => 30.0,
+        "gridXSteps" => 36,
+        "gridYMin" => -1.0,
+        "gridYMax" => 4.0,
+        "gridYSteps" => 36,
+        "lyapunovSteps" => 120,
+        "lyapunovIterations" => 260,
+        "lyapunovTransient" => 200
+    )
+end
+
+"""
+Return curated presets for a fourth-order converter catalog entry.
+
+`id` is the system key prefix (`cuk_converter` or `sepic_converter`); the
+returned presets have stable unique IDs and include atlas, continuation,
+brute-force, skeleton, and two-parameter map workflows.
+"""
+function _fourth_order_converter_presets(id::AbstractString; sepic::Bool=false)
+    cfg = _fourth_order_converter_default_run_config(; sepic=sepic)
+    label = sepic ? "SEPIC" : "Cuk"
+    source_note = sepic ?
+        "The source reports the first flip at Iref ≈ 5.25 A, reproduced by the exact map." :
+        "The printed source equations are used directly; the exact map places the first flip near Iref ≈ 3.0 A, while the article text quotes about 4.0 A."
+    atlas_cfg = _atlas_run_config(cfg; overrides=Dict(
+        "bfSteps" => sepic ? 40 : 36,
+        "bfIterations" => sepic ? 700 : 900,
+        "bfTransient" => sepic ? 500 : 700,
+        "periods" => [1, 2],
+        "atlasReconSteps" => 18,
+        "atlasReconPrecision" => 1e-3,
+        "atlasSeedPointsPerWindow" => 3,
+        "atlasCoverageThreshold" => 0.1,
+        "atlasBranchSwitching" => false,
+        "maxBranchesPerPeriod" => 1
+    ))
+    [
+        Dict(
+            "id" => "$(id)-atlas-flip",
+            "label" => "Branch atlas: first flip window",
+            "description" => "$label atlas over the current-mode first-flip window. $source_note",
+            "analysisType" => "atlas",
+            "runConfig" => atlas_cfg
+        ),
+        Dict(
+            "id" => "$(id)-continuation-period1",
+            "label" => "Continuation: period-1 branch in Iref",
+            "description" => "$label pseudo-arclength continuation of the period-1 switched orbit through the first flip window. $source_note",
+            "analysisType" => "continuation",
+            "runConfig" => merge(copy(cfg), Dict("periods" => [1], "maxBranchesPerPeriod" => 1))
+        ),
+        Dict(
+            "id" => "$(id)-bf-iref",
+            "label" => "Bifurcation diagram: Iref sweep",
+            "description" => "$label direct iterate-and-settle diagram over Iref. Use it as a map-supported operating view; continuation is the cleaner view of the period-1 multiplier crossing.",
+            "analysisType" => "brute_force",
+            "runConfig" => cfg
+        ),
+        Dict(
+            "id" => "$(id)-skeleton-period1",
+            "label" => "Skeleton: period-1 orbit",
+            "description" => "$label Newton skeleton search at the stable side of the first-flip window.",
+            "analysisType" => "skeleton",
+            "runConfig" => merge(copy(cfg), Dict("periods" => [1], "nInitial" => 8))
+        ),
+        Dict(
+            "id" => "$(id)-map-iref-r",
+            "label" => "Bifurcation map: (Iref, R)",
+            "description" => "$label operating map sweeping the current reference against load resistance.",
+            "analysisType" => "bifurcation_map",
+            "runConfig" => cfg
+        )
+    ]
+end
+
 function _workbench_builtin_system_specs()
     threaded_default = Threads.nthreads() > 1
     specs = [
@@ -2017,7 +2270,7 @@ function _workbench_builtin_system_specs()
             "label" => "Hénon map",
             "kind" => "discrete",
             "description" => "Classic two-dimensional dissipative quadratic map.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => Dict{String, Any}[],
             "parameterDocs" => Dict(
                 "a" => "Primary nonlinearity parameter; increasing it drives the period-doubling cascade.",
@@ -2080,7 +2333,7 @@ function _workbench_builtin_system_specs()
             "label" => "Buck converter",
             "kind" => "discrete",
             "description" => "Piecewise-smooth switching map for a DC-DC buck converter.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => Dict{String, Any}[],
             "parameterDocs" => Dict(
                 "Iref" => "Reference current threshold that drives the switching event.",
@@ -2143,7 +2396,7 @@ function _workbench_builtin_system_specs()
             "label" => "Buck converter (voltage-mode)",
             "kind" => "discrete",
             "description" => "Regular-sampled voltage-mode PWM buck converter; closed-form 2D map (Deane–Hamill 1990 circuit, Yuan–Banerjee–Ott–Yorke 1998). The default presets sweep loop gain and show a Neimark–Sacker bifurcation (torus birth) near gain ≈ 1.46; the duty-clamp can also produce border-collision events at parameters where the duty saturates.",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "L", "label" => "L", "type" => "float", "default" => 20e-3, "min" => 1e-3, "max" => 100e-3, "step" => 1e-3, "description" => "Output filter inductance. Default 20 mH (Deane–Hamill)."),
                 Dict("name" => "C", "label" => "C", "type" => "float", "default" => 47e-6, "min" => 1e-6, "max" => 500e-6, "step" => 1e-6, "description" => "Output filter capacitance. Default 47 µF (Deane–Hamill)."),
@@ -2219,6 +2472,34 @@ function _workbench_builtin_system_specs()
                     "mapPrecision" => 1e-4,
                     "mapIterations" => 2000
                 )
+            )
+        ),
+        Dict(
+            "id" => "cuk_converter",
+            "label" => "Cuk converter (peak-current)",
+            "kind" => "discrete",
+            "description" => "Generated four-state current-programmed Cuk converter map with state order [vC2, iL2, vC1, iL1]. The switch starts ON at the clock edge and opens when iL1+iL2 reaches Iref. Defaults follow Debbat, El Aroudi, and Bouyadjra (2012); the exact map from the printed matrices places the first flip near Iref ≈ 3.0 A.",
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "bifurcation_map"],
+            "constructorOptions" => _fourth_order_converter_constructor_options(:cuk),
+            "parameterDocs" => _fourth_order_converter_docs(),
+            "analysisPresets" => _fourth_order_converter_presets("cuk_converter"),
+            "analysisDefaults" => merge(
+                _fourth_order_converter_default_run_config(),
+                Dict("threaded" => threaded_default)
+            )
+        ),
+        Dict(
+            "id" => "sepic_converter",
+            "label" => "SEPIC converter (peak-current)",
+            "kind" => "discrete",
+            "description" => "Generated four-state current-programmed SEPIC converter map with state order [vC2, iL2, vC1, iL1]. The switch starts ON at the clock edge and opens when iL1+iL2 reaches Iref. Defaults follow Debbat, El Aroudi, Giral, and Martinez-Salamero (2002), including the first flip near Iref ≈ 5.25 A.",
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "bifurcation_map"],
+            "constructorOptions" => _fourth_order_converter_constructor_options(:sepic),
+            "parameterDocs" => _fourth_order_converter_docs(; sepic=true),
+            "analysisPresets" => _fourth_order_converter_presets("sepic_converter"; sepic=true),
+            "analysisDefaults" => merge(
+                _fourth_order_converter_default_run_config(; sepic=true),
+                Dict("threaded" => threaded_default)
             )
         ),
         Dict(
@@ -2383,7 +2664,7 @@ function _workbench_builtin_system_specs()
             "label" => "Ikeda map",
             "kind" => "discrete",
             "description" => "Two-dimensional discrete map for the field amplitude in an optical ring cavity (Hammel–Jones–Moloney 1985).",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "a", "label" => "a", "type" => "float", "default" => 0.4, "min" => 0.0, "max" => 1.5, "step" => 0.01, "description" => "Phase-law offset constant; overridden by the swept `a` value when it is bifurcated. Default 0.4 matches the canonical 1985 form."),
                 Dict("name" => "b", "label" => "b", "type" => "float", "default" => 6.0, "min" => 1.0, "max" => 12.0, "step" => 0.1, "description" => "Phase-law denominator strength controlling the nonlinearity. Default 6.0 matches the canonical 1985 form.")
@@ -2461,7 +2742,7 @@ function _workbench_builtin_system_specs()
             "label" => "Memristive diode bridge (BPF)",
             "kind" => "continuous",
             "description" => "Third-order memristive diode-bridge band-pass-filter chaotic circuit (Xu et al. 2017). Sweeping a = R²C/L from 0.001 to 0.1 gives period, period-doubling, chaos, and a period-3 window near a ≈ 0.031, with coexisting (multistable) attractors under different initial conditions — the basins preset maps them. Stiff near the origin (uses the auto solver).",
-            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map", "robust_chaos"],
+            "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map", "robust_chaos", "robust_chaos_region"],
             "constructorOptions" => [
                 Dict("name" => "c", "label" => "c", "type" => "float", "default" => 6.02e-6, "min" => 1e-7, "max" => 1e-4, "step" => 1e-7, "description" => "Diode-bridge scale c = 2ρRI_S. Tiny (≈6e-6) and held fixed; barely affects the in-plane dynamics."),
                 Dict("name" => "k", "label" => "k", "type" => "float", "default" => 0.05, "min" => 0.0, "max" => 0.2, "step" => 0.005, "description" => "BPF feedback ratio k = R_i/R_f. Standard value 0.05.")

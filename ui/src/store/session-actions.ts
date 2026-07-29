@@ -91,7 +91,17 @@ export function adoptSession(session: SessionPayload, sourceLabel: string) {
   }
   restorePlotControls(session.uiState)
   const run = useRunStore.getState()
-  run.setPendingDerivedFrom(null)
+  const pending = run.pendingDerivedFrom as
+    | { kind?: unknown; sourceSessionId?: unknown; sourceSystemKey?: unknown }
+    | null
+  const keepCycleSource =
+    pending?.kind === 'cycle-connection-source' &&
+    typeof pending.sourceSessionId === 'string' &&
+    typeof pending.sourceSystemKey === 'string' &&
+    session.analysisType === 'collocation' &&
+    session.id !== pending.sourceSessionId &&
+    session.systemKey === pending.sourceSystemKey
+  if (!keepCycleSource) run.setPendingDerivedFrom(null)
   run.setSession(session)
   run.addLog(`Loaded session from ${sourceLabel}.`, 'success')
   useUiStore.getState().toast(`Loaded “${sourceLabel}”`)

@@ -27,6 +27,7 @@ export function SliceTab() {
 
   if (!session) return null
   const system = systems.find((sys) => sys.id === session.systemKey)
+  const fixedValue = slice.activeFixedValue(session.id)
   const ctx = mapSliceContext(session.runConfig as Record<string, unknown>)
   const targets = sliceTargetsForSystem(system?.supportedAnalyses)
   const sweepALabel = `Sweep ${ctx.mapAParam || 'A'} (fix ${ctx.mapBParam || 'B'})`
@@ -35,14 +36,14 @@ export function SliceTab() {
   const sweptParam = slice.orientation === 'sweepA' ? ctx.mapAParam : ctx.mapBParam
   const [fixedLo, fixedHi] = fixedParamRange(ctx, slice.orientation)
   const extrapolated =
-    slice.fixedValue !== null && isFixedValueExtrapolated(ctx, slice.orientation, slice.fixedValue)
+    fixedValue !== null && isFixedValueExtrapolated(ctx, slice.orientation, fixedValue)
   const zoomAxis = slice.orientation === 'sweepA' ? view.x : view.y
   const periodInfo =
-    slice.fixedValue !== null
+    fixedValue !== null
       ? extractSlicePeriods(
           sliceGridFromSession(session),
           slice.orientation,
-          slice.fixedValue,
+          fixedValue,
           slice.useZoom && zoomAxis ? { min: zoomAxis[0], max: zoomAxis[1] } : undefined,
         )
       : null
@@ -77,10 +78,10 @@ export function SliceTab() {
         <DraftInput
           id="sliceFixed"
           placeholder="click the map"
-          formatted={slice.fixedValue === null ? '' : String(slice.fixedValue)}
+          formatted={fixedValue === null ? '' : String(fixedValue)}
           commit={(raw) => {
             if (raw.trim() === '') {
-              slice.set({ fixedValue: null })
+              slice.clearFixedValue()
               return true
             }
             const parsed = parseOptionalNumber(raw)
@@ -90,9 +91,9 @@ export function SliceTab() {
           }}
         />
       </div>
-      {slice.fixedValue !== null && extrapolated ? (
+      {fixedValue !== null && extrapolated ? (
         <span className="set-note" style={{ color: 'var(--accent)' }}>
-          {fixedParam} = {slice.fixedValue.toPrecision(4)} lies outside the mapped range [
+          {fixedParam} = {fixedValue.toPrecision(4)} lies outside the mapped range [
           {fixedLo.toPrecision(4)}, {fixedHi.toPrecision(4)}] — the slice extrapolates.
         </span>
       ) : null}
@@ -159,7 +160,7 @@ export function SliceTab() {
       </span>
       <button
         className="btn primary"
-        disabled={slice.fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
+        disabled={fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
         onClick={() => slice.runSlice(true)}
       >
         {runPhase !== 'idle'
@@ -168,11 +169,19 @@ export function SliceTab() {
       </button>
       <button
         className="btn"
-        disabled={slice.fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
+        disabled={fixedValue === null || runPhase !== 'idle' || !targets.includes(slice.target)}
         title="Populate the Configure panel with the slice without running, so options can be tweaked first"
         onClick={() => slice.runSlice(false)}
       >
         Stage only
+      </button>
+      <button
+        className="btn ghost"
+        disabled={fixedValue === null}
+        title="Dismiss the dashed slice guide without changing the map"
+        onClick={() => slice.clearFixedValue()}
+      >
+        Clear slice
       </button>
     </>
   )

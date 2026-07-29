@@ -192,6 +192,38 @@ export interface ModeAssimilationSummary {
   transitionF1: number | null
 }
 
+export interface HardwareAcceptanceMismatchView {
+  observationIndex: number
+  measuredParameter: number
+  alignedParameter: number
+  measuredMode: string
+  predictedMode: string | null
+  observationStatus: ModeObservationStatus
+  requiredShift: number | null
+  margin: number | null
+  marginAxis: string | null
+  toleranceProbability: number | null
+  marginStatus: string
+  message: string
+}
+
+export interface HardwareAcceptanceView {
+  verdict: 'accepted' | 'rejected' | 'inconclusive' | 'refused' | string
+  certificateKind: string
+  certificateVerdict: string
+  acceptedCertificateVerdicts: string[]
+  score: number | null
+  summary: {
+    mismatchCount: number
+    outsideMarginCount: number
+    insideMarginCount: number
+    unresolvedMarginCount: number
+  }
+  mismatches: HardwareAcceptanceMismatchView[]
+  certificateItems: CertificateItem[]
+  timestamp: string
+}
+
 export interface ModeAssimilationView {
   kind: 'modeAlignment'
   layout?: { title?: string; xTitle?: string; yTitle?: string }
@@ -219,6 +251,7 @@ export interface ModeAssimilationView {
   summary: ModeAssimilationSummary
   transitionComparisons: ModeTransitionComparisonPayload[]
   unexpectedTransitions: ModeTransitionPayload[]
+  acceptance?: HardwareAcceptanceView | null
   config: {
     experimentalScale: number
     experimentalOffset: number
@@ -239,6 +272,15 @@ export interface ModeAssimilationRequest {
   experimentalOffset?: number
   transitionTolerance?: number
   modeAliases?: Record<string, string>
+  hardwareAcceptance?: {
+    enabled?: boolean
+    certificateSessionId?: string
+    edgePolicy?: 'ignore' | 'censored' | 'boundary'
+    minOverallScore?: number
+    minTransitionF1?: number | null
+    marginSlack?: number
+    acceptedCertificateVerdicts?: string[]
+  }
 }
 
 export type RunResponse = { session: SessionPayload; aborted?: false } | { aborted: true }
@@ -412,6 +454,56 @@ export interface ChaosDesignPlotPayload {
   bestCandidate: ChaosDesignCandidatePayload | null
   rankedCandidates: ChaosDesignCandidatePayload[]
   totalCandidates: number
+}
+
+type UnknownString = string & {}
+
+export interface FilippovGrazingPointPayload {
+  eventName: string
+  time: number
+  state: number[]
+  params: number[]
+  guardValue: number | null
+  normalVelocity: number | null
+  normalAcceleration: number | null
+  status: string
+  converged: boolean
+}
+
+export interface FilippovGrazingResultPayload {
+  format: 'filippov-grazing-result-v1' | UnknownString
+  points: FilippovGrazingPointPayload[]
+  systemName: string
+  eventName: string
+  params: number[]
+  tspan: [number, number]
+  status: string
+  warnings: string[]
+  timestamp: string
+}
+
+export interface FilippovGrazingLocusPayload {
+  format: 'filippov-grazing-locus-result-v1' | UnknownString
+  primaryValues: number[]
+  secondaryValues: number[]
+  states: number[][]
+  guardValues: (number | null)[]
+  normalVelocities: (number | null)[]
+  normalAccelerations: (number | null)[]
+  statuses: string[]
+  systemName: string
+  eventName: string
+  paramNames: [string, string]
+  timestamp: string
+}
+
+export interface FilippovPlotPayload {
+  kind: 'filippov'
+  layout?: { title?: string; xTitle?: string; yTitle?: string }
+  mode: 'points' | 'locus' | UnknownString
+  grazing?: FilippovGrazingResultPayload
+  locus?: FilippovGrazingLocusPayload
+  diagnostics?: Record<string, unknown>
 }
 
 // ─── Derived analyses: reachability, tolerance map, regime-boundary margins ──
@@ -632,4 +724,72 @@ export interface CertificatePlotPayload {
   layout?: Record<string, unknown>
   certificate: RobustChaosCertificatePayload
   evidenceViews?: CertificateEvidenceView[]
+}
+
+export interface RobustChaosRegionPayload {
+  id: number
+  verdict: string
+  robustnessScore: number | null
+  bounds: { aMin: number; aMax: number; bMin: number; bMax: number }
+  area: number
+  leafCellCount: number
+  finestDepth: number
+  coarsestDepth: number
+  lyapunov: {
+    verdict: string
+    positiveFraction: number
+    resolvedFraction: number
+    minResolvedExponent: number | null
+    nTotal: number
+    nResolved: number
+    nPositive: number
+  }
+  atlas: {
+    verdict: string
+    sliceCount: number
+    passedSlices: number
+    coverageEffort: number
+    stableEvidenceCount: number
+  }
+  basins: {
+    verdict: string
+    knotCount: number
+    chaoticFraction: number
+    resolvedFraction: number
+    nTotal: number
+    nResolved: number
+    nChaotic: number
+  }
+  boundary: {
+    margin: number | null
+    edgeCensored: boolean
+  }
+  counterEvidence: string[]
+  certificateItems: CertificateItem[]
+}
+
+export interface RobustChaosRegionResultPayload {
+  format: 'robust-chaos-region-result-v1'
+  systemName: string
+  paramNames: [string, string]
+  regions: RobustChaosRegionPayload[]
+  candidateLeafCount: number
+  rejectedLeafCount: number
+  adaptiveBudgetUsed: number
+  adaptiveTotalBudget: number
+  adaptiveBudgetExhausted: boolean
+  adaptiveUninspectedCellCount: number
+  adaptiveMaxDepthReached: number
+  adaptiveMaxDepthAllowed: number
+  lyapunovMethod: string
+  lyapunovNormalization: string
+  boundaryEdgePolicy: string
+  timestamp?: string
+  certificateItems: CertificateItem[]
+}
+
+export interface RegionCertificatePlotPayload {
+  kind: 'regionCertificate'
+  layout?: Record<string, unknown>
+  result: RobustChaosRegionResultPayload
 }

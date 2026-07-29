@@ -1741,6 +1741,49 @@ function _border_collision_classification_view(classification)
     return view
 end
 
+_border_prediction_plain(value::Nothing) = nothing
+_border_prediction_plain(value::Bool) = value
+_border_prediction_plain(value::Real) = isfinite(Float64(value)) ? Float64(value) : nothing
+_border_prediction_plain(value::AbstractString) = String(value)
+_border_prediction_plain(value::Symbol) = String(value)
+_border_prediction_plain(value::AbstractDict) =
+    Dict{String, Any}(_as_string(k, "") => _border_prediction_plain(v) for (k, v) in value)
+_border_prediction_plain(value::AbstractVector) = [_border_prediction_plain(v) for v in value]
+_border_prediction_plain(value) = _as_string(value, "")
+
+function _border_scenario_prediction_view(prediction)
+    prediction isa AbstractDict || return nothing
+    view = Dict{String, Any}(
+        "status" => _as_string(get(prediction, "status", "refused"), "refused"),
+        "model" => _as_string(get(prediction, "model", "unsupported"), "unsupported"),
+        "predictedCascade" => _as_string(get(prediction, "predictedCascade", "undetermined"), "undetermined"),
+        "robustChaosVerdict" => _as_string(get(prediction, "robustChaosVerdict", "not_applicable"), "not_applicable"),
+        "inference" => _as_string(get(prediction, "inference", ""), ""),
+        "convention" => _as_string(get(prediction, "convention", ""), ""),
+    )
+    params = get(prediction, "bcnfParameters", nothing)
+    params isa AbstractDict && (view["bcnfParameters"] = Dict{String, Any}(
+        _as_string(k, "") => _as_float(v, NaN) for (k, v) in params if isfinite(_as_float(v, NaN))))
+    conditions = get(prediction, "robustChaosConditions", nothing)
+    conditions isa AbstractDict && (view["robustChaosConditions"] = Dict{String, Any}(
+        _as_string(k, "") => _border_prediction_plain(v) for (k, v) in conditions))
+    rungs = get(prediction, "periodAddingRungs", nothing)
+    if rungs isa AbstractVector
+        view["periodAddingRungs"] = [
+            Dict{String, Any}(
+                "word" => _as_string(get(rung, "word", ""), ""),
+                "period" => _as_int(get(rung, "period", 0), 0),
+                "rotationNumerator" => _as_int(get(rung, "rotationNumerator", 0), 0),
+            )
+            for rung in rungs if rung isa AbstractDict
+        ]
+    end
+    warnings = get(prediction, "warnings", nothing)
+    warnings isa AbstractVector &&
+        (view["warnings"] = String[_as_string(w, "") for w in warnings])
+    return view
+end
+
 # Overlay border-collision points as additional special-point markers of type `bcb`. Like
 # `_append_map_special_points!` these are keyed by branch identity (atlas refinement safe).
 # Every returned point — including
@@ -1790,6 +1833,8 @@ function _append_border_collision_points!(points::Vector{Dict{String, Any}}, ses
             itinerary isa AbstractVector &&
                 (item["itinerary"] = Int[_as_int(v, 0) for v in itinerary])
             isnothing(classification) || (item["classification"] = classification)
+            prediction = _border_scenario_prediction_view(get(pt, "scenarioPrediction", nothing))
+            isnothing(prediction) || (item["scenarioPrediction"] = prediction)
             orbit = get(pt, "orbit", nothing)
             colliding_phase = item["collidingPhase"]
             colliding_state = if orbit isa AbstractVector &&
@@ -1926,6 +1971,12 @@ function _plot_layout_payload(session::WorkbenchSession)
             "xTitle" => "Time",
             "yTitle" => state_label,
             "title" => "$(session.system_label) — Power spectrum"
+        )
+    elseif analysis_type == "filippov_grazing"
+        return Dict(
+            "xTitle" => "Time",
+            "yTitle" => "Switching guard",
+            "title" => "$(session.system_label) — Filippov grazing"
         )
     elseif analysis_type == "skeleton"
         return Dict(
@@ -2109,6 +2160,7 @@ function _homoclinic_plot_payload(session::WorkbenchSession)
     connection_kind = _as_string(get(branch, "connectionKind", "homoclinic"), "homoclinic")
     series_name = connection_kind == "heteroclinic" ? "Heteroclinic locus" :
                   connection_kind == "saddle_cycle" ? "Saddle-cycle homoclinic locus" :
+                  connection_kind == "cycle_connection" ? "Cycle-to-cycle connection locus" :
                   "Homoclinic locus"
     series = Dict{String, Any}[
         Dict(
@@ -2191,6 +2243,20 @@ function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
     else
         nothing
     end
+    c2nf = hasproperty(pt, :codim2_normal_form) ? getproperty(pt, :codim2_normal_form) : nothing
+    c2nf_payload = if !isnothing(c2nf)
+        nf = c2nf
+        Dict{String, Any}(
+            "kind" => String(nf.kind),
+            "coefficientNames" => String.(nf.coefficient_names),
+            "coefficients" => Any[isfinite(value) ? value : nothing for value in nf.coefficients],
+            "criticality" => String(nf.criticality),
+            "status" => String(nf.status),
+            "convention" => String(nf.convention)
+        )
+    else
+        nothing
+    end
     return Dict{String, Any}(
         "kind" => String(pt.kind),
         "locusKind" => String(pt.locus_kind),
@@ -2201,7 +2267,8 @@ function _codim2_special_point_payload(pt::Codim2SpecialPoint, curve_index::Int)
         "status" => String(pt.status),
         "testValue" => isfinite(pt.test_value) ? pt.test_value : nothing,
         "curveIndex" => curve_index,
-        "normalForm" => nf_payload
+        "normalForm" => nf_payload,
+        "codim2NormalForm" => c2nf_payload
     )
 end
 
@@ -2781,6 +2848,7 @@ function _plot_payload(session::WorkbenchSession;
         )
         return Dict(
             "kind" => "heatmap",
+            "analysisType" => "lyapunov_field",
             "layout" => _plot_layout_payload(session),
             "x" => copy(result.a_grid),
             "y" => copy(result.b_grid),
@@ -2789,7 +2857,9 @@ function _plot_payload(session::WorkbenchSession;
             "maxPeriod" => 1,
             "zeroLabel" => "0",
             "lyapunovLayer" => layer,
-            "computeBackend" => String(result.compute_backend)
+            "computeBackend" => String(result.compute_backend),
+            "lyapunovMethod" => String(_lyapunov_field_method(result)),
+            "normalization" => String(_lyapunov_field_normalization(result))
         )
     elseif analysis_type == "codim2_curves"
         result = session.data["bifurcation_map"]
@@ -2874,6 +2944,26 @@ function _plot_payload(session::WorkbenchSession;
                 )
                 for (idx, result) in enumerate(spectra)
             ]
+        )
+    elseif analysis_type == "filippov_grazing"
+        locus = get(session.data, "filippov_locus", nothing)
+        if !isnothing(locus)
+            return Dict(
+                "kind" => "filippov",
+                "layout" => _plot_layout_payload(session),
+                "mode" => "locus",
+                "locus" => _serialize_filippov_grazing_locus_result(locus),
+                "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
+            )
+        end
+        result = get(session.data, "filippov_grazing", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "filippov",
+            "layout" => _plot_layout_payload(session),
+            "mode" => "points",
+            "grazing" => _serialize_filippov_grazing_result(result),
+            "diagnostics" => _plain(get(session.data, "diagnostics", Dict{String, Any}())),
         )
     elseif analysis_type == "skeleton"
         skeleton = session.data["skeleton"]
@@ -2962,6 +3052,16 @@ function _plot_payload(session::WorkbenchSession;
             "certificate" => _serialize_robust_chaos_certificate(cert),
             "evidenceViews" => get(session.data, "robust_chaos_evidence", nothing) isa RobustChaosEvidence ?
                 ["lyapunov", "atlas", "basins"] : String[],
+        )
+    end
+
+    if analysis_type == "robust_chaos_region"
+        result = get(session.data, "robust_chaos_region_result", nothing)
+        isnothing(result) && return Dict("kind" => "empty", "layout" => _plot_layout_payload(session))
+        return Dict(
+            "kind" => "regionCertificate",
+            "layout" => _plot_layout_payload(session),
+            "result" => _serialize_robust_chaos_region_result(result),
         )
     end
 
