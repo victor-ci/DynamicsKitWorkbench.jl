@@ -2061,10 +2061,11 @@ with_temp_workbench_dirs() do _paths
         )
         @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(lyapunov_field_cuda_payload))
 
-        # ContinuousODE lyapunov_field has no GPU-capable implementation at all: an explicit vendor
-        # request left over in the run config (e.g. from a previous map/basins run reusing the same
-        # config) must be silently ignored rather than surfacing a confusing GPU error for an
-        # analysis the user never asked to accelerate.
+        # DynamicsKit 0.4.0 added GPU-eligible variational Lyapunov support for ContinuousODE
+        # systems, so `computeBackend` now legitimately applies to continuous `lyapunov_field`
+        # too (see `_workbench_compute_backend_applies("lyapunov_field", "continuous")`). An
+        # explicit, unavailable GPU vendor must therefore fail the run just like the map/basins
+        # cases above, never silently fall back to CPU.
         vilnius_params = vilnius_oscillator().param_names
         continuous_lyapunov_payload = Dict(
             "analysisType" => "lyapunov_field",
@@ -2082,7 +2083,12 @@ with_temp_workbench_dirs() do _paths
                 "fileCache" => false
             )
         )
-        continuous_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(continuous_lyapunov_payload))
+        @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(continuous_lyapunov_payload))
+
+        # The same continuous system with "cpu" runs cleanly and honestly resolves to :cpu.
+        continuous_cpu_payload = deepcopy(continuous_lyapunov_payload)
+        continuous_cpu_payload["runConfig"]["computeBackend"] = "cpu"
+        continuous_session = DynamicsKitWorkbench._run_workbench_analysis(deepcopy(continuous_cpu_payload))
         @test continuous_session.data["lyapunov_field"].compute_backend == :cpu
 
         # codim2_curves shares the bifurcation_map runner internally but never offers the control;
