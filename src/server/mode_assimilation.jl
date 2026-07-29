@@ -153,19 +153,18 @@ function _mode_acceptance_certificate(certificate_session_id::AbstractString)
         result = get(cert_session.data, "robust_chaos_region_result", nothing)
         _is_robust_chaos_region_result(result) || throw(ArgumentError(
             "Certificate session '$certificate_session_id' does not hold a robust-chaos region result."))
-        return (session=cert_session, certificate=result)
+        return result
     elseif cert_session.analysis_type == "robust_chaos"
         certificate = get(cert_session.data, "robust_chaos_certificate", nothing)
         certificate isa RobustChaosCertificate || throw(ArgumentError(
             "Certificate session '$certificate_session_id' does not hold a robust-chaos certificate."))
-        return (session=cert_session, certificate=certificate)
+        return certificate
     end
     throw(ArgumentError(
         "Hardware acceptance requires a robust-chaos certificate session; got '$(cert_session.analysis_type)'."))
 end
 
-function _mode_hardware_acceptance(session::WorkbenchSession,
-                                   map_result::BifurcationMapResult,
+function _mode_hardware_acceptance(map_result::BifurcationMapResult,
                                    alignment::ModeSequenceAlignment,
                                    payload::AbstractDict)
     request = _jsonish_dict(get(payload, "hardwareAcceptance", Dict{String, Any}()))
@@ -173,8 +172,8 @@ function _mode_hardware_acceptance(session::WorkbenchSession,
     enabled = _as_bool(get(request, "enabled", true), true)
     enabled || return nothing
     certificate_session_id = _as_string(get(request, "certificateSessionId", ""), "")
-    certificate_ctx = _mode_acceptance_certificate(certificate_session_id)
-    isnothing(certificate_ctx) && return nothing
+    certificate = _mode_acceptance_certificate(certificate_session_id)
+    isnothing(certificate) && return nothing
     edge_policy = _mode_acceptance_symbol(
         get(request, "edgePolicy", "ignore"),
         _MODE_ACCEPTANCE_EDGE_POLICIES,
@@ -207,11 +206,11 @@ function _mode_hardware_acceptance(session::WorkbenchSession,
     )
     result = _hardware_acceptance_test(
         alignment,
-        certificate_ctx.certificate;
+        certificate;
         boundary,
         config,
     )
-    return (result=result, certificate_session=certificate_ctx.session)
+    return result
 end
 
 function _mode_assimilation_route_payload(session::WorkbenchSession,
@@ -270,17 +269,16 @@ function _mode_assimilation_route_payload(session::WorkbenchSession,
         source="Computed map",
     )
     alignment = _assimilate_mode_sequence(measured, cross_section; config)
-    acceptance_ctx = _mode_hardware_acceptance(session, map_result, alignment, payload)
-    acceptance = isnothing(acceptance_ctx) ? nothing : acceptance_ctx.result
+    # Hardware-acceptance results belong to the requesting bifurcation-map session only: a
+    # robust-chaos certificate is a general, reusable proof of a chaotic region, not owned by any
+    # one hardware test, and multiple map sessions may validate against the same certificate.
+    acceptance = _mode_hardware_acceptance(map_result, alignment, payload)
     lock(_WORKBENCH_LOCK) do
         session.data["mode_assimilation"] = alignment
         if isnothing(acceptance)
             pop!(session.data, "hardware_acceptance", nothing)
         else
             session.data["hardware_acceptance"] = acceptance
-            certificate_session = acceptance_ctx.certificate_session
-            certificate_session.data["mode_assimilation"] = alignment
-            certificate_session.data["hardware_acceptance"] = acceptance
         end
     end
     return _mode_assimilation_view_payload(session, alignment, acceptance)

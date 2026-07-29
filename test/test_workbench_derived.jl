@@ -336,8 +336,10 @@ _henon_map_payload(; run_config=Dict{String, Any}()) = Dict{String, Any}(
                 @test view["acceptance"]["summary"]["mismatchCount"] == 1
                 @test view["acceptance"]["mismatches"][1]["marginStatus"] == "outside_margin"
                 @test map_session.data["hardware_acceptance"] isa HardwareAcceptanceResult
-                @test cert_session.data["hardware_acceptance"] isa HardwareAcceptanceResult
-                @test cert_session.data["mode_assimilation"] isa ModeSequenceAlignment
+                # The certificate session is read-only ground truth for this comparison: it must
+                # not be mutated by a hardware-acceptance test run against it from another session.
+                @test !haskey(cert_session.data, "hardware_acceptance")
+                @test !haskey(cert_session.data, "mode_assimilation")
 
                 map_file = joinpath(paths.results, "map-with-acceptance.jld2")
                 M._save_workbench_session(map_session, map_file)
@@ -349,9 +351,8 @@ _henon_map_payload(; run_config=Dict{String, Any}()) = Dict{String, Any}(
                 cert_file = joinpath(paths.results, "certificate-with-acceptance.jld2")
                 M._save_workbench_session(cert_session, cert_file)
                 restored_cert = M._load_workbench_session(cert_file)
-                @test restored_cert.data["hardware_acceptance"] isa HardwareAcceptanceResult
-                @test M._session_payload(restored_cert)["modeAssimilationView"]["acceptance"]["verdict"] ==
-                    "rejected"
+                @test !haskey(restored_cert.data, "hardware_acceptance")
+                @test !haskey(restored_cert.data, "mode_assimilation")
             end
         end
 

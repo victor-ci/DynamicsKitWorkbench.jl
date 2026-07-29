@@ -154,12 +154,23 @@ _workbench_known_compute_backend_key(key::AbstractString) =
     key == "cpu" || (_workbench_test_compute_backend_enabled() && key == "_ka_cpu_test") || key in String.(available_gpu_backends())
 
 """
+Normalize the raw `run_config["computeBackend"]` value to lowercase/stripped form. Shared by
+`_workbench_compute_backend` and any caller (e.g. the two-trajectory GPU guard in
+`_run_lyapunov_field_analysis`) that needs to classify the requested backend as CPU/auto vs. an
+explicit vendor pick before DynamicsKit resolves it — keeping the two in lockstep prevents a
+differently-cased or whitespace-padded value from being read as CPU/auto by one and as an unknown
+vendor by the other.
+"""
+_workbench_compute_backend_key(run_config::AbstractDict{<:AbstractString, <:Any}, default::AbstractString="cpu") =
+    lowercase(strip(_as_string(get(run_config, "computeBackend", default), default)))
+
+"""
 Resolve the workbench `computeBackend` run-config key ("cpu" | "auto" | a GPU vendor name, e.g.
 "cuda") to a DynamicsKit selector. Vendor names are validated as strings before `Symbol`
 conversion; DynamicsKit performs the run-specific eligibility check.
 """
 function _workbench_compute_backend(run_config::AbstractDict{<:AbstractString, <:Any})
-    key = lowercase(strip(_as_string(get(run_config, "computeBackend", "cpu"), "cpu")))
+    key = _workbench_compute_backend_key(run_config)
     isempty(key) && return cpu_backend()
     key == "cpu" && return cpu_backend()
     key == "auto" && return auto_backend()

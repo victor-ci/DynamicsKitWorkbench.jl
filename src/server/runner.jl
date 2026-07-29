@@ -1688,7 +1688,7 @@ function _run_lyapunov_field_analysis(sys::DynamicalSystem,
     # Explicit GPU backend + two_trajectory is unsupported by the library on ContinuousODE.
     # Surface a clear message rather than letting the library error bubble up unlabeled.
     if sys isa ContinuousODE && lyapunov_method === :two_trajectory
-        backend_str = _as_string(get(run_config, "computeBackend", "auto"), "auto")
+        backend_str = _workbench_compute_backend_key(run_config, "auto")
         if backend_str != "cpu" && backend_str != "auto"
             error("The two-trajectory estimator is CPU-only for continuous systems. " *
                   "Set Compute backend to CPU or Auto, or switch the estimator to Variational transverse.")
