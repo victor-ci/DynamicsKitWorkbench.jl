@@ -34,7 +34,7 @@ export function FilippovReport({ payload }: { payload: FilippovPlotPayload }) {
     const extra = Math.max(0, locus.secondaryValues.length - shown.length)
     const grazingCount = locus.statuses.filter((status) => status === 'grazing').length
     return (
-      <div className="mode-report">
+      <div className="mode-report filippov-report-surface">
         <section className="certificate-card" style={{ borderColor: statusColor(grazingCount > 0 ? 'grazing' : 'not_found') }}>
           <div className="region-cert-card-head">
             <span className="region-cert-id">{title}</span>
@@ -78,7 +78,7 @@ export function FilippovReport({ payload }: { payload: FilippovPlotPayload }) {
   const extra = Math.max(0, points.length - shown.length)
   const status = grazing?.status ?? 'unavailable'
   return (
-    <div className="mode-report">
+    <div className="mode-report filippov-report-surface">
       <section className="certificate-card" style={{ borderColor: statusColor(status) }}>
         <div className="region-cert-card-head">
           <span className="region-cert-id">{title}</span>

@@ -203,15 +203,19 @@ export function WorkbenchPage() {
 
   const openHardwareAcceptance = useCallback(async () => {
     if (!session || session.analysisType !== 'robust_chaos_region' || !derivedProv?.sourceSessionId) return
+    const requestedSessionId = session.id
     setModeAcceptBusy(true)
     try {
       const data = await getRun(derivedProv.sourceSessionId)
+      // The user may have navigated to a different session while this fetch was in flight;
+      // applying a stale result here would open the modal bound to the wrong certificate session.
+      if (useRunStore.getState().session?.id !== requestedSessionId) return
       if (data.session.analysisType !== 'bifurcation_map') {
         toast('Hardware acceptance needs the source bifurcation map session', 'warn')
         return
       }
       setModeModalSession(data.session)
-      setModeCertificateSessionId(session.id)
+      setModeCertificateSessionId(requestedSessionId)
       setModeModalOpen(true)
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'warn')
