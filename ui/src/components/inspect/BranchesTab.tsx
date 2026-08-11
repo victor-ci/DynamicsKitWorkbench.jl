@@ -424,11 +424,11 @@ function HomoclinicEventsTable({ spec }: { spec: ScatterPlotSpec }) {
               <thead>
                 <tr>
                   <th>Event</th>
-                  <th>Primary</th>
-                  <th>Secondary</th>
-                  <th>Test value</th>
+                  <th className="num">Primary</th>
+                  <th className="num">Secondary</th>
+                  <th className="num">Test value</th>
                   <th>Status</th>
-                  <th>Quality</th>
+                  <th className="num">Quality</th>
                 </tr>
               </thead>
               <tbody>
@@ -462,9 +462,9 @@ function HomoclinicEventsTable({ spec }: { spec: ScatterPlotSpec }) {
               <thead>
                 <tr>
                   <th>Test</th>
-                  <th>Available</th>
-                  <th>Unavailable</th>
-                  <th>Degenerate</th>
+                  <th className="num">Available</th>
+                  <th className="num">Unavailable</th>
+                  <th className="num">Degenerate</th>
                 </tr>
               </thead>
               <tbody>
@@ -690,7 +690,7 @@ export function BranchesTab({
               <th></th>
               <th>Branch</th>
               <th>Stability</th>
-              <th style={{ textAlign: 'right' }}>Pts</th>
+              <th className="num">Pts</th>
               <th></th>
             </tr>
           </thead>
@@ -729,9 +729,7 @@ export function BranchesTab({
                       {stability.label}
                     </span>
                   </td>
-                  <td className="num" style={{ textAlign: 'right' }}>
-                    {row.pointCount.toLocaleString()}
-                  </td>
+                  <td className="num">{row.pointCount.toLocaleString()}</td>
                   <td>
                     <div className="branch-actions">
                       <button
@@ -782,7 +780,7 @@ export function BranchesTab({
               <thead>
                 <tr>
                   <th>Kind</th>
-                  <th>Parameter</th>
+                  <th className="num">Parameter</th>
                   <th>Normal form</th>
                 </tr>
               </thead>
@@ -823,8 +821,8 @@ export function BranchesTab({
               <thead>
                 <tr>
                   <th>Event</th>
-                  <th>P</th>
-                  <th>Parameter</th>
+                  <th className="num">P</th>
+                  <th className="num">Parameter</th>
                   <th>Scenario / status</th>
                   <th>Prediction</th>
                 </tr>

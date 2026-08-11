@@ -13,6 +13,15 @@ function _asset_mime_type(path::AbstractString)
     return "text/plain; charset=utf-8"
 end
 
+const _WORKBENCH_HASHED_ASSET_DIR = joinpath(_WORKBENCH_ASSET_DIR, "assets") * "/"
+
+function _asset_cache_control(resolved::AbstractString)
+    # Bundles under assets/ are content-hashed; index.html names them and must
+    # revalidate or a rebuild keeps serving the previous bundle from cache.
+    startswith(resolved, _WORKBENCH_HASHED_ASSET_DIR) && return "public, max-age=31536000, immutable"
+    return "no-cache"
+end
+
 function _static_asset_response(path::AbstractString)
     relative = isempty(path) || path == "/" ? "index.html" : lstrip(path, '/')
     relative = relative == "favicon.ico" ? "favicon.svg" : relative
@@ -21,7 +30,11 @@ function _static_asset_response(path::AbstractString)
     candidate = normpath(joinpath(_WORKBENCH_ASSET_DIR, relative))
     startswith(candidate, _WORKBENCH_ASSET_DIR) || return HTTP.Response(403, "Forbidden")
     isfile(candidate) || return HTTP.Response(404, "Not found")
-    HTTP.Response(200, ["Content-Type" => _asset_mime_type(candidate)], read(candidate))
+    headers = [
+        "Content-Type" => _asset_mime_type(candidate),
+        "Cache-Control" => _asset_cache_control(candidate),
+    ]
+    HTTP.Response(200, headers, read(candidate))
 end
 
 function _session_from_path(parts)

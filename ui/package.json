@@ -6,10 +6,14 @@
   "description": "React rewrite of the DynamicsKitWorkbench frontend (shell phase)",
   "scripts": {
     "dev": "vite",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && npm run lint",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint:classes": "node scripts/check-class-names.mjs",
+    "lint:js": "eslint . --max-warnings 32",
+    "lint:css": "stylelint \"src/**/*.css\"",
+    "lint": "npm run lint:js && npm run lint:css && npm run lint:classes"
   },
   "dependencies": {
     "plotly.js-dist-min": "^3.7.0",
@@ -19,10 +23,18 @@
     "zustand": "^5.0.5"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "eslint": "^10.8.1",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.4",
+    "globals": "^17.10.0",
+    "stylelint": "^17.14.1",
+    "stylelint-config-standard": "^40.0.0",
     "typescript": "~5.9.3",
+    "typescript-eslint": "^8.67.0",
     "vite": "^7.0.0",
     "vitest": "^3.2.4"
   }

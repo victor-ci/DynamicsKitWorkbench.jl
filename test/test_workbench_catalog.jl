@@ -1648,6 +1648,19 @@ end
         favicon_type = only([String(v) for (k, v) in favicon_response.headers if lowercase(String(k)) == "content-type"])
         @test occursin("image/svg", favicon_type)
 
+        # A cached index.html would keep naming the previous build's bundles.
+        cache_control = response -> only([
+            String(v) for (k, v) in response.headers if lowercase(String(k)) == "cache-control"
+        ])
+        @test cache_control(response) == "no-cache"
+        @test cache_control(favicon_response) == "no-cache"
+        @test occursin("immutable", cache_control(js_response))
+        @test occursin("immutable", cache_control(css_response))
+
+        traversal_response = DynamicsKitWorkbench._static_asset_response("/assets/../index.html")
+        @test traversal_response.status == 200
+        @test cache_control(traversal_response) == "no-cache"
+
         # Path traversal stays refused.
         escape_response = DynamicsKitWorkbench._static_asset_response("/../Project.toml")
         @test escape_response.status in (403, 404)

@@ -167,9 +167,9 @@ export function SessionsPage() {
                 <th>Session</th>
                 <th>System</th>
                 <th>Analysis</th>
-                <th style={{ textAlign: 'right' }}>Snapshots</th>
-                <th>Saved</th>
-                <th style={{ textAlign: 'right' }}>Size</th>
+                <th className="num">Snapshots</th>
+                <th className="num">Saved</th>
+                <th className="num">Size</th>
                 <th></th>
               </tr>
             </thead>
@@ -181,13 +181,11 @@ export function SessionsPage() {
                   </td>
                   <td>{item.systemLabel ?? item.systemKey ?? '—'}</td>
                   <td>{item.analysisType ? analysisLabel(item.analysisType) : '—'}</td>
-                  <td className="num" style={{ textAlign: 'right' }}>
+                  <td className="num">
                     {item.historyLength !== undefined ? item.historyLength + 1 : '—'}
                   </td>
                   <td className="num">{formatWhen(item)}</td>
-                  <td className="num" style={{ textAlign: 'right' }}>
-                    {formatSize(item.sizeBytes)}
-                  </td>
+                  <td className="num">{formatSize(item.sizeBytes)}</td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       <button
