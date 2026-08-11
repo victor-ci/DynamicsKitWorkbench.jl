@@ -85,14 +85,14 @@ export function ModeAssimilationReport({ view }: { view: ModeAssimilationView })
             <div className="inspect-note">No measured observations contradict the certificate and route.</div>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data">
                 <thead>
                   <tr>
-                    <th>#</th>
+                    <th className="num">#</th>
                     <th>Measured</th>
                     <th>Computed</th>
-                    <th>Shift</th>
-                    <th>Margin</th>
+                    <th className="num">Shift</th>
+                    <th className="num">Margin</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -120,8 +120,15 @@ export function ModeAssimilationReport({ view }: { view: ModeAssimilationView })
           <div className="inspect-note">No measured mode changes occur in the uploaded sequence.</div>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
-              <thead><tr><th>Change</th><th>Measured bracket</th><th>Computed</th><th>Status</th></tr></thead>
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Change</th>
+                  <th className="num">Measured bracket</th>
+                  <th className="num">Computed</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
               <tbody>
                 {rows.map((comparison, index) => (
                   <tr key={`${comparison.observed.location}:${index}`}>

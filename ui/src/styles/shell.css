@@ -1583,18 +1583,47 @@ tr.branch-hidden td {
   min-width: 0;
 }
 
-/* FilippovReport is mounted directly in `.plot-area` (which centers/shrink-wraps its children),
-   unlike the Inspect side-panel `.mode-report` usage where the parent `.tabpane` already scrolls.
-   Without an explicit height/overflow claim here, a locus/points table taller than the viewport
-   becomes unreachable — see RegionCertificateSurface/.region-cert-surface for the same fix. */
-.filippov-report-surface {
+/* Mounted directly in `.plot-area`, which does not scroll, so claiming the full height plus
+   overflow here is what keeps a table taller than the viewport reachable. The track then
+   shrink-wraps the report and centers it; the cap stops a long card-head line — which never
+   wraps while its max-content is measured — from dictating the column width. */
+.mode-report.filippov-report-surface {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
+  padding: 18px 20px 24px;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  display: grid;
+  grid-template-columns: fit-content(720px);
+  align-content: start;
+  justify-content: center;
+}
+.filippov-report-surface .table-wrap {
+  width: fit-content;
+  max-width: 100%;
+  scrollbar-gutter: auto;
+}
+/* Guard symbols and parameter names are case-bearing: `h ddot`, `Iref`. */
+.filippov-report-surface table.data th {
+  text-transform: none;
+}
+.mode-report table.data th.num,
+.mode-report table.data td.num {
+  text-align: right;
+}
+.mode-report .inspect-note {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.mode-report .certificate-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
 }
 
 .mode-report h3 {

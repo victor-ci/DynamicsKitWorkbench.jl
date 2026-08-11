@@ -50,8 +50,17 @@ export function FilippovReport({ payload }: { payload: FilippovPlotPayload }) {
         <section>
           <h3>Grazing locus</h3>
           <div className="table-wrap">
-            <table className="data-table">
-              <thead><tr><th>{locus.paramNames[1]}</th><th>{locus.paramNames[0]}</th><th>h</th><th>h dot</th><th>h ddot</th><th>Status</th></tr></thead>
+            <table className="data">
+              <thead>
+                <tr>
+                  <th className="num">{locus.paramNames[1]}</th>
+                  <th className="num">{locus.paramNames[0]}</th>
+                  <th className="num">h</th>
+                  <th className="num">h dot</th>
+                  <th className="num">h ddot</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
               <tbody>
                 {shown.map((row) => (
                   <tr key={row.index}>
@@ -97,8 +106,16 @@ export function FilippovReport({ payload }: { payload: FilippovPlotPayload }) {
           <div className="inspect-note">No accepted grazing or degenerate tangencies were found in the sampled trajectory.</div>
         ) : (
           <div className="table-wrap">
-            <table className="data-table">
-              <thead><tr><th>t</th><th>h</th><th>h dot</th><th>h ddot</th><th>Status</th></tr></thead>
+            <table className="data">
+              <thead>
+                <tr>
+                  <th className="num">t</th>
+                  <th className="num">h</th>
+                  <th className="num">h dot</th>
+                  <th className="num">h ddot</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
               <tbody>
                 {shown.map((point, index) => (
                   <tr key={`${point.time}:${index}`}>
