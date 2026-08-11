@@ -12,6 +12,7 @@ import {
   CLOUD_GREY,
   type CloudLODSource,
 } from '../plot/cloud-lod'
+import { disposePlot, loadPlotly } from '../plot/load-plotly'
 import { canOverlayReference } from '../plot/overlay-reference'
 import { nearestSamePeriodAnchor, type PeriodLabelCandidate } from '../plot/period-label-utils'
 import { clickSelection, adoptPlotlySelection } from '../plot/selection-utils'
@@ -23,14 +24,6 @@ import { useReferenceStore } from '../store/reference'
 import { useSliceStore } from '../store/slice'
 import { useRefineStore } from '../store/refine'
 import { preserveClientDerivedFrom, useRunStore } from '../store/run'
-
-// Plotly is ~1 MB gzipped, so it loads as its own chunk on first use instead
-// of inflating the app bundle.
-let plotlyPromise: Promise<typeof import('plotly.js-dist-min')['default']> | null = null
-const loadPlotly = () => {
-  plotlyPromise ??= import('plotly.js-dist-min').then((m) => m.default)
-  return plotlyPromise
-}
 
 function readThemeColors(el: HTMLElement): PlotThemeColors {
   const styles = getComputedStyle(el)
@@ -358,6 +351,10 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
           axisTitleText: true,
         },
       })
+      if (hostRef.current !== host) {
+        void disposePlot(host)
+        return
+      }
       if (cancelled) return
       // Keep the store-backed shape as the single visible selection.
       await clearNativePlotlySelection(host)
@@ -539,7 +536,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
     () => () => {
       if (lodTimerRef.current) clearTimeout(lodTimerRef.current)
       const host = hostRef.current
-      if (host) void loadPlotly().then((Plotly) => Plotly.purge(host))
+      if (host) void disposePlot(host)
     },
     [],
   )

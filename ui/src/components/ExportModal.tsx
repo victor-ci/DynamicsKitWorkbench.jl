@@ -13,18 +13,13 @@ import {
   type ExportOptions,
   type ExportTheme,
 } from '../plot/export-figure'
+import { disposePlot, loadPlotly } from '../plot/load-plotly'
 import { useBranchViewStore } from '../store/branch-view'
 import { analysisLabel } from '../store/catalog'
 import { usePlotControlsStore } from '../store/plot-controls'
 import { useRunStore } from '../store/run'
 import { useUiStore } from '../store/ui'
 import { DraftInput } from './configure/DraftInput'
-
-let plotlyPromise: Promise<typeof import('plotly.js-dist-min')['default']> | null = null
-const loadPlotly = () => {
-  plotlyPromise ??= import('plotly.js-dist-min').then((m) => m.default)
-  return plotlyPromise
-}
 
 interface PlotlyWithToImage {
   toImage: (figure: unknown, opts: Record<string, unknown>) => Promise<string>
@@ -86,10 +81,14 @@ export function ExportModal() {
     title: '',
     serverRender: true,
   })
-  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
+  const [previewReady, setPreviewReady] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const previewHostRef = useRef<HTMLDivElement>(null)
+  const plottedHostRef = useRef<HTMLDivElement | null>(null)
+  const previewBoxRef = useRef<HTMLDivElement>(null)
+  const [previewWidth, setPreviewWidth] = useState(0)
 
   const patch = (partial: Partial<ExportOptions>) => setOptions((o) => ({ ...o, ...partial }))
 
@@ -106,41 +105,56 @@ export function ExportModal() {
           (o.title || `${session.systemLabel ?? session.systemKey} — ${analysisLabel(session.analysisType)}`),
       }))
     }
-    if (!open) {
-      setPreviewSrc(null)
-      setPreviewError(null)
-    }
-  }, [open, session])
+    // A run finishing under an open modal swaps the data, so the rendered
+    // preview no longer describes this session.
+    setPreviewReady(false)
+    setPreviewError(null)
+  }, [open, session?.id])
 
   const serverEligible = session ? serverRenderEligible(session, options.format) : false
 
-  // Debounced live preview: the display-LOD on-screen figure rebuilt at the
-  // export aspect/theme — full-res export plot is not used for preview.
+  const previewVisible = open && !!session
+  const previewScale = previewWidth
+    ? Math.min(previewWidth / options.width, 320 / options.height, 1)
+    : 0
+
+  // Reuses one plot at true export dimensions, CSS-scaled to fit; rasterizing
+  // per edit would burn two WebGL contexts each time.
   useEffect(() => {
-    if (!open || !session) return
+    if (!previewVisible || previewScale <= 0) return
     if (previewTimer.current) clearTimeout(previewTimer.current)
     previewTimer.current = setTimeout(() => {
       void (async () => {
+        const host = previewHostRef.current
+        if (!host) return
+        // A host that unmounted or was replaced mid-await must be released here;
+        // the disposal effects have already let go of it.
+        const stale = () => {
+          if (previewHostRef.current === host) return false
+          void disposePlot(host)
+          return true
+        }
         try {
           const figure = buildExportFigure(session, controls, branchView, options)
           if (!figure) {
             setPreviewError('This plot kind cannot be exported yet.')
             return
           }
-          const Plotly = (await loadPlotly()) as unknown as PlotlyWithToImage
-          // Faithful miniature: lay out at the real export dimensions and
-          // rasterize at a fractional scale, so fonts/margins preview true.
-          const scale = Math.min(1, 880 / options.width)
-          const url = await Plotly.toImage(
-            {
-              data: figure.data,
-              layout: { ...figure.layout, width: options.width, height: options.height },
-            },
-            { format: 'png', width: options.width, height: options.height, scale },
-          )
-          setPreviewSrc(url)
           setPreviewError(null)
+          const Plotly = await loadPlotly()
+          if (stale()) return
+          await Plotly.react(
+            host,
+            figure.data,
+            { ...figure.layout, width: options.width, height: options.height },
+            { staticPlot: true, displayModeBar: false, plotGlPixelRatio: 1 },
+          )
+          if (stale()) return
+          plottedHostRef.current = host
+          setPreviewError(null)
+          setPreviewReady(true)
         } catch (error) {
+          if (previewHostRef.current !== host) return
           setPreviewError(error instanceof Error ? error.message : String(error))
         }
       })()
@@ -148,7 +162,38 @@ export function ExportModal() {
     return () => {
       if (previewTimer.current) clearTimeout(previewTimer.current)
     }
-  }, [open, session, controls, branchView, options])
+  }, [previewVisible, previewScale, session, controls, branchView, options])
+
+  // The host unmounts whenever the modal hides, which the disposal effects
+  // cannot see once the node is gone.
+  useEffect(() => {
+    if (previewVisible) return
+    const host = plottedHostRef.current
+    plottedHostRef.current = null
+    if (host) void disposePlot(host)
+  }, [previewVisible])
+
+  useEffect(
+    () => () => {
+      const host = plottedHostRef.current
+      plottedHostRef.current = null
+      if (host) void disposePlot(host)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    const box = previewBoxRef.current
+    if (!box) return
+    const observer = new ResizeObserver(() => {
+      const styles = getComputedStyle(box)
+      const inner =
+        box.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight)
+      setPreviewWidth(Number.isFinite(inner) ? Math.max(0, inner) : 0)
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [previewVisible])
 
   const filename = useMemo(
     () => (session ? `${exportFileStem(session)}.${options.format}` : `figure.${options.format}`),
@@ -401,13 +446,30 @@ export function ExportModal() {
               )}
             </div>
             <div className="export-preview-col">
-              <div className="preview-box">
-                {previewError ? (
-                  <span className="preview-note">{previewError}</span>
-                ) : previewSrc ? (
-                  <img src={previewSrc} alt="Export preview" />
-                ) : (
-                  <span className="preview-note">Building preview…</span>
+              <div className="preview-box" ref={previewBoxRef}>
+                <div
+                  className="preview-frame"
+                  role="img"
+                  aria-label="Export preview"
+                  style={{
+                    width: options.width * previewScale,
+                    height: options.height * previewScale,
+                  }}
+                >
+                  <div
+                    ref={previewHostRef}
+                    className="preview-plot"
+                    style={{
+                      width: options.width,
+                      height: options.height,
+                      transform: `scale(${previewScale})`,
+                    }}
+                  />
+                </div>
+                {(previewError || !previewReady) && (
+                  <span className="preview-status" aria-live="polite">
+                    {previewError ?? 'Building preview…'}
+                  </span>
                 )}
               </div>
               <span className="preview-note num">
