@@ -40,7 +40,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
-import { computeBackendTelemetryNote, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
+import { computeBackendTelemetryNote, humanizeLyapunovMethod, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -804,6 +804,8 @@ function buildScatter(
   const subtitle = `${(spec.series ?? []).length} series`
   let telemetry = `${totalPoints.toLocaleString()} pts`
   if (notes.length) telemetry += ` · decimated ${notes.join(', ')}`
+  const methodLabel = session.analysisType === 'lyapunov_diagram' ? humanizeLyapunovMethod(spec.lyapunovMethod) : null
+  if (methodLabel) telemetry += ` · ${methodLabel}`
   return { traces, layout, subtitle, telemetry }
 }
 

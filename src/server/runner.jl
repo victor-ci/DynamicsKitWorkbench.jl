@@ -1003,6 +1003,7 @@ function _run_atlas_analysis(sys::DynamicalSystem,
         # silently skips every gap-refine/recovery pass after the initial scan.
         time_budget_s=isnothing(get(run_config, "atlasTimeBudget", nothing)) ? nothing :
             _as_float(run_config["atlasTimeBudget"]),
+        max_recovery_attempts=_optional_nonnegative_int(get(run_config, "atlasMaxRecoveryAttempts", nothing), "atlasMaxRecoveryAttempts"),
         reseed=ReseedConfig(
             enabled=_as_bool(get(run_config, "reseedEnabled", true), true),
             max_attempts=_as_int(get(run_config, "reseedMaxAttempts", 3), 3),

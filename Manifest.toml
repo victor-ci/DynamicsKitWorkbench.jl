@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "7515b5bda8863b550783cec097c013847453d1f7"
+project_hash = "ad228363f3dbc641a3dcba079ca8159f0f7fe9a1"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "9b38b82a9fe131f3d331a53b7203d9d1a2a4602c"
@@ -561,9 +561,9 @@ version = "1.7.0"
 
 [[deps.DynamicsKit]]
 deps = ["Accessors", "BifurcationKit", "CSV", "Dates", "DiffEqBase", "DiffEqGPU", "DifferentialEquations", "FFTW", "ForwardDiff", "JLD2", "KernelAbstractions", "LinearAlgebra", "Parameters", "Plots", "Random", "SHA", "Setfield", "StaticArrays", "Statistics", "UUIDs", "Unicode"]
-git-tree-sha1 = "acf424e9fed86bd5914148258c4d61ac60e9a893"
+git-tree-sha1 = "152e213b8da28e118ea24655611dacfae73ff110"
 uuid = "2afe95f4-12e3-475a-b169-cd848969dbfb"
-version = "0.4.2"
+version = "0.5.0"
 
     [deps.DynamicsKit.extensions]
     DynamicsKitAMDGPUExt = "AMDGPU"

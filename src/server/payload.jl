@@ -2376,6 +2376,7 @@ function _lyapunov_diagram_plot_payload(
             "param", "exponent", "sampleCount", "classificationCode",
             "estimationStatusCode", "stabilityCode", "pointIndex",
         ],
+        "lyapunovMethod" => String(result.lyapunov_method),
     )
 end
 

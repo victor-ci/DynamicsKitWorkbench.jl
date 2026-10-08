@@ -107,7 +107,8 @@ function _serialize_lyapunov_diagram_result(result::LyapunovDiagramResult)
         "neutralTolerance" => result.neutral_tolerance,
         "systemName" => result.system_name,
         "paramName" => String(result.param_name),
-        "timestamp" => _serialize_timestamp(result.timestamp)
+        "timestamp" => _serialize_timestamp(result.timestamp),
+        "lyapunovMethod" => String(result.lyapunov_method)
     )
 end
 
@@ -121,7 +122,8 @@ function _deserialize_lyapunov_diagram_result(data::AbstractDict{<:AbstractStrin
         _as_float(data["neutralTolerance"]),
         _as_string(data["systemName"], ""),
         Symbol(_as_string(data["paramName"], "")),
-        _deserialize_timestamp(data["timestamp"])
+        _deserialize_timestamp(data["timestamp"]),
+        _deserialize_lyapunov_method(get(data, "lyapunovMethod", "two_trajectory"))
     )
 end
 
@@ -219,16 +221,21 @@ function _serialize_lyapunov_field_result(result::LyapunovFieldResult)
 end
 
 const _VALID_LYAPUNOV_METHODS = ("variational", "two_trajectory")
+
+function _deserialize_lyapunov_method(raw)
+    method = _as_string(raw, "two_trajectory")
+    method in _VALID_LYAPUNOV_METHODS || error(
+        "Unknown serialized Lyapunov method $(repr(method)); expected one of $(_VALID_LYAPUNOV_METHODS).")
+    return Symbol(method)
+end
+
 const _VALID_NORMALIZATIONS = ("flow_time", "per_return", "per_iteration", "unspecified")
 
 function _deserialize_lyapunov_field_result(data::AbstractDict{<:AbstractString, <:Any})
     param_names = data["paramNames"]
     # Backward compatibility: older results may lack lyapunovMethod/normalization; default to
     # two_trajectory/unspecified so they are not guessed as the newer variational path.
-    raw_method = _as_string(get(data, "lyapunovMethod", "two_trajectory"), "two_trajectory")
-    raw_method in _VALID_LYAPUNOV_METHODS || error(
-        "Unknown serialized Lyapunov method $(repr(raw_method)); expected one of $(_VALID_LYAPUNOV_METHODS).")
-    lyapunov_method = Symbol(raw_method)
+    lyapunov_method = _deserialize_lyapunov_method(get(data, "lyapunovMethod", "two_trajectory"))
     raw_norm = _as_string(get(data, "normalization", "unspecified"), "unspecified")
     raw_norm in _VALID_NORMALIZATIONS || error(
         "Unknown serialized Lyapunov normalization $(repr(raw_norm)); expected one of $(_VALID_NORMALIZATIONS).")

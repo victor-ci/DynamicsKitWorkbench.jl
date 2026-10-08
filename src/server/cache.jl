@@ -848,6 +848,7 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
         metadata["requestedLyapunovTransient"] = isnothing(cfg.lyapunov_transient) ? nothing : Int(cfg.lyapunov_transient)
         metadata["lyapunovPerturbation"] = cfg.lyapunov_perturbation
         metadata["lyapunovNeutralTolerance"] = cfg.lyapunov_neutral_tolerance
+        metadata["lyapunovMethod"] = String(cfg.lyapunov_method)
     end
     requested_grid = _grid_cache_grid(
         x_min=cfg.a_min,
@@ -912,7 +913,8 @@ function _lyapunov_field_grid_cache_spec(sys::DynamicalSystem,
         "lyapunovTransient" => _map_lyapunov_transient(cfg),
         "requestedLyapunovTransient" => isnothing(cfg.lyapunov_transient) ? nothing : Int(cfg.lyapunov_transient),
         "lyapunovPerturbation" => cfg.lyapunov_perturbation,
-        "lyapunovNeutralTolerance" => cfg.lyapunov_neutral_tolerance
+        "lyapunovNeutralTolerance" => cfg.lyapunov_neutral_tolerance,
+        "lyapunovMethod" => String(cfg.lyapunov_method)
     )
     requested_grid = _grid_cache_grid(
         x_min=cfg.a_min,
@@ -1295,7 +1297,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
     end
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
-    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, :two_trajectory_direct_map)
+    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, Symbol(result.lyapunov_method, :_direct_map))
     _log_grid_cache_summary("Lyapunov field", diagnostics; log=log)
     return result, diagnostics
 end
@@ -1361,7 +1363,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
     end
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
-    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, :two_trajectory_direct_poincare)
+    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, Symbol(result.lyapunov_method, :_direct_poincare))
     _log_grid_cache_summary("Lyapunov field", diagnostics; log=log)
     return result, diagnostics
 end

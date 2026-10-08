@@ -68,12 +68,17 @@ export function computeBackendTelemetryNote(backend: string | null | undefined):
   return `GPU: ${backend.toUpperCase()}`
 }
 
-/** Humanize a lyapunov_method symbol ("variational" → "Variational transverse",
- * "two_trajectory" → "Two-trajectory screen"). Returns null for unknown/missing values. */
-export function humanizeLyapunovMethod(method: LyapunovMethod | null | undefined): string | null {
+/** Humanize a lyapunov_method symbol ("variational" → "Variational transverse" for flows,
+ * "Tangent map" for discrete maps; "two_trajectory" → "Two-trajectory screen"). Variational flow
+ * results are always flow-time normalized, so any other normalization means a discrete map.
+ * Returns null for unknown/missing values. */
+export function humanizeLyapunovMethod(
+  method: LyapunovMethod | null | undefined,
+  normalization?: LyapunovNormalization | null,
+): string | null {
   if (!method) return null
   if (method === 'auto') return 'Automatic'
-  if (method === 'variational') return 'Variational transverse'
+  if (method === 'variational') return normalization === 'flow_time' ? 'Variational transverse' : 'Tangent map'
   if (method === 'two_trajectory') return 'Two-trajectory screen'
   return null
 }
@@ -96,7 +101,7 @@ export function lyapunovFieldProvenanceNote(
   backend: string | null | undefined,
 ): string {
   const parts: string[] = []
-  const methodLabel = humanizeLyapunovMethod(method)
+  const methodLabel = humanizeLyapunovMethod(method, normalization)
   const normLabel = humanizeNormalization(normalization)
   if (methodLabel) parts.push(methodLabel)
   if (normLabel) parts.push(normLabel)

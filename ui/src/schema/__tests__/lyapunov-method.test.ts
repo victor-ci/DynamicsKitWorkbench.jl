@@ -9,7 +9,9 @@ import {
 
 describe('humanizeLyapunovMethod', () => {
   it('returns a human label for each known value', () => {
-    expect(humanizeLyapunovMethod('variational')).toBe('Variational transverse')
+    expect(humanizeLyapunovMethod('variational', 'flow_time')).toBe('Variational transverse')
+    expect(humanizeLyapunovMethod('variational', 'per_iteration')).toBe('Tangent map')
+    expect(humanizeLyapunovMethod('variational')).toBe('Tangent map')
     expect(humanizeLyapunovMethod('two_trajectory')).toBe('Two-trajectory screen')
     expect(humanizeLyapunovMethod('auto')).toBe('Automatic')
   })
@@ -39,6 +41,12 @@ describe('humanizeNormalization', () => {
 })
 
 describe('lyapunovFieldProvenanceNote', () => {
+  it('labels a discrete-map variational result as the tangent map', () => {
+    expect(lyapunovFieldProvenanceNote('variational', 'per_iteration', 'cpu')).toBe(
+      'Tangent map · per-iteration · CPU',
+    )
+  })
+
   it('shows the estimator and actual CPU backend for two-trajectory results', () => {
     expect(lyapunovFieldProvenanceNote('two_trajectory', 'per_return', 'cpu')).toBe(
       'Two-trajectory screen · per-return · CPU',
