@@ -1,12 +1,15 @@
+# Colpitts circuit equations: Behzad & Hamdipour, Pramana J. Phys. 95:2 (2021),
+# doi:10.1007/s12043-020-02040-6, after Kennedy, IEEE TCAS-I 41:771 (1994).
+# Preset ids ending in "-article" are kept so saved sessions still resolve.
 function _colpitts_parameter_docs(; dynamic_beta::Bool=false)
     docs = Dict(
-        "C1" => "Capacitor C1 in the Colpitts tank. The article sweeps it either together with C2 (C1=C2) or independently in 2D maps.",
-        "C2" => "Capacitor C2 in the Colpitts tank. Equal-value C1=C2 sweeps and independent C1/C2 maps are both reported in the article.",
-        "V1" => "First supply/bias voltage. Several article diagrams sweep V1 and V2 together.",
-        "V2" => "Second supply/bias voltage. Several article diagrams sweep V1 and V2 together."
+        "C1" => "Capacitor C1 in the Colpitts tank. Sweep it together with C2 (C1=C2) or independently in 2D maps.",
+        "C2" => "Capacitor C2 in the Colpitts tank. The presets include equal-value C1=C2 sweeps and independent C1/C2 maps.",
+        "V1" => "First supply/bias voltage. Several presets sweep V1 and V2 together.",
+        "V2" => "Second supply/bias voltage. Several presets sweep V1 and V2 together."
     )
     if !dynamic_beta
-        docs["beta"] = "Transistor current gain β. The article includes direct β bifurcation diagrams for the simple and exponential variants."
+        docs["beta"] = "Transistor current gain β. The simple and exponential variants include direct β bifurcation-diagram presets."
     end
     return docs
 end
@@ -16,7 +19,7 @@ function _colpitts_constructor_options(; simple::Bool=false, dynamic_beta::Bool=
         Dict("name" => "R1", "label" => "R1", "type" => "float", "default" => simple ? 425.0 : 425.0, "min" => 10.0, "max" => 2_000.0, "step" => 1.0, "description" => "Bias resistor in the Colpitts transistor network."),
         Dict("name" => "RL", "label" => "RL", "type" => "float", "default" => simple ? 33.0 : 33.0, "min" => 1.0, "max" => 500.0, "step" => 1.0, "description" => "Series loss / load resistance in the inductor branch."),
         Dict("name" => "L1", "label" => "L1", "type" => "float", "default" => 80e-6, "min" => 1e-6, "max" => 5e-3, "step" => 1e-6, "description" => "Tank inductance used by the Colpitts oscillator model."),
-        Dict("name" => "V3", "label" => "V3", "type" => "float", "default" => 0.0, "min" => -5.0, "max" => 10.0, "step" => 0.05, "description" => "Base / bias offset voltage used inside the transistor current law. The standalone MATLAB phase-portrait script uses V3 = 2.5 V."),
+        Dict("name" => "V3", "label" => "V3", "type" => "float", "default" => 0.0, "min" => -5.0, "max" => 10.0, "step" => 0.05, "description" => "Base bias offset. The equations depend on it only through V_BE = V3 − V_C2, so it shifts the V_C2 coordinate and the effective initial condition. The phase-portrait preset uses V3 = 2.5 V."),
         Dict("name" => "tspan_hint", "label" => "tspan hint", "type" => "float", "default" => 0.02, "min" => 1e-4, "max" => 0.2, "step" => 1e-4, "description" => "Suggested return-time scale for Poincaré searches and default phase-portrait integration windows.")
     ]
 
@@ -47,8 +50,8 @@ end
 function _colpitts_simple_phase_document_preset()
     return Dict(
         "id" => "colpitts_simple-phase-document",
-        "label" => "Document phase portrait: standalone MATLAB setup",
-        "description" => "Matches the standalone MATLAB Colpitts phase-portrait script: C1=C2=53 nF, β=200, V1=3 V, V2=0 V, V3=2.5 V, R1=400 Ω, RL=40 Ω, L1=100 µH, RON=100 Ω, with the final 5% of the trajectory and the last 10 Poincaré crossings retained.",
+        "label" => "Phase portrait: C1=C2=53 nF, β=200",
+        "description" => "Phase portrait at C1=C2=53 nF, β=200, V1=3 V, V2=0 V, V3=2.5 V, R1=400 Ω, RL=40 Ω, L1=100 µH, RON=100 Ω, with the final 5% of the trajectory and the last 10 Poincaré crossings retained.",
         "analysisType" => "phase_portrait",
         "systemOptions" => Dict(
             "R1" => 400.0,
@@ -653,7 +656,7 @@ function _vilnius_atlas_preset()
 end
 
 # Vilnius oscillator presets (continuous; Poincaré section y = 0). Sweep a at the
-# paper's (b, ε) = (30, 0.2); the cascade lives in a ∈ [0.05, 0.6].
+# (b, ε) = (30, 0.2) of Ipatovs et al. (2023); the cascade lives in a ∈ [0.05, 0.6].
 _vilnius_base_params() = Dict("a" => 0.2, "b" => 30.0, "ε" => 0.2)
 
 function _vilnius_continuation_preset()
@@ -688,7 +691,7 @@ function _vilnius_brute_force_preset()
     Dict(
         "id" => "vilnius-bf-cascade",
         "label" => "Bifurcation diagram: a cascade",
-        "description" => "Poincaré-section brute-force diagram across a ∈ [0.05, 0.6] at (b, ε) = (30, 0.2), rendering the period-doubling route to chaos reported in the paper.",
+        "description" => "Poincaré-section brute-force diagram across a ∈ [0.05, 0.6] at (b, ε) = (30, 0.2), rendering the period-doubling route to chaos reported by Ipatovs et al. (2023).",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
             "analysisParams" => _vilnius_base_params(),
@@ -874,7 +877,7 @@ function _vilnius_presets()
     ]
 end
 
-function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=false)
+function _colpitts_presets(model_id::AbstractString; dynamic_beta::Bool=false)
     shared_params = dynamic_beta ? Dict("C1" => 40e-9, "C2" => 40e-9, "V1" => 5.0, "V2" => 5.0) : Dict("C1" => 40e-9, "C2" => 40e-9, "beta" => 265.0, "V1" => 5.0, "V2" => 5.0)
     continuation_run_config = if dynamic_beta || model_id == "colpitts_exponential"
         _colpitts_voltage_cascade_run_config(; dynamic_beta=dynamic_beta)
@@ -911,15 +914,15 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
     presets = Dict{String, Any}[
         Dict(
             "id" => "$(model_id)-continuation-article",
-            "label" => dynamic_beta ? "Article continuation: V1=V2 sweep (P1→P4 cascade)" : model_id == "colpitts_simple" ? "Article continuation: β sweep (continuable P1 window)" : model_id == "colpitts_exponential" ? "Article continuation: V1=V2 sweep (P1→P4 cascade)" : "Article continuation: β sweep",
-            "description" => dynamic_beta ? "Continuation-only tracing for the dynamic-β article voltage sweep, using linked V1=V2 continuation settings validated to recover the period-1, period-2, and period-4 branches." : model_id == "colpitts_simple" ? "Continuation-only tracing for the low-β period-1 window of the article's β sweep, using tuned tolerances that converge reliably." : model_id == "colpitts_exponential" ? "Continuation-only tracing for the exponential-model article voltage sweep, using linked V1=V2 continuation settings validated through period 4." : "Continuation-only branch tracing for the article's direct β bifurcation diagram.",
+            "label" => dynamic_beta ? "Continuation: V1=V2 sweep (P1→P4 cascade)" : model_id == "colpitts_simple" ? "Continuation: β sweep (continuable P1 window)" : model_id == "colpitts_exponential" ? "Continuation: V1=V2 sweep (P1→P4 cascade)" : "Continuation: β sweep",
+            "description" => dynamic_beta ? "Continuation of the dynamic-β model along the linked V1=V2 sweep, with settings validated to recover the period-1, period-2 and period-4 branches." : model_id == "colpitts_simple" ? "Continuation of the low-β period-1 window of the β sweep, with tolerances tuned to converge reliably." : model_id == "colpitts_exponential" ? "Continuation of the exponential model along the linked V1=V2 sweep, with settings validated through period 4." : "Branch continuation for the direct β bifurcation diagram.",
             "analysisType" => "continuation",
             "runConfig" => continuation_run_config
         ),
         Dict(
             "id" => "$(model_id)-map-c1-c2-article",
-            "label" => "Article map: C1 vs C2 (30–60 nF)",
-            "description" => "Matches the article's fixed-bias C1/C2 bifurcation map setup (V1=V2=5 V; C1 and C2 varied independently from 30 to 60 nF).",
+            "label" => "Bifurcation map: (C1, C2) over 30–60 nF",
+            "description" => "Fixed-bias C1/C2 bifurcation map (V1=V2=5 V; C1 and C2 varied independently from 30 to 60 nF).",
             "analysisType" => "bifurcation_map",
             "runConfig" => shared_c_map
         )
@@ -928,8 +931,8 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
     if !dynamic_beta
         push!(presets, Dict(
             "id" => "$(model_id)-map-beta-cequal-article",
-            "label" => "Article map: β vs C1=C2",
-            "description" => "Matches the article's equal-capacitance β map setup (V1=V2=5 V; β varies against a linked C1=C2 sweep).",
+            "label" => "Bifurcation map: (β, C1=C2)",
+            "description" => "Equal-capacitance β map (V1=V2=5 V; β varies against a linked C1=C2 sweep).",
             "analysisType" => "bifurcation_map",
             "runConfig" => Dict(
                 "analysisParams" => shared_params,
@@ -952,8 +955,8 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
 
     push!(presets, Dict(
         "id" => "$(model_id)-bf-cequal-article",
-        "label" => "Article diagram: C1=C2 sweep",
-        "description" => "Reproduces the article's equal-capacitance brute-force sweep by varying C1 and locking C2 to the same value over 30–60 nF.",
+        "label" => "Bifurcation diagram: C1=C2 sweep",
+        "description" => "Equal-capacitance brute-force sweep, varying C1 and locking C2 to the same value over 30–60 nF.",
         "analysisType" => "brute_force",
         "runConfig" => Dict(
             "analysisParams" => shared_params,
@@ -971,8 +974,8 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
     if !dynamic_beta
         pushfirst!(presets, Dict(
             "id" => "$(model_id)-bf-beta-article",
-            "label" => "Article diagram: β sweep",
-            "description" => "Uses the article's fixed C1=C2=40 nF, V1=V2=5 V setup for the direct β bifurcation diagram.",
+            "label" => "Bifurcation diagram: β sweep",
+            "description" => "Direct β bifurcation diagram at fixed C1=C2=40 nF, V1=V2=5 V.",
             "analysisType" => "brute_force",
             "runConfig" => Dict(
                 "analysisParams" => shared_params,
@@ -996,7 +999,7 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
     push!(presets, Dict(
         "id" => "$(model_id)-skeleton-period1",
         "label" => "Skeleton: period-1 orbit at the continuation seed",
-        "description" => "Newton-Raphson skeleton search for the period-1 Poincaré fixed point at the validated continuation seed ($(continuation_run_config["bifurcationParam"]) = $(continuation_run_config["skeletonParam"])), reusing the article continuation's section search box.",
+        "description" => "Newton-Raphson skeleton search for the period-1 Poincaré fixed point at the validated continuation seed ($(continuation_run_config["bifurcationParam"]) = $(continuation_run_config["skeletonParam"])), reusing the continuation preset's section search box.",
         "analysisType" => "skeleton",
         "runConfig" => Dict(
             "analysisParams" => continuation_run_config["analysisParams"],
@@ -1014,8 +1017,8 @@ function _colpitts_article_presets(model_id::AbstractString; dynamic_beta::Bool=
     ))
 
     # Phase portrait for the exponential / dynamic-β models near the chaotic end
-    # of the V1=V2 voltage cascade. (The simple model has its own MATLAB-matched
-    # document phase-portrait preset above.)
+    # of the V1=V2 voltage cascade. The simple model has its own
+    # phase-portrait preset above.
     if model_id != "colpitts_simple"
         phase_params = dynamic_beta ?
             Dict("C1" => 40e-9, "C2" => 40e-9, "V1" => 1.95, "V2" => 1.95) :
@@ -2063,8 +2066,8 @@ from its printed matrices. State order is `[vC2, iL2, vC1, iL1]` for both.
 function _fourth_order_converter_docs(; sepic::Bool=false)
     Dict(
         "Iref" => sepic ?
-            "Peak sum-current reference iL1+iL2. The published SEPIC period-1 branch loses stability by a flip near Iref ≈ 5.25 A at the default component set." :
-            "Peak sum-current reference iL1+iL2. The printed Cuk source equations give an exact-map first flip near Iref ≈ 3.0 A with the default component set.",
+            "Peak sum-current reference iL1+iL2. The published SEPIC period-1 branch loses stability by a flip at Iref ≈ 5.25 A at the default component set." :
+            "Peak sum-current reference iL1+iL2. The printed Cuk source equations give an exact-map first flip at Iref ≈ 3.0 A with the default component set.",
         "Vin" => sepic ? "Input supply voltage. Default 24 V from the SEPIC discrete-time source." :
                          "Input supply voltage. Default 15 V from the Cuk current-mode source.",
         "R" => "Load resistance. Sweeping it against Iref gives a useful operating-plane view of the period-doubling and border structure."
@@ -2209,8 +2212,8 @@ function _fourth_order_converter_presets(id::AbstractString; sepic::Bool=false)
     cfg = _fourth_order_converter_default_run_config(; sepic=sepic)
     label = sepic ? "SEPIC" : "Cuk"
     source_note = sepic ?
-        "The source reports the first flip at Iref ≈ 5.25 A, reproduced by the exact map." :
-        "The printed source equations are used directly; the exact map places the first flip near Iref ≈ 3.0 A, while the article text quotes about 4.0 A."
+        "Debbat et al. (2002) report the first flip at Iref ≈ 5.25 A, reproduced by the exact map." :
+        "Debbat et al. (2012) report the first flip at about 4.0 A for Vin = 15 V. Their printed equations, used here exactly, give Iref ≈ 3.0 A at 15 V and about 4.0 A at 20 V."
     atlas_cfg = _atlas_run_config(cfg; overrides=Dict(
         "bfSteps" => sepic ? 40 : 36,
         "bfIterations" => sepic ? 700 : 900,
@@ -2506,14 +2509,14 @@ function _workbench_builtin_system_specs()
             "id" => "vilnius",
             "label" => "Vilnius oscillator",
             "kind" => "continuous",
-            "description" => "Three-parameter Vilnius oscillator from the paper.",
+            "description" => "Three-parameter Vilnius oscillator (Ipatovs et al. 2023).",
             "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "basins", "bifurcation_map"],
             "constructorOptions" => [
                 Dict("name" => "b", "label" => "b", "type" => "float", "default" => 30.0, "min" => 5.0, "max" => 80.0, "step" => 0.5, "description" => "Slow subsystem forcing / bias parameter in the Vilnius oscillator."),
                 Dict("name" => "ε", "label" => "ε", "type" => "float", "default" => 0.2, "min" => 0.01, "max" => 0.5, "step" => 0.01, "description" => "Timescale-separation parameter in ε·dz/dt = ... ; smaller values stiffen the dynamics.")
             ],
             "parameterDocs" => Dict(
-                "a" => "Linear feedback / damping parameter swept for the paper bifurcation figures.",
+                "a" => "Linear feedback / damping parameter, swept in the bifurcation diagrams of Ipatovs et al. (2023).",
                 "b" => "Bias term driving the z-subsystem.",
                 "ε" => "Small parameter controlling the stiffness / timescale separation of the z dynamics."
             ),
@@ -2583,11 +2586,11 @@ function _workbench_builtin_system_specs()
             "id" => "colpitts_simple",
             "label" => "Colpitts oscillator (simple)",
             "kind" => "continuous",
-            "description" => "Piecewise-linear Colpitts oscillator from the analogue-chaos article, with the MATLAB Poincaré section at I_L = 0.",
+            "description" => "Piecewise-linear Colpitts oscillator following the circuit equations of Behzad and Hamdipour (2021), with the Poincaré section at I_L = 0.",
             "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
             "constructorOptions" => _colpitts_constructor_options(simple=true),
             "parameterDocs" => _colpitts_parameter_docs(),
-            "analysisPresets" => vcat(_colpitts_article_presets("colpitts_simple"), [_colpitts_simple_atlas_preset()]),
+            "analysisPresets" => vcat(_colpitts_presets("colpitts_simple"), [_colpitts_simple_atlas_preset()]),
             "analysisDefaults" => merge(
                 _colpitts_simple_beta_continuation_run_config(),
                 Dict(
@@ -2609,11 +2612,11 @@ function _workbench_builtin_system_specs()
             "id" => "colpitts_exponential",
             "label" => "Colpitts oscillator (exponential)",
             "kind" => "continuous",
-            "description" => "Exponential-transistor Colpitts oscillator from the article, using the MATLAB-style I_L = 0 Poincaré section.",
+            "description" => "Colpitts oscillator following the circuit equations of Behzad and Hamdipour (2021), with the piecewise-linear base current replaced by an exponential collector-current law and the Poincaré section at I_L = 0.",
             "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
             "constructorOptions" => _colpitts_constructor_options(),
             "parameterDocs" => _colpitts_parameter_docs(),
-            "analysisPresets" => vcat(_colpitts_article_presets("colpitts_exponential"), [_colpitts_exponential_atlas_preset()]),
+            "analysisPresets" => vcat(_colpitts_presets("colpitts_exponential"), [_colpitts_exponential_atlas_preset()]),
             "analysisDefaults" => merge(
                 _colpitts_voltage_cascade_run_config(),
                 Dict(
@@ -2636,11 +2639,11 @@ function _workbench_builtin_system_specs()
             "id" => "colpitts_dynamic_beta",
             "label" => "Colpitts oscillator (dynamic β)",
             "kind" => "continuous",
-            "description" => "Exponential Colpitts model with current-dependent β, following the article's fitted 2N3904 gain curve.",
+            "description" => "Exponential Colpitts model with current-dependent β fitted to the 2N3904 datasheet gain curve.",
             "supportedAnalyses" => ["continuation", "atlas", "brute_force", "phase_portrait", "skeleton", "bifurcation_map"],
             "constructorOptions" => _colpitts_constructor_options(dynamic_beta=true),
             "parameterDocs" => _colpitts_parameter_docs(dynamic_beta=true),
-            "analysisPresets" => vcat(_colpitts_article_presets("colpitts_dynamic_beta"; dynamic_beta=true), [_colpitts_dynamic_beta_atlas_preset()]),
+            "analysisPresets" => vcat(_colpitts_presets("colpitts_dynamic_beta"; dynamic_beta=true), [_colpitts_dynamic_beta_atlas_preset()]),
             "analysisDefaults" => merge(
                 _colpitts_voltage_cascade_run_config(dynamic_beta=true),
                 Dict(

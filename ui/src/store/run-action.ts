@@ -7,10 +7,10 @@ import { useConfigStore } from './config'
 import { useRunStore } from './run'
 import { useUiStore } from './ui'
 
-/** The current run request, shaped like the legacy gatherPayload: only the
- * options applicable to the selected analysis/system (plus model parameters);
- * the server merges the rest from analysisDefaults. Null when no valid
- * selection exists. Matching-scope cache clearing uses the same filtered payload. */
+/** The current run request: only the options applicable to the selected
+ * analysis/system (plus model parameters); the server merges the rest from
+ * analysisDefaults. Null when no valid selection exists. Matching-scope cache
+ * clearing uses the same filtered payload. */
 export function buildRunRequest(): RunRequest | null {
   const catalog = useCatalogStore.getState()
   const analysis = selectedAnalysis(catalog)
@@ -31,7 +31,7 @@ export function buildRunRequest(): RunRequest | null {
     Object.entries(config.runConfig).filter(
       ([key, value]) =>
         (applicableKeys.has(key) || key === 'analysisParams') &&
-        // Unset optionals are OMITTED, matching the legacy payload: the server
+        // Unset optionals are OMITTED: the server
         // distinguishes a missing key (use its fallback) from a present one —
         // e.g. an explicit atlasTimeBudget: null coerces to a zero-second
         // budget and silently truncates atlas recovery.

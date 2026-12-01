@@ -70,16 +70,22 @@ function _workbench_active_progress()
     )
 end
 
-# Runtime artifact directories. Each is overridable by an env var; otherwise it defaults under the
-# workbench var dir. Layout: var/output/{logs,results}, var/cache/{grids,sweeps,skeletons}.
-_workbench_dir(env_key::AbstractString, default::AbstractString) = normpath(_as_string(get(ENV, env_key, default), default))
+# Runtime artifact directories. Each is overridable by DYNAMICSKIT_WORKBENCH_<NAME>; otherwise it
+# defaults under the workbench var dir. Layout: var/output/{logs,results}, var/cache/{grids,sweeps,skeletons}.
+# The older BIFURCATIONEXPLORER_WORKBENCH_<NAME> spelling is still read when the new one is unset.
+function _workbench_env(name::AbstractString, default)
+    value = get(ENV, "DYNAMICSKIT_WORKBENCH_" * name, nothing)
+    return isnothing(value) || isempty(value) ? get(ENV, "BIFURCATIONEXPLORER_WORKBENCH_" * name, default) : value
+end
 
-_workbench_var_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR", _WORKBENCH_DEFAULT_VAR_DIR)
-_workbench_log_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR", joinpath(_workbench_var_dir(), "output", "logs"))
-_workbench_result_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR", joinpath(_workbench_var_dir(), "output", "results"))
-_workbench_skeleton_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "skeletons"))
-_workbench_grid_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "grids"))
-_workbench_sweep_cache_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "sweeps"))
-_workbench_session_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR", joinpath(_workbench_var_dir(), "output", "sessions"))
-_workbench_upload_dir() = _workbench_dir("BIFURCATIONEXPLORER_WORKBENCH_UPLOAD_DIR", joinpath(_workbench_var_dir(), "output", "uploads"))
+_workbench_dir(name::AbstractString, default::AbstractString) = normpath(_as_string(_workbench_env(name, default), default))
+
+_workbench_var_dir() = _workbench_dir("VAR_DIR", _WORKBENCH_DEFAULT_VAR_DIR)
+_workbench_log_dir() = _workbench_dir("LOG_DIR", joinpath(_workbench_var_dir(), "output", "logs"))
+_workbench_result_dir() = _workbench_dir("RESULT_DIR", joinpath(_workbench_var_dir(), "output", "results"))
+_workbench_skeleton_cache_dir() = _workbench_dir("SKELETON_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "skeletons"))
+_workbench_grid_cache_dir() = _workbench_dir("GRID_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "grids"))
+_workbench_sweep_cache_dir() = _workbench_dir("SWEEP_CACHE_DIR", joinpath(_workbench_var_dir(), "cache", "sweeps"))
+_workbench_session_dir() = _workbench_dir("SESSION_DIR", joinpath(_workbench_var_dir(), "output", "sessions"))
+_workbench_upload_dir() = _workbench_dir("UPLOAD_DIR", joinpath(_workbench_var_dir(), "output", "uploads"))
 

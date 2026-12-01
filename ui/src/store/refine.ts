@@ -7,7 +7,7 @@ import { useUiStore } from './ui'
 
 /** Refinement workflow: stage a selection on the plot (box/range/click or a
  * manual interval), preview it server-side, then apply or discard the
- * preview snapshot. Payload keys mirror the legacy previewRefinement. */
+ * preview snapshot. */
 
 export type SelectionMode = 'off' | 'box' | 'range' | 'click'
 export type RefineBusy = 'preview' | 'apply' | 'discard' | null

@@ -1,5 +1,4 @@
-/** Schema interpretation: defaults, applicability, and value round-tripping.
- * Ported unchanged from the legacy frontend's schema-utils.ts. */
+/** Schema interpretation: defaults, applicability, and value round-tripping. */
 import {
   nonNegativeIntegerInputValue,
   parseOptionalNonNegativeInteger,

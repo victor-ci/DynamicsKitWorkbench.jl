@@ -7,7 +7,7 @@ import { useConfigStore } from '../../store/config'
 import { buildRunRequest } from '../../store/run-action'
 import { useRunStore } from '../../store/run'
 
-/** Legacy suggestionSummary: one line describing where the values came from. */
+/** One line describing where the values came from. */
 function suggestionSummary(suggestion: SkeletonSuggestion): string {
   if (!suggestion.values?.length) return 'No matching low-period windows were found.'
   const periods = [...new Set((suggestion.matches ?? []).map((m) => `P${m.period}`))]
@@ -21,7 +21,7 @@ function suggestionSummary(suggestion: SkeletonSuggestion): string {
 
 /** "Auto-suggest" action next to the skeleton-parameter fields: a coarse
  * server-side period scan over the configured interval proposes seed
- * locations and fills the field (legacy #suggestSkeletonParamsBtn). */
+ * locations and fills the field. */
 export function SkeletonSuggest({ targetKey }: { targetKey: 'skeletonParams' | 'skeletonParam' }) {
   const online = useCatalogStore((s) => s.status === 'online')
   const runPhase = useRunStore((s) => s.phase)

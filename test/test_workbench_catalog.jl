@@ -133,8 +133,7 @@ using JSON3
 
         # `_workbench_normalize_compute_backend` strips a leftover explicit vendor pick back to the
         # schema default wherever the (analysis, systemKind) pair never offers the field, and leaves
-        # an applicable request untouched — the general mechanism that replaced the analysis-specific
-        # "force cpu" workaround `_run_codim2_analysis` used to need.
+        # an applicable request untouched.
         eligible = DynamicsKitWorkbench._workbench_normalize_compute_backend(
             "bifurcation_map", "discrete", Dict{String, Any}("computeBackend" => "cuda"))
         @test eligible["computeBackend"] == "cuda"
@@ -286,7 +285,7 @@ using JSON3
         @test "power_spectrum" in supports["rossler"]
         @test !any("overlay" in s for s in values(supports))
 
-        # Hénon now exposes b as a second parameter, enabling the (a, b) 2D map.
+        # Hénon exposes b as a second parameter, enabling the (a, b) 2D map.
         @test "bifurcation_map" in supports["henon"]
 
         # Every built-in system must ship at least one preset for every analysis
@@ -801,7 +800,7 @@ function uploaded_demo_model(; damping::Float64=0.2)
 end
 """
 
-            withenv("BIFURCATIONEXPLORER_WORKBENCH_UPLOAD_DIR" => joinpath(dir, "uploads")) do
+            withenv("DYNAMICSKIT_WORKBENCH_UPLOAD_DIR" => joinpath(dir, "uploads")) do
                 # Direct .jl upload with the constructor contract.
                 uploaded = DynamicsKitWorkbench._register_uploaded_system(Dict{String, Any}(
                     "files" => [Dict("name" => "uploaded_demo.jl", "content" => source_text)],
@@ -1785,7 +1784,7 @@ end
         henon_spec = only(filter(spec -> spec["id"] == "henon", specs))
         @test "robust_chaos" in henon_spec["supportedAnalyses"]
 
-        # The standalone preset has been removed; contextual staging replaces it.
+        # Robust chaos has no standalone preset; it is reached through contextual staging.
         henon_preset_ids = Set(item["id"] for item in get(henon_spec, "analysisPresets", Any[]))
         @test "henon-robust-chaos-quick" ∉ henon_preset_ids
         @test all(

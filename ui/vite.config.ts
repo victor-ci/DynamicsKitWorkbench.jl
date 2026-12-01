@@ -13,8 +13,8 @@ export default defineConfig({
     },
   },
   build: {
-    // The Julia server serves the built app verbatim from src/assets (the
-    // swap-over home; routing is hash-based so no history fallback needed).
+    // The Julia server serves the built app verbatim from src/assets (routing
+    // is hash-based, so no history fallback is needed).
     outDir: '../src/assets',
     emptyOutDir: true,
     // Plotly is a deliberate ~3.5 MB lazy-loaded chunk; don't warn about it.

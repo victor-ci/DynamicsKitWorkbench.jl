@@ -32,9 +32,9 @@ import ForwardDiff          # runtime-version fingerprint for cache keys
 # live in src/server/ without the directory depth becoming load-bearing.
 const _WORKBENCH_SRC_DIR = @__DIR__
 
-# The Julia backend lives in src/server/, included in original definition order (the module is
-# concatenated top-to-bottom, so include order is load-bearing — keep it behaviour-preserving).
-include("server/dynamicskit_api.jl")     # boundary: bind legacy underscore names to DynamicsKit's public API
+# The Julia backend lives in src/server/. The module is concatenated top-to-bottom, so include
+# order is load-bearing.
+include("server/dynamicskit_api.jl")     # boundary: bind underscore names to DynamicsKit's public API
 include("server/coercion.jl")            # JSON/payload value coercion (workbench's own copy)
 include("server/workbench_internals.jl") # small presentation/validation + timestamp helpers
 include("server/sessions.jl")            # session/snapshot/branch-entry types, module state, abort/busy errors

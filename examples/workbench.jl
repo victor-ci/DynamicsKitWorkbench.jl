@@ -2,9 +2,15 @@
 
 using DynamicsKitWorkbench
 
-const HOST = get(ENV, "BIFURCATION_EXPLORER_HOST", "127.0.0.1")
-const PORT = parse(Int, get(ENV, "BIFURCATION_EXPLORER_PORT", "9384"))
-const OPEN_BROWSER = lowercase(get(ENV, "BIFURCATION_EXPLORER_OPEN_BROWSER", "true")) in ("1", "true", "yes", "on")
+# DYNAMICSKIT_WORKBENCH_{HOST,PORT,OPEN_BROWSER}; the older BIFURCATION_EXPLORER_* names are still read.
+function env(name, default)
+    value = get(ENV, "DYNAMICSKIT_WORKBENCH_" * name, "")
+    return isempty(value) ? get(ENV, "BIFURCATION_EXPLORER_" * name, default) : value
+end
+
+const HOST = env("HOST", "127.0.0.1")
+const PORT = parse(Int, env("PORT", "9384"))
+const OPEN_BROWSER = lowercase(env("OPEN_BROWSER", "true")) in ("1", "true", "yes", "on")
 
 # The "Stop" button relies on the HTTP server being able to service the abort
 # request while a run saturates the worker threads. That requires at least one

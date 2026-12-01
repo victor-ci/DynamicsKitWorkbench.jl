@@ -394,7 +394,7 @@ export function PlotSurface({ session, onMeta }: PlotSurfaceProps) {
         })
         // Viewport cloud LOD: on any axis-range change, resample the full
         // cloud inside the new window (debounced) and restyle just the cloud
-        // trace — the legacy applyCloudLOD path.
+        // trace.
         host.on('plotly_relayout', (payload) => {
           const event = payload as Record<string, unknown> | undefined
           if (!event) return

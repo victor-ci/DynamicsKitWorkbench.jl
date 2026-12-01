@@ -26,11 +26,11 @@ export {
   visibleParamInterval,
 }
 
-/** Cross-analysis staging shortcuts (legacy contextual toolbar actions):
- * re-run a heatmap at the zoomed window, promote a continuation run to an
- * atlas, and stage a periodic-orbit (skeleton) search from a phase portrait.
- * All of them re-select the session's system/analysis and stage through the
- * same config-adoption path presets and slices use. */
+/** Cross-analysis staging shortcuts: re-run a heatmap at the zoomed window,
+ * promote a continuation run to an atlas, and stage a periodic-orbit
+ * (skeleton) search from a phase portrait. All of them re-select the
+ * session's system/analysis and stage through the same config-adoption path
+ * presets and slices use. */
 
 const HEATMAP_ZOOM_ANALYSES = new Set(['basins', 'bifurcation_map', 'lyapunov_field', 'codim2_curves'])
 const DERIVED_PARAM_HALF_SPAN_FRACTION = 0.1

@@ -31,7 +31,7 @@ function matchesQuery(descriptor: AnalysisOptionDescriptor, q: string): boolean 
 }
 
 /** Model parameter values (runConfig.analysisParams) edited as a grid at the
- * top of the Analysis parameters section, like the legacy #analysisParamsGrid. */
+ * top of the Analysis parameters section. */
 function ModelParamsGrid({ system, query }: { system: SystemSpec; query: string }) {
   const params = useConfigStore((s) => (s.runConfig.analysisParams as Record<string, number>) ?? {})
   const setAnalysisParam = useConfigStore((s) => s.setAnalysisParam)
@@ -75,7 +75,7 @@ function ModelParamsGrid({ system, query }: { system: SystemSpec; query: string 
 }
 
 /** Model options (system constructorOptions), shown above the schema sections
- * when the system declares any — the legacy #systemOptionsGrid. */
+ * when the system declares any. */
 function ModelOptionsSection({ system, query }: { system: SystemSpec; query: string }) {
   const systemOptions = useConfigStore((s) => s.systemOptions)
   const setSystemOption = useConfigStore((s) => s.setSystemOption)
@@ -138,7 +138,7 @@ function ModelOptionsSection({ system, query }: { system: SystemSpec; query: str
 }
 
 /** A schema field plus any key-specific companion control — currently the
- * skeleton-parameter auto-suggest action (legacy #suggestSkeletonParamsBtn). */
+ * skeleton-parameter auto-suggest action. */
 function FieldWithExtras({
   descriptor,
   paramNames,
@@ -159,7 +159,7 @@ export function ConfigureSections({ schema, analysisId, system, query }: Configu
   const runConfig = useConfigStore((s) => s.runConfig)
   const q = query.trim().toLowerCase()
 
-  // Sections open by default; the rest start closed like the legacy app.
+  // The analysis section starts open; the rest start closed.
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ analysis: true })
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({})
 

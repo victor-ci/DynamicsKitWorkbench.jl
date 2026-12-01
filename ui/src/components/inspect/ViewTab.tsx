@@ -95,8 +95,7 @@ function NumberControl({
 }
 
 /** Reference overlay: render a compatible saved session's branches behind
- * the plot at low opacity (legacy overlay-reference feature, fed by the
- * sessions listing instead of the in-memory archive). */
+ * the plot at low opacity. Candidates come from the saved-sessions listing. */
 function ReferenceControl() {
   const session = useRunStore((s) => s.session)
   const status = useCatalogStore((s) => s.status)

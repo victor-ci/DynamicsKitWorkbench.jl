@@ -3,8 +3,8 @@ import type { AtlasGapSpec, AtlasOverlaySpec, AtlasWindowSpec } from '../../plot
 import { useRefineStore } from '../../store/refine'
 import { DocDot } from '../configure/OptionField'
 
-/** Coverage summary plus the windows/gaps tables for atlas sessions (legacy
- * #atlasInsightsSection). "Select interval" stages the window's or gap's
+/** Coverage summary plus the windows/gaps tables for atlas sessions.
+ * "Select interval" stages the window's or gap's
  * parameter range as the refinement selection for a manual pass. */
 export function AtlasInsights({ atlas }: { atlas: AtlasOverlaySpec }) {
   const setSelection = useRefineStore((s) => s.setSelection)

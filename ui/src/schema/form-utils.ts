@@ -1,5 +1,4 @@
-/** Optional numeric parsing/formatting for schema-driven inputs.
- * Ported unchanged from the legacy frontend's form-utils.ts so committed
+/** Optional numeric parsing/formatting for schema-driven inputs. Committed
  * run-config values stay byte-compatible with what the server expects. */
 
 export function parseOptionalPositiveInteger(value: unknown): number | undefined {

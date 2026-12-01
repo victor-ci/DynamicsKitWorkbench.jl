@@ -1,6 +1,5 @@
-/** Reference-overlay compatibility, ported from the legacy
- * canOverlayArchivedSession: a saved session can render behind the current
- * plot when it shares the system and its branches complement the current
+/** Reference-overlay compatibility: a saved session can render behind the
+ * current plot when it shares the system and its branches complement the current
  * analysis. Candidates are branch producers (continuation/atlas) — a
  * brute-force reference has no overlay snapshot to draw. */
 

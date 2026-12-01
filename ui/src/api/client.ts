@@ -15,7 +15,7 @@ export class ApiError extends Error {
 }
 
 /** The server reports failures as `{error: message}` (routes.jl `_api_error`),
- * usually with a 4xx status; surface that message verbatim like the legacy UI. */
+ * usually with a 4xx status; surface that message verbatim. */
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {

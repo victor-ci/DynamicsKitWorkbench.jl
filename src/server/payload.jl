@@ -1204,10 +1204,9 @@ function _session_phase_config_hash(session::WorkbenchSession)
     # parameter vector and the linked-parameter declaration. Solver choice and
     # reltol/abstol affect *precision* of the computed orbit, not the orbit
     # itself, so toggling between Tsit5 / Rosenbrock23 (or relaxing
-    # tolerances) shouldn't invalidate phase-payload caches — earlier
-    # revisions did include them, which forced a full recompute (period ×
-    # n_branch_points ODE solves; tens of seconds on atlas sessions) on
-    # every solver toggle.
+    # tolerances) shouldn't invalidate phase-payload caches. A miss costs a
+    # full recompute (period × n_branch_points ODE solves; tens of seconds on
+    # atlas sessions).
     hash((
         session.base_params,
         get(session.run_config, "linkedBifurcationParams", Any[])
@@ -1218,9 +1217,7 @@ function _session_branch_phase_payloads_cached(session::WorkbenchSession, entry:
     key = (entry.id, _session_phase_config_hash(session))
     # Double-checked locking: read under the lock once, compute outside the
     # lock so other sessions/branches don't serialise on a slow ODE solve,
-    # then take the lock again to install. Previously this path acquired
-    # the cache lock three times per call (fetch session dict, read value,
-    # insert on miss).
+    # then take the lock again to install.
     cached = lock(_WORKBENCH_TRACE_CACHE_LOCK) do
         cache = get!(_WORKBENCH_TRACE_CACHE, session.id) do
             Dict{Tuple{String, UInt64}, Vector}()
@@ -1317,7 +1314,7 @@ function _trace_gap_segment_runs(indices::AbstractVector{<:Integer},
         # not all. Keeping `idx != previous + 1` makes the per-run data
         # phase-consistent without having to rely on the detector being perfect.
         # Per-trace explosion (e.g. rapid stability flicker producing 1-point
-        # segments) is now bounded by the frontend coalesce (one Plotly trace per
+        # segments) is bounded by the frontend coalesce (one Plotly trace per
         # (layer, branchId, phase, stability)) and the max_segments cap below.
         if idx != previous + 1 || gap > gap_threshold || previous in break_after
             push!(runs, current)
@@ -1461,8 +1458,8 @@ function _resolve_snapshot_branch_metadata!(session::WorkbenchSession, snapshot:
     return metadata
 end
 
-# Historical internal name kept for diagnostics/scripts. It computes fresh
-# metadata; normal payload shaping uses `_snapshot_cached_branch_metadata`.
+# Kept for diagnostics/scripts. It computes fresh metadata; normal payload
+# shaping uses `_snapshot_cached_branch_metadata`.
 _snapshot_family_metadata(session::WorkbenchSession, snapshot::WorkbenchSnapshot) =
     _compute_snapshot_branch_metadata(session, snapshot)
 

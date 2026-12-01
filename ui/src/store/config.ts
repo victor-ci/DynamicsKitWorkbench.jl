@@ -6,8 +6,7 @@ import { useUiStore } from './ui'
 
 /** The run configuration being edited in the Configure panel. Defaults are
  * the schema's kind-aware defaults with the system's `analysisDefaults`
- * layered on top — the same resolution the legacy app used to populate its
- * inputs (a system overrides only a subset of schema keys). */
+ * layered on top (a system overrides only a subset of schema keys). */
 
 function clone<T>(value: T): T {
   return value === undefined ? value : structuredClone(value)

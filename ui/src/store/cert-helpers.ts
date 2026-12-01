@@ -56,7 +56,7 @@ export function visibleParamInterval(
 /** Build the carried run config for staging a robust_chaos certificate from a
  * completed source session. Carries interval, sampling, and solver settings.
  * Sets `rcSourceSessionId` only for analysis types whose result can be directly
- * reused now (atlas and lyapunov_diagram); brute_force and continuation are
+ * reused (atlas and lyapunov_diagram); brute_force and continuation are
  * eligible launch points but do not claim layer reuse. */
 export function buildCertifyRunConfig(
   session: SessionPayload,
@@ -103,7 +103,7 @@ export function buildCertifyRunConfig(
       ? { ds: rc.ds, dsmax: rc.dsmax, dsmin: rc.dsmin, maxSteps: rc.maxSteps }
       : {}),
     // Source session ID for layer reuse: only atlas and lyapunov_diagram can have their
-    // result reused inside the certificate right now.  Brute-force and continuation are
+    // result reused inside the certificate.  Brute-force and continuation are
     // eligible launch points but cannot supply the atlas reconnaissance or Lyapunov sweep.
     ...(session.analysisType === 'atlas' || session.analysisType === 'lyapunov_diagram'
       ? { rcSourceSessionId: session.id }

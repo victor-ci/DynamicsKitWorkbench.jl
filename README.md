@@ -1,82 +1,118 @@
 # DynamicsKitWorkbench.jl
 
-A browser **workbench** for interactive bifurcation analysis, built on
-[`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl). A Julia HTTP server pairs with a
-React single-page app to run the same analyses DynamicsKit exposes — brute-force sweeps, basins,
-two-parameter maps, Lyapunov fields and spectra, power spectra, periodic-orbit continuation
-(shooting and collocation), codimension-2 loci, and the continuation atlas — and to drive the
-**atlas → select → preview → apply** refinement loop over them.
+[![CI](https://github.com/victor-ci/DynamicsKitWorkbench.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/victor-ci/DynamicsKitWorkbench.jl/actions/workflows/CI.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-This is an **application**, not a library: it depends on `DynamicsKit` for all the science and adds
-session orchestration, result caching, payload assembly, and the UI on top.
+An interactive browser workbench for bifurcation analysis of discrete maps and continuous-time
+systems. It runs the analyses of [DynamicsKit.jl](https://github.com/victor-ci/DynamicsKit.jl) from
+a point-and-click interface: pick a system, configure a sweep or a continuation, inspect the result,
+refine it, and export the figure.
 
-## Run it
+The workbench is a Julia HTTP server with a React front end. All numerical work happens in
+DynamicsKit; the workbench adds the interface, session management, result caching and export.
+
+![Branch atlas of a voltage-mode buck converter: brute-force cloud with the continued period-1, 6 and 7 branches, their bifurcation points and the refinement panel](docs/images/branch-atlas.png)
+
+## What you can do with it
+
+- **Explore parameter space**: one-parameter bifurcation and Lyapunov diagrams, two-parameter
+  period maps (uniform or adaptive) and Lyapunov fields, basins of attraction, phase portraits and
+  power spectra.
+- **Trace branch structure**: periodic-orbit continuation by shooting or collocation, an automatic
+  branch atlas that finds periodic windows and continues every branch it recovers, codimension-two
+  bifurcation curves with their organising points, and homoclinic loci.
+- **Refine interactively**: select a region of an atlas plot, preview a recomputation there, then
+  apply or discard it. Every applied step is kept in the session history.
+- **Assess robustness**: robust-chaos certificates over parameter intervals and two-parameter
+  regions, basin reachability of each branch, tolerance and regime-boundary maps, comparison with
+  measured mode sequences, and a search for design values that meet a chaos specification.
+- **Work with your own models**: import a Julia file that builds a DynamicsKit system, or start from
+  the built-in switching-circuit template.
+- **Export**: PNG, SVG and CSV from the full stored result, matching what is on screen.
+
+Thirteen systems are built in, from the Hénon and Ikeda maps to DC-DC converters, the
+Vilnius and Colpitts oscillators and a memristive diode-bridge circuit, each with ready-made
+presets over its studied parameter ranges.
+
+## Quick start
+
+You need [Julia](https://julialang.org/downloads/) 1.12, the version the committed `Manifest.toml`
+was resolved with. Node.js is only needed to work on
+the front end; the built app is committed.
 
 ```sh
+git clone https://github.com/victor-ci/DynamicsKitWorkbench.jl
+cd DynamicsKitWorkbench.jl
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run-pinned.sh
-./run-pinned.sh --threads 10
 ```
 
-Default bind: `127.0.0.1:9384` (override with `BIFURCATION_EXPLORER_HOST` / `_PORT`;
-`BIFURCATION_EXPLORER_OPEN_BROWSER=false` skips opening a browser). The wrapper uses
-`--threads auto,2`, keeping an interactive thread free so the **Stop** button can abort an in-flight
-run while the worker pool is saturated.
+The first start precompiles the dependency stack and takes several minutes. The workbench then
+opens in your browser at <http://127.0.0.1:9384>. Without a POSIX shell (on Windows, for example),
+launch it directly:
 
-Runtime artifacts default to `var/`: `var/output/logs/` and `var/output/results/`, plus
-content-addressed caches under `var/cache/{grids,sweeps,skeletons}/`. Logs are timestamp-prefixed
-event records; results and caches are content-addressed (the filename hash is the cache key — a
-re-run with the same config reuses the same file). Relocate them with
-`BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR` (and the matching `_RESULT_DIR` / `_LOG_DIR` /
-`_GRID_CACHE_DIR` / `_SWEEP_CACHE_DIR` / `_SKELETON_CACHE_DIR`).
+```sh
+julia --threads auto,2 --project=. examples/workbench.jl
+```
+
+The `auto,2` thread setting keeps an interactive thread free, so the **Stop** button can cancel a run
+while every worker thread is busy. Pass a different spec with `./run-pinned.sh --threads 8,1`.
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DYNAMICSKIT_WORKBENCH_HOST` | `127.0.0.1` | Address the server binds to |
+| `DYNAMICSKIT_WORKBENCH_PORT` | `9384` | Port |
+| `DYNAMICSKIT_WORKBENCH_OPEN_BROWSER` | `true` | Open a browser tab on start |
+| `DYNAMICSKIT_WORKBENCH_VAR_DIR` | `var/` in the repository | Root for logs, results, caches, saved sessions and uploads |
+
+Each part of `var/` can be moved on its own with `DYNAMICSKIT_WORKBENCH_LOG_DIR`, `_RESULT_DIR`,
+`_SESSION_DIR`, `_UPLOAD_DIR`, `_GRID_CACHE_DIR`, `_SWEEP_CACHE_DIR` and `_SKELETON_CACHE_DIR`.
+Results are cached by content, so repeating a run with the same settings loads the stored result.
+
+GPU acceleration for eligible sweeps comes from DynamicsKit. Load `CUDA.jl` or `AMDGPU.jl` in the
+Julia session before launching and the device is offered as a compute backend; see the
+[DynamicsKit GPU notes](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/julia-package.md#optional-gpu-acceleration).
+
+### Security
+
+The workbench is a single-user desktop tool. Imported models are ordinary Julia code and run with
+your user's permissions, and the session endpoints read and write files on the server's disk. Keep
+the default `127.0.0.1` binding and do not expose the port on a shared network.
 
 ## Documentation
 
-Full documentation lives in [`docs/`](docs/README.md):
+- [Using the workbench](docs/workflow.md): a run from start to finish, the refinement loop,
+  sessions, exports and model import.
+- [Analyses](docs/analyses.md): what each analysis computes, its main inputs and how it is drawn.
+- [Architecture](docs/architecture.md): the client and server, caching, sessions and the boundary
+  with DynamicsKit.
+- [Development](docs/development.md): tests, the front-end workflow and working against a local
+  DynamicsKit checkout.
 
-- [Analyses](docs/analyses.md) — every analysis, its inputs, and how it renders.
-- [Using the workbench](docs/workflow.md) — systems, presets, the atlas refinement loop, sessions,
-  exports, custom-system import.
-- [Architecture](docs/architecture.md) — client/server split, the DynamicsKit boundary, caching,
-  sessions, payload shaping.
-- [Development](docs/development.md) — testing, the frontend workflow, local DynamicsKit
-  co-development, releasing.
+The methods themselves (continuation settings, classification rules, certificates) are documented
+with [DynamicsKit](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs).
 
-## Develop
-
-The server serves the **built** frontend from `src/assets`; the source of truth is the React app in
-`ui/`. After editing `ui/` code, rebuild or the served app keeps running stale code.
+## Development
 
 ```sh
-# Backend (Julia) — against the committed DynamicsKit pin
-./test-pinned.sh                    # full suite
-./test-pinned.sh workbench          # a focused target
-
-# Frontend (React + Vite + TypeScript, in ui/)
+./test-pinned.sh              # Julia test suite against the committed dependency versions
 npm --prefix ui install
-npm run verify:ui      # typecheck + vitest + build — the gate
-npm run build:ui       # rebuild src/assets from ui/
-npm run dev:ui         # dev server on :5173 (proxies /api)
+npm run verify:ui             # front-end type check, unit tests and build
+npm run dev:ui                # live-reload front end on :5173, proxying /api to the server
 ```
 
-For local `DynamicsKit` co-development (the ignored overlay environment), testing targets, and
-releasing, see [docs/development.md](docs/development.md).
+The server serves the built front end from `src/assets`. After changing anything in `ui/`, run
+`npm run build:ui` so the served app picks it up. [docs/development.md](docs/development.md) has the
+details.
 
-## Layout
+## Citing
 
-```
-src/
-├── DynamicsKitWorkbench.jl   # module entry: deps, includes, exports launch_workbench
-├── server/                   # the Julia backend, decomposed into focused files (schema, catalog,
-│                             #   runtime, cache, payload, runner, serialization, routes, …),
-│                             #   included in definition order
-└── assets/                   # GENERATED: the built ui/ app (index.html + hashed bundles)
-docs/                         # feature, workflow, architecture, and development documentation
-ui/                           # frontend source (React + Vite + TypeScript; see ui/README.md)
-```
+If the workbench helps your research, please cite it with the metadata in
+[CITATION.cff](CITATION.cff) and cite [DynamicsKit.jl](https://github.com/victor-ci/DynamicsKit.jl),
+which computes the results.
 
-## Related repositories
+## License
 
-- [`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl) — the analysis library this
-  workbench depends on (the only first-party dependency).
-
-Requires Julia 1.11+ and Node 20+.
+[MIT](LICENSE) © Victor Iheanacho.

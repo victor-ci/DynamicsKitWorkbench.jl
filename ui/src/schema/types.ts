@@ -1,6 +1,5 @@
 /** Analysis option schema served in `optionSchema` by GET /api/analyses
- * (src/server/schema.jl). Ported from the legacy frontend's
- * analysis-option-types.ts. */
+ * (src/server/schema.jl). */
 
 export type SystemKind = 'continuous' | 'discrete'
 

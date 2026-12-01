@@ -1,137 +1,189 @@
 # Analyses
 
-Every analysis is selected from the **Analysis** dropdown and configured in the left
-**Configure** panel. Only the analyses a system supports are offered — continuous-only methods
-(phase portrait, power spectrum, collocation) do not appear for discrete maps, and switching to a
-system that does not support the current analysis falls back to a supported one.
+Each analysis is chosen from the **Analysis** menu and set up in the **Configure** panel. The menu
+lists only what the current system supports: methods that need a continuous flow (phase portrait,
+power spectrum, collocation) are hidden for discrete maps, and switching to a system that lacks the
+current analysis falls back to one it has.
 
-The analyses below are grouped by what they produce. Each names its **plot kind** (how results
-render), whether it is **ODE-only**, and its key inputs.
+Some analyses start from a finished run. They are set up from a button in the plot toolbar of the
+source session and keep a link back to it; [Using the workbench](workflow.md#follow-up-analyses)
+lists those buttons.
 
----
+The numerical methods behind every entry are documented in DynamicsKit's
+[analysis guide](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/analysis-methods.md).
 
-## Branch structure (continuation-based)
+## Branch structure
 
-These recover the periodic-orbit branch structure — stable *and* unstable — rather than only the
-attractor a trajectory settles onto.
-
-### Continuation
-*Plot: branch overlay.* Continues periodic-orbit branches from periodic-skeleton seeds using
-pseudo-arclength continuation, without recomputing a brute-force diagram. Each requested period is
-seeded independently, so stable and unstable branches of several periods can be traced together.
-Fold/period-doubling/branch points detected along the way are marked. On maps and Poincaré return
-maps, **map-native period-doubling and fold points** are also located directly from the return-map
-multipliers and overlaid — these are flips the standard equilibrium-convention detector misses on a
-return map. Toggle their computation with *Map-native PD/fold points*, and their visibility with the
-View tab's *Bifurcation points* layer.
-
-Key inputs: bifurcation parameter and interval, periods, skeleton-search parameter values,
-continuation step sizes, Newton tolerances.
+These analyses recover periodic-orbit branches, stable and unstable, so a diagram shows the orbits
+that exist as well as the attractor a trajectory happens to reach.
 
 ### Branch atlas
-*Plot: branch overlay. Default analysis. Supports the refinement loop.* Automates the whole
-reconnaissance → seeding → continuation → coverage workflow: a coarse brute-force sweep discovers
-likely periodic windows, local periodic seeds are recovered inside them, distinct branches are
-continued, and unresolved gaps are refined adaptively. Produces a branch overlay plus atlas
-metadata (windows, gaps, seed points) that can be toggled as plot layers and drives the
-[atlas refinement loop](workflow.md#the-atlas-refinement-loop).
 
-Key inputs: parameter interval, target periods (or a max period), reconnaissance resolution, and
-window/recovery tuning.
+The default analysis and the only one with the interactive
+[refinement loop](workflow.md#refining-an-atlas). A coarse brute-force sweep finds likely periodic
+windows, periodic seeds are recovered inside them, each distinct branch is continued, and gaps that
+stay unresolved are refined adaptively. Windows, gaps and seed points can be shown as plot layers.
+
+Main inputs: parameter interval, target periods or a maximum period, reconnaissance resolution,
+window and recovery settings.
+
+### Continuation
+
+Continues periodic-orbit branches by pseudo-arclength continuation from seeds found at a fixed
+parameter value. Each requested period is seeded separately, so stable and unstable branches of
+several periods appear together. Fold, period-doubling and branch points are marked. On maps and
+Poincaré return maps the workbench also locates period-doubling and fold points directly from the
+return-map multipliers and reports their normal-form coefficients in the marker tooltip and the
+Branches tab. If one period fails to converge, the branches that did converge are still shown and
+the failure is listed.
+
+Main inputs: bifurcation parameter and interval, periods, seed-search parameter value, step sizes,
+Newton tolerances.
 
 ### Collocation orbits
-*Plot: scatter. ODE-only.* Continues the full time-parameterized periodic orbit **and** its period
-as an orthogonal-collocation boundary-value problem — an alternative to the default return-map
-shooting. Plots peak-to-peak orbit amplitude against the continuation parameter, split into stable
-and unstable segments by a return-map monodromy stability criterion. A seed orbit is obtained by
-settling from the initial condition onto the attractor, so the *Period* control selects how many
-section returns define the orbit at the seed point (one branch at a time).
 
-Key inputs: bifurcation parameter and interval, period, mesh intervals and polynomial degree, settle
-time, amplitude state index.
+Continuous systems only. Continues the whole periodic orbit and its period as an
+orthogonal-collocation boundary-value problem, as an alternative to return-map shooting. The plot
+shows peak-to-peak amplitude against the parameter, split into stable and unstable parts by the
+return-map multipliers. The seed orbit is found by integrating from the initial condition until
+the transient has decayed.
 
-### Codim-2 curves
-*Plot: heatmap with overlaid curves.* Traces a codimension-2 bifurcation locus across a
-two-parameter plane and overlays it on a periodicity heatmap base. Two engines:
+Main inputs: parameter interval, number of section returns per orbit, mesh intervals, polynomial
+degree, settling time, amplitude state.
 
-- **Slice tracking** stitches a family of independent one-dimensional continuation slices.
-- **Defining system** locates one point of the locus, then continues the bifurcation condition
-  itself in the secondary parameter (period-doubling, fold, or Neimark–Sacker), giving a smoother,
-  Newton-accurate curve.
+### Codimension-two curves
 
-Key inputs: the two parameter axes and their bounds, target period(s), bifurcation kind, and engine.
+Traces a period-doubling, fold or Neimark–Sacker locus across a parameter plane and draws it over a
+periodicity map. Two engines are available. Slice tracking joins independent one-parameter
+continuations. The defining-system engine continues the bifurcation condition itself, which gives a
+smooth curve and also locates organising points on it (cusp, generalized flip, fold–flip, 1:1 and
+1:2 resonances, Bautin).
 
----
+Main inputs: the two parameters and their bounds, target period, bifurcation type, engine.
+
+### Homoclinic locus
+
+Continuous systems; set up from a collocation run. Takes the orbit with the longest return time from
+the source run and continues the saddle-loop connection in a second parameter. A cycle-to-cycle
+connection between two collocation orbits can be set up the same way.
+
+### Periodic skeleton
+
+Finds the periodic orbits present at one parameter value by Newton iteration from a grid of initial
+conditions. Continuation and the atlas start from these seeds.
+
+Main inputs: parameter value, target periods, search-grid bounds.
 
 ## One-parameter sweeps
 
 ### Bifurcation diagram
-*Plot: scatter.* Sweeps one bifurcation parameter and records the observed attractor points at each
-sample — the classic brute-force diagram. Dense point clouds render under viewport level-of-detail.
 
-Key inputs: parameter interval, number of samples, iterations, and transient.
+The classic brute-force diagram: sweeps one parameter and records the attractor points at each
+sample. Large point clouds are thinned to what the current zoom level can show.
+
+Main inputs: interval, number of samples, iterations, transient.
 
 ### Lyapunov diagram
-*Plot: scatter.* Sweeps one bifurcation parameter and estimates the largest Lyapunov exponent at
-each sample, separating positive (chaotic) from non-positive samples.
 
-Key inputs: parameter interval, samples, iterations, transient, perturbation, neutral tolerance.
+Sweeps one parameter and estimates the largest Lyapunov exponent at each sample. The estimator is
+recorded with the result (tangent map, variational, or a two-trajectory screen).
 
-### Periodic skeleton
-*Plot: scatter.* Finds the periodic orbits present at a single fixed parameter value by Newton
-iteration from a grid of initial conditions — the seed set the continuation and atlas methods build
-on.
+Main inputs: interval, samples, iterations, transient, perturbation size.
 
-Key inputs: the fixed parameter value, target periods, and the search grid bounds.
+### Lyapunov spectrum
 
----
+Estimates the full Lyapunov spectrum at one parameter point (Benettin QR method) and plots how each
+exponent converges in finite time.
+
+Main inputs: parameter point, number of exponents, reorthonormalization steps, transient.
 
 ## Two-parameter maps
 
 ### Bifurcation map
-*Plot: heatmap.* Sweeps two parameters simultaneously and records the detected periodicity at each
-cell of the parameter plane — periodic tongues against the chaotic sea. Supports forwarding a fixed
-row/column to a one-dimensional [slice](workflow.md#cross-analysis-actions).
 
-Key inputs: the two parameter axes and bounds, grid resolution, maximum classified period.
+Sweeps two parameters and colours each cell by its detected period, showing periodic tongues inside
+chaotic regions. The map can be sampled on a uniform grid or adaptively, refining cells along regime
+boundaries within a fixed budget. A row or column can be sent to a one-parameter
+[slice](workflow.md#follow-up-analyses), and the margin to the nearest regime boundary can be shown
+in the same session.
+
+Main inputs: the two parameters and bounds, grid resolution or adaptive budget, maximum period.
 
 ### Lyapunov field
-*Plot: heatmap.* Estimates the largest Lyapunov exponent directly at each cell of a two-parameter
-plane, without first running period classification. The diverging color scale and optional
-zero-exponent contour read the chaotic boundary directly.
 
-Key inputs: the two parameter axes and bounds, grid resolution.
+Estimates the largest Lyapunov exponent at every cell of a parameter plane without classifying
+periods first. A diverging colour scale and an optional zero contour mark the chaotic boundary.
+
+Main inputs: the two parameters and bounds, grid resolution, estimator.
 
 ### Basins of attraction
-*Plot: heatmap.* Builds an initial-condition grid at a fixed parameter value and colors each point
-by the detected periodicity of the attractor it converges to — a multistability census.
 
-Key inputs: the fixed parameter value, the initial-condition grid bounds and resolution, maximum
-classified period.
+Fixes the parameters, integrates from a grid of initial conditions and colours each point by the
+period of the attractor it reaches. Coexisting attractors show up as separate colours.
 
----
+Main inputs: parameter point, initial-condition grid, maximum period.
 
-## Fixed-point diagnostics
+## Single-point diagnostics
 
 ### Phase portrait
-*Plot: phase portrait. ODE-only.* Integrates a fixed-parameter continuous system and plots the
-trajectory tail (2-D or 3-D) with its Poincaré-section crossings. Detected orbit crossings can be
-staged as continuation seeds via [promote-to-atlas / stage orbits](workflow.md#cross-analysis-actions).
 
-Key inputs: integration interval, tail fraction, number of section crossings.
+Continuous systems only. Integrates at one parameter point and plots the trajectory tail in two or
+three dimensions with its Poincaré-section crossings. Crossings can be used as seeds for a
+skeleton search.
+
+Main inputs: integration time, tail fraction, number of crossings.
 
 ### Power spectrum
-*Plot: paired time-tail + FFT. ODE-only.* Integrates a continuous system at one or more parameter
-values and plots the retained time tail beside its one-sided FFT power spectrum, side by side.
 
-Key inputs: parameter value(s), integration interval, sample step, tail fraction, window, state
-index.
+Continuous systems only. Integrates at one or more parameter values and shows the time tail next to
+its one-sided FFT power spectrum.
 
-### Lyapunov spectrum
-*Plot: scatter (convergence curves).* Estimates the full Lyapunov spectrum (Benettin/QR,
-tangent-space) at the fixed analysis-parameter point and shows each exponent's finite-time
-convergence toward its reported value, with a zero reference line. For a chaotic point the ordered
-exponents read directly (e.g. `+, 0, −` for a chaotic flow).
+Main inputs: parameter values, integration time, sample step, tail fraction, window, state.
 
-Key inputs: the fixed operating point, number of exponents (0 = full spectrum), reorthonormalization
-steps and transient, and (for flows) the renormalization interval.
+### Filippov grazing
+
+For imported continuous systems that declare a switching guard. Finds points where the flow touches
+the guard tangentially and can trace a two-parameter grazing locus. Degenerate tangencies are
+reported as such.
+
+## Robustness and design
+
+### Robust-chaos certificate
+
+Set up from a finished one-parameter run over the visible interval. Combines Lyapunov sampling, an
+atlas search for periodic windows and a basin check, and returns one of three verdicts: certified
+(all three checks pass), fragile (the atlas found a stable periodic window, or the Lyapunov or basin
+check failed its threshold) or inconclusive (coverage was insufficient). The verdict is numerical and
+holds only for the sampled interval, atlas period limit, basin grid and Lyapunov settings used. The stored Lyapunov, atlas and
+basin evidence can be opened from the certificate without recomputing.
+
+### Robust-chaos regions
+
+Set up from a finished bifurcation map. Certifies connected regions of the parameter plane by
+combining an adaptive map, a Lyapunov field, atlas slices, basin checks and boundary margins.
+
+### Basin reachability
+
+Set up from a continuation or atlas run. At each parameter value it seeds a grid of initial
+conditions and reports which fraction converges to each branch, with a census of the remaining seeds
+(unmatched, aperiodic, diverged, unresolved or outside the coverage).
+
+### Tolerance regime map
+
+Set up from a finished bifurcation map. Applies independent tolerances to the two plane parameters
+and propagates them through the classified map by Monte Carlo sampling. Shows the probability of
+staying in the nominal regime, the most likely regime, the entropy and the probability mass that
+falls outside the map. This is an estimate from the sampled map; the model is not re-run.
+
+### Measured modes and hardware acceptance
+
+A bifurcation map can be compared with mode labels measured on a circuit: upload a CSV of
+parameter values and observed periods, choose the cross-section, and the workbench reports where the
+measurement agrees with the map and where the transitions fall. From a robust-chaos regions session the
+same upload checks a measured route against the certified regions and the map margins.
+
+### Chaos source design
+
+Searches one design parameter for values that meet a robust-chaos specification with a target
+signal amplitude and spectral flatness. It runs a coarse grid, certifies each candidate and refines
+around the best ones.

@@ -1,9 +1,7 @@
 # DynamicsKit boundary
 #
-# The workbench server was originally a file `include`d into the analysis library, so it called the
-# library's historical underscore-private helpers directly. As a separate package it depends only on
-# the public DynamicsKit API; this file is the single point of coupling — it binds each legacy
-# underscore name the server still uses to the public symbol that now provides it. If DynamicsKit
+# The server depends only on the public DynamicsKit API. This file is the single point of coupling:
+# it binds each underscore name the server uses to the public symbol that provides it. If DynamicsKit
 # renames a public symbol, only this file changes.
 
 # Parameter mapping
@@ -72,8 +70,8 @@ const _branch_family_assignments = branch_family_assignments
 const _branch_basin_assignments = branch_basin_assignments
 
 # 2D-map effective settings: the library exposes a single `map_effective_settings` accessor; the
-# server's historical per-field helpers are thin projections over it (arities preserved so the
-# explicit-grid / explicit-transient call sites stay behaviour-identical).
+# server's per-field helpers are thin projections over it (the two-argument forms take an explicit
+# `full_transient`).
 _map_seed_mode(cfg) = map_effective_settings(cfg).seed_mode
 _map_seed_mode(cfg, full_transient) = map_effective_settings(cfg; full_transient=full_transient).seed_mode
 _map_lyapunov_enabled(cfg) = map_effective_settings(cfg).lyapunov_enabled

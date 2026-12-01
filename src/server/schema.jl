@@ -63,9 +63,8 @@ carry an explicit vendor pick from a *different*, GPU-eligible analysis on the s
 field is seeded once per system, not reset on every analysis switch — see `systemDefaults()` in
 ui/src/store/config.ts); left unnormalized, that leftover value would otherwise reach an ineligible
 analysis's merged run config and result-cache key unchanged, fragmenting the cache and reaching
-`_workbench_compute_backend` for an analysis that never offers the field. Applied once where
-`run_config` is merged/hashed, this replaces the analysis-specific "force cpu" workaround
-`_run_codim2_analysis` used to need for exactly this leftover-value case.
+`_workbench_compute_backend` for an analysis that never offers the field. It runs once, where
+`run_config` is merged/hashed.
 """
 function _workbench_normalize_compute_backend(analysis_type::AbstractString, system_kind::AbstractString,
                                               run_config::AbstractDict{<:AbstractString, <:Any})

@@ -1,6 +1,3 @@
-# Relocated from the analysis library's `test_basins_map_refine.jl`: the workbench analysis runner
-# (`_run_bifurcation_map_analysis`) is exercised here, against the workbench package, rather than in
-# the library suite where it no longer belongs.
 @testset "Workbench analysis runner" begin
     @testset "Atlas recon calibration mode parser normalizes inputs" begin
         @test DynamicsKitWorkbench._atlas_recon_calibration_from_run_config(Dict{String, Any}()) == :fixed

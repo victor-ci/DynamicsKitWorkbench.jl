@@ -1,0 +1,21 @@
+# Changelog
+
+Notable changes to DynamicsKitWorkbench.jl. Versions follow [Semantic Versioning](https://semver.org).
+The release workflow publishes each section below as the notes of the matching GitHub Release.
+
+## [0.1.0] - 2026-12-02
+
+First public release, built on DynamicsKit 0.5.
+
+- Twenty DynamicsKit analyses in a browser interface, covering branch atlases, continuation,
+  codimension-two curves, bifurcation and Lyapunov diagrams, two-parameter maps, basins of
+  attraction, phase portraits and robust-chaos certificates. [docs/analyses.md](https://github.com/victor-ci/DynamicsKitWorkbench.jl/blob/main/docs/analyses.md)
+  lists them all.
+- Thirteen built-in systems with presets, and import of user models from a Julia file or the
+  switching-circuit template.
+- Atlas refinement: preview a recomputation over a selected region, then apply or discard it, with a
+  per-session history of applied steps. Follow-up analyses can be started from the current result.
+- Saved sessions, content-keyed result caching, and PNG, SVG and CSV export from the full result.
+- Configuration through `DYNAMICSKIT_WORKBENCH_*` environment variables. Variables under the
+  project's former name (`BIFURCATION_EXPLORER_*`, `BIFURCATIONEXPLORER_WORKBENCH_*`) are still read
+  when the new ones are unset.

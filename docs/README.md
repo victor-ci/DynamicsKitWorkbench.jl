@@ -1,36 +1,25 @@
 # DynamicsKitWorkbench documentation
 
-A browser workbench for interactive bifurcation analysis, built on
-[`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl). A Julia HTTP server pairs with a
-React single-page app to run DynamicsKit's analyses interactively and drive the
-**atlas → select → preview → apply** refinement loop.
+Installation and launch are covered in the [project README](../README.md). These pages describe
+what the workbench does and how it is built.
 
-Start with the [project README](../README.md) to install and launch; these pages document what the
-workbench does and how it works.
+- [Using the workbench](workflow.md): a first run, presets, refining an atlas, follow-up analyses,
+  the Inspect panel, sessions, export, importing your own model and settings.
+- [Analyses](analyses.md): every analysis, grouped by what it produces, with its main inputs.
+- [Architecture](architecture.md): client and server, the DynamicsKit boundary, the life of a run,
+  caching, sessions, plot payloads, imported models and threading.
+- [Development](development.md): repository layout, tests, front-end workflow, updating DynamicsKit
+  and working against a local checkout.
 
-## Contents
+## Terms used in these pages
 
-- **[Analyses](analyses.md)** — the analysis catalog: what each method computes, its inputs, and how
-  it renders. Covers the continuation/branch-structure methods, one- and two-parameter sweeps, and
-  the fixed-point diagnostics.
-- **[Using the workbench](workflow.md)** — a run start to finish: choosing a system, analysis, and
-  preset; the Configure panel; the atlas refinement loop; cross-analysis actions; the Inspect tabs;
-  sessions; exports; and importing custom systems.
-- **[Architecture](architecture.md)** — how it fits together: the client/server split, the analysis
-  flow, the DynamicsKit boundary, result caching, sessions and snapshots, payload shaping, imported
-  systems, and threading.
-- **[Development](development.md)** — testing, the frontend workflow, local DynamicsKit
-  co-development, releasing, and conventions.
-
-## Concepts at a glance
-
-- **System** — the dynamical model under study: a discrete map or a continuous ODE with a Poincaré
-  section. Eleven are built in, and custom systems can be imported.
-- **Analysis** — a computation over a system (a sweep, a map, a continuation, a diagnostic). A
-  system offers only the analyses it supports.
-- **Preset** — a curated starting configuration for a given (system, analysis) pair, tuned to that
-  system's studied regime.
-- **Session** — one run's result plus its history and view state; sessions can be saved and
+- **System**: the model under study, either a discrete map or an ODE observed through a Poincaré
+  section. Thirteen are built in and more can be imported.
+- **Analysis**: one computation on a system, such as a sweep, a two-parameter map, a continuation or
+  a single-point diagnostic.
+- **Preset**: a saved configuration of one analysis for one system, chosen to show that system's
+  typical behaviour.
+- **Session**: the result of one run with its history and view settings. Sessions can be saved and
   reopened.
-- **Branch structure** — the periodic-orbit branches (stable and unstable) that continuation and the
-  atlas recover, as opposed to only the attractor a brute-force trajectory settles onto.
+- **Branch**: a curve of periodic orbits followed through parameter space, stable or unstable.
+  Continuation and the atlas produce branches; a brute-force diagram shows only attractors.

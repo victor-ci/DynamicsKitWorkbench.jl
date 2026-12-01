@@ -1,8 +1,8 @@
 /**
  * CertificateSurface — renders a RobustChaosCertificatePayload as a structured
- * evidence audit. Layout follows design homes: the toolbar carries only the
- * title/subtitle (handled by WorkbenchPage); counts/score/timing belong in the
- * status strip (also WorkbenchPage); this surface shows the body content.
+ * evidence audit. The toolbar carries only the title/subtitle (handled by
+ * WorkbenchPage); counts/score/timing belong in the status strip (also
+ * WorkbenchPage); this surface shows the body content.
  *
  * Drill-down callbacks are injected from WorkbenchPage so this component
  * remains presentational.
