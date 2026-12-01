@@ -1,11 +1,11 @@
 with_temp_workbench_dirs() do _paths
 @testset "Workbench preview and preset flows" begin
     @testset "Preview refinement: one branch's failure does not abort the others" begin
-        # Regression for the bug where Threads.@spawn(...) + fetch in
-        # _create_preview_snapshot rethrew the first task's exception and
-        # discarded every other branch's result. _safe_branch_preview_result
-        # wraps the per-branch work so one period failing converts to a
-        # logged failure summary while the rest of the preview proceeds.
+        # A bare Threads.@spawn(...) + fetch in _create_preview_snapshot would
+        # rethrow the first task's exception and discard every other branch's
+        # result. _safe_branch_preview_result wraps the per-branch work so one
+        # period failing converts to a logged failure summary while the rest
+        # of the preview proceeds.
 
         synthetic_branch = BranchResult(
             DynamicsKitWorkbench.CombinedBranchResult(
@@ -229,10 +229,9 @@ with_temp_workbench_dirs() do _paths
         @test haskey(atlas_payload_out["plot"]["atlas"], "gaps")
         @test haskey(atlas_payload_out["plot"]["atlas"], "seedPoints")
         @test haskey(atlas_payload_out["plot"]["atlas"], "coverageSummary")
-        # `diagnostics` is no longer in the default payload — large per-window
-        # debug info that the frontend never consumes. The atlas result on
-        # the session retains it; the field is just omitted from the wire
-        # payload to keep /api/runs/:id responses small.
+        # `diagnostics` (large per-window debug info the frontend never
+        # consumes) stays on the session's atlas result and is omitted from
+        # the wire payload to keep /api/runs/:id responses small.
         @test !haskey(atlas_payload_out["plot"]["atlas"], "diagnostics")
         @test !isempty(atlas_session.data["atlas_result"].diagnostics)   # still on the result object
         @test atlas_payload_out["diagnostics"]["branchSwitchingRequested"] == false

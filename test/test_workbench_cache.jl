@@ -2061,8 +2061,8 @@ with_temp_workbench_dirs() do _paths
         )
         @test_throws Exception DynamicsKitWorkbench._run_workbench_analysis(deepcopy(lyapunov_field_cuda_payload))
 
-        # DynamicsKit 0.4.0 added GPU-eligible variational Lyapunov support for ContinuousODE
-        # systems, so `computeBackend` now legitimately applies to continuous `lyapunov_field`
+        # DynamicsKit (0.4.0 and later) supports GPU-eligible variational Lyapunov for ContinuousODE
+        # systems, so `computeBackend` applies to continuous `lyapunov_field`
         # too (see `_workbench_compute_backend_applies("lyapunov_field", "continuous")`). An
         # explicit, unavailable GPU vendor must therefore fail the run just like the map/basins
         # cases above, never silently fall back to CPU.
@@ -2135,7 +2135,7 @@ with_temp_workbench_dirs() do _paths
         @test DynamicsKitWorkbench._workbench_result_key(codim2_key_args("auto")...) ==
               DynamicsKitWorkbench._workbench_result_key(codim2_key_args("cpu")...)
 
-        # For ContinuousODE lyapunov_field: computeBackend is now eligible so a CUDA run produces
+        # For ContinuousODE lyapunov_field: computeBackend is eligible so a CUDA run produces
         # a different cache key from a CPU run — intentional, they produce different outputs.
         continuous_lyapunov_key_args(backend) = (
             "lyapunov_field", "vilnius", Dict{String, Any}(), Dict{String, Any}(), [1.0, 1.0],
@@ -2235,9 +2235,8 @@ with_temp_workbench_dirs() do _paths
     end
 
     @testset "Workbench solver selection covers stiff systems by default" begin
-        # Regression for a real failure: Colpitts dynamic-β (no ε parameter)
-        # was getting plain Tsit5 from the previous "auto" heuristic, which
-        # ground against maxiters on stiff regions. AutoTsit5(Rosenbrock23())
+        # Colpitts dynamic-β (no ε parameter) is stiff under exponential
+        # conduction, and plain Tsit5 grinds against maxiters there. AutoTsit5(Rosenbrock23())
         # is the SciML-recommended unknown-stiffness default and handles both
         # the Vilnius (ε singular perturbation) and Colpitts (exponential BJT)
         # cases without per-system tuning.
@@ -2247,12 +2246,9 @@ with_temp_workbench_dirs() do _paths
             colpitts_simple_oscillator(),
             colpitts_dynamic_beta_oscillator()
         ]
-        # The bug was: "auto" silently returned plain Tsit5 for any continuous
-        # system without an `ε ≤ 0.1` parameter (so Colpitts, which is stiff
-        # under exponential conduction, got the non-stiff solver). The fix is
-        # that "auto" now returns the AutoSwitch composite algorithm
-        # universally. Behavioural check: the resolved solver must NOT be a
-        # bare Tsit5 — that would mean we're back to the broken default.
+        # "auto" returns the AutoSwitch composite algorithm for every continuous
+        # system, including those without an `ε ≤ 0.1` parameter. Behavioural
+        # check: the resolved solver must NOT be a bare Tsit5.
         for sys in ode_systems
             auto = DynamicsKitWorkbench._workbench_solver(sys, "auto", Float64[])
             @test !(auto isa DynamicsKitWorkbench.Tsit5)
@@ -2293,7 +2289,7 @@ with_temp_workbench_dirs() do _paths
         # raise a clear, specific error from DynamicsKit — never a silent CPU fallback. This
         # exercises DynamicsKit's own `gpu_backend`/kernel error path directly (constructed here via
         # the public `gpu_backend`, not the workbench's request-facing `_workbench_compute_backend`
-        # above, which now rejects this vendor before DynamicsKit ever sees it).
+        # above, which rejects this vendor before DynamicsKit ever sees it).
         henon = henon_map()
         map_cfg = BifurcationMapConfig(
             a_min=0.0, a_max=0.0, a_steps=0,

@@ -1,6 +1,6 @@
-/** Viewport level-of-detail for dense brute-force clouds. Legacy/session
- * payloads can still be sampled locally; current sessions fetch an already
- * bounded viewport sample from the server. Both use the same detail target:
+/** Viewport level-of-detail for dense brute-force clouds. Full-cloud payloads
+ * are sampled locally; lazy-cloud sessions fetch an already bounded viewport
+ * sample from the server. Both use the same detail target:
  * coverage (one representative per occupied grid cell, so no populated region
  * can vanish or alias away) then density fill (stride over the remaining
  * in-window points up to the budget). Zooming resamples, so detail grows
@@ -153,8 +153,8 @@ export function cloudViewportSample(
     x.push(xFull[i])
     y.push(yFull[i])
     if (colorByPeriod && periodFull) {
-      // Period colors match the branch palette (the legacy cloud used the
-      // heatmap palette, which disagreed with the branch colors).
+      // Period colors use the branch palette so the cloud agrees with the
+      // branch colors.
       color.push(Number(periodFull[i]) >= 1 ? periodColor(periodFull[i]) : CLOUD_GREY)
       periods.push(periodFull[i])
     }
@@ -209,7 +209,7 @@ export function extractCloudSource(
   if (spec.kind === 'scatter' && session.analysisType === 'brute_force') {
     const scatter = spec as ScatterPlotSpec
     const remote = !!scatter.lazyCloud
-    // Legacy full-payload property overrides rebuild through the normal path.
+    // Full-payload property overrides rebuild through the normal path.
     if (!remote && (controls.xProperty || controls.yProperty)) return null
     const series = scatter.series ?? []
     if (series.length !== 1) return null

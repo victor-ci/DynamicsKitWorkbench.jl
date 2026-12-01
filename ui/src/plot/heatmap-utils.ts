@@ -1,4 +1,4 @@
-// Heatmap helpers extracted from app.ts so the no-spread guarantee can be tested
+// Heatmap helpers, kept separate so the no-spread guarantee can be tested
 // independently. Bifurcation maps can hit grids well into the hundreds-of-thousands
 // of cells (e.g. 411 × 411 = 168,921), which overflows the JS call stack when fed
 // to Math.max(1, ...flat) because most engines cap argument lists around 65k.
@@ -145,7 +145,7 @@ export function resolveHeatmapView(
   };
 }
 
-// New for the rewrite: the default Lyapunov color range clamps to a high
+// The default Lyapunov color range clamps to a high
 // quantile of |λ| instead of the full ±|λ|max, so a few strongly negative
 // outlier cells can't wash the interesting near-zero structure out of the
 // diverging colorscale.

@@ -6,9 +6,9 @@ import {
 } from '../plot/branch-visibility-utils'
 
 /** Per-branch plot visibility: hide/show, isolation (a branch plus its
- * refinement descendants via parentBranchId, the legacy branchFamilyIds
- * semantics), period filtering, and hover highlighting. State survives
- * re-renders of one session and resets when a new session arrives. */
+ * refinement descendants via parentBranchId), period filtering, and hover
+ * highlighting. State survives re-renders of one session and resets when a
+ * new session arrives. */
 
 export interface BranchViewState {
   sessionId: string | null

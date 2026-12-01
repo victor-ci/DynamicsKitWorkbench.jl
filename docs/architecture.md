@@ -1,83 +1,85 @@
 # Architecture
 
-The workbench is an **application** layered on the [`DynamicsKit.jl`](https://github.com/victor-ci/DynamicsKit.jl)
-library. DynamicsKit provides all the analysis science; the workbench adds a client–server
-interface, session orchestration, result caching, and payload shaping. The dependency is one-way:
-the workbench depends on DynamicsKit, never the reverse.
+The workbench is an application built on the
+[DynamicsKit.jl](https://github.com/victor-ci/DynamicsKit.jl) library. DynamicsKit does the
+numerical work; the workbench supplies the browser interface, the HTTP API, sessions, caching and
+the shaping of results into plots. The dependency runs one way: DynamicsKit knows nothing about the
+workbench.
 
 ## Client and server
 
-- **Server** — a Julia HTTP server (`launch_workbench`) that serves the built single-page app and an
-  `/api` contract: catalog (systems, analyses, option schema), run, session, and import endpoints.
-- **Client** — a React + TypeScript single-page app (source in `ui/`). It is compiled to static
-  assets that the server serves verbatim from `src/assets`; the app talks only to the existing
-  `/api` contract.
+The **server** is a Julia HTTP server started by `launch_workbench`. It serves the front end and a
+JSON API under `/api` for the catalog (systems, analyses and the option schema), runs, sessions,
+model import, caching and export. Its code lives in `src/server/`, split by concern (schema, catalog,
+runtime, cache, payload, runner, serialization, routes and a few smaller files) and included in a
+fixed order from `src/DynamicsKitWorkbench.jl`.
 
-The backend lives under `src/server/`, decomposed into focused files (schema, catalog, runtime,
-cache, payload, runner, serialization, routes, …) that the module includes in order.
+The **client** is a React and TypeScript single-page app in `ui/`. Vite compiles it to static files
+in `src/assets`, which the server returns as they are. The Configure panel is generated from the
+server's option schema, so a new analysis option needs no front-end form code.
 
 ## The DynamicsKit boundary
 
-The workbench calls DynamicsKit's **public API only**. A single boundary file binds the names the
-server uses to the public symbols that provide them, so if the library renames a symbol only that
-one file changes. Anything that is genuinely analysis logic — numerics, result types, serialization
-of library-owned types, plotting trace generation, system construction — belongs in DynamicsKit and
-is consumed through its public API; the workbench holds only application concerns (UI orchestration,
-payload shaping, sessions, caching, browser behavior).
+The workbench uses only DynamicsKit's public API. One file, `src/server/dynamicskit_api.jl`, binds
+the names the server uses to the library symbols that provide them, so a renamed library function is
+fixed in one place. Analysis logic, result types and their serialization, plot trace generation and
+system constructors belong in DynamicsKit, where they can also be used from scripts.
 
-## Analysis flow
+## What happens on a run
 
-A run request carries an analysis type, a system key, system options, and a run-config object. The
-server:
+A run request names an analysis, a system, the system options and a run configuration. The server:
 
-1. Resolves the system and merges the per-system **analysis defaults** with the request's overrides
-   into an effective run config, then resolves the base parameter vector.
-2. Computes a **result-cache key** and, unless caching is disabled, returns a cached result when one
-   exists for that exact configuration.
-3. Otherwise dispatches to the per-analysis runner, which builds the appropriate DynamicsKit config
-   objects, runs the analysis, and returns the result plus diagnostics.
-4. Wraps the result in a **session**, shapes a plot **payload**, and (unless disabled) writes the
-   result to the cache.
+1. resolves the system and merges its default settings for that analysis with the request;
+2. computes a cache key and returns the stored result if one exists;
+3. otherwise builds the DynamicsKit configuration, runs the analysis and collects its diagnostics;
+4. wraps the result in a session, builds the plot payload and writes the result to the cache.
 
-## Result caching
+Runs report progress through a log that the client polls, and a run can be cancelled from the
+client. Only one run or refinement preview is active at a time.
 
-Results and intermediate grids are **content-addressed**: the cache key is derived from the analysis
-type, the system key and options, the resolved base parameters, the merged run config, and
-fingerprints of the implementation and the numerical runtime. A re-run with the same configuration
-reuses the stored file, so filenames are hashes rather than timestamps. Setting the run config's
-file-cache flag to false means *no cache read and no cache write* for that run. The periodic-skeleton
-search has its own separate cache, since many analyses share the same seeds.
+## Caching
 
-Runtime artifacts default under `var/`: timestamp-prefixed event logs, content-addressed results,
-and grid/sweep/skeleton caches. See the [README](../README.md#run-it) for the environment variables
-that relocate them.
+Results are stored under a key derived from the analysis type, the system and its options, the
+resolved parameters, the merged run configuration, a hash of the workbench source and the versions
+of the numerical dependencies. Repeating a run with the same inputs therefore loads the stored file,
+and changing the code or a dependency invalidates old entries automatically. Grid-based analyses
+also cache individual cells and sweep blocks, so an overlapping map reuses the cells it shares with
+an earlier one. Periodic-skeleton searches have a cache of their own because many analyses share
+the same seeds. Setting `fileCache` to false in a run configuration skips both reading and writing.
 
-## Sessions and snapshots
+Everything is written under `var/` by default (logs, results, caches, saved sessions and uploads);
+the [README](../README.md#configuration) lists the variables that move it.
 
-A **session** carries the analysis result, its history, the current and (for the atlas) preview
-snapshots, and any saved-file reference. Sessions serialize to disk so they can be reopened later —
-branch data is stored in a compact columnar form rather than raw solver internals. The atlas
-[refinement loop](workflow.md#the-atlas-refinement-loop) stages a preview snapshot and, on apply,
-folds it into the current snapshot and appends to history.
+## Sessions
 
-## Payload shaping
+A session holds the result, its snapshot history, the current view state and, for an atlas, the
+pending refinement preview. Saved sessions are JLD2 files in a plain columnar form, so they do not
+depend on the internal layout of solver objects. Derived sessions record the session they came from,
+and a certificate session keeps its supporting evidence (Lyapunov samples, atlas, basin
+classification) so those views open without recomputation.
 
-Analysis results are shaped into plot payloads keyed by **plot kind** — `overlay` (branch curves),
-`scatter`, `heatmap`, `phase_portrait`, and `spectrum` — which the client renders with a single
-figure builder. Branch traces ship in a **columnar** form (shared coordinate columns referenced by
-index) rather than row-expanded, and large traces are **decimated** while retaining endpoints,
-extrema, and special-point anchors, with the decimation reported so the client can honor it. Dense
-brute-force clouds render under viewport level-of-detail.
+## Plot payloads
 
-## Imported systems
+Each analysis declares a plot kind: branch overlay, scatter, heatmap, adaptive heatmap, phase
+portrait, spectrum, or one of the report surfaces used by certificates, reachability, Filippov
+grazing and chaos design. The server sends branch traces as shared coordinate columns referenced by
+index, which keeps large continuation results small. Long traces are thinned for display while
+keeping endpoints, extrema and special points, and the payload says when thinning happened. Dense
+brute-force clouds are sent at the detail the current view needs and fetched again when the user
+zooms, and adaptive maps draw a capped number of boundary segments that the View tab can raise.
+Exports use the full result, with SVG point clouds capped at 80,000 points.
 
-Uploaded system definitions load into fresh, isolated modules; their constructors are invoked in a
-way that avoids world-age errors from just-defined code. Imported systems are keyed by a stable
-identifier and surface in the catalog exactly like the built-ins, and the import source is persisted
-with any session that uses one so saved sessions reload correctly.
+## Imported models
 
-## Threading
+An uploaded Julia file is evaluated in a fresh module that has DynamicsKit, StaticArrays,
+DifferentialEquations and ForwardDiff loaded. Its constructor is called through `Base.invokelatest`,
+because the function was defined after the server started. The module is cached by file path,
+modification time and size. Imported systems get a stable identifier and appear in the catalog next
+to the built-ins. Every session that uses an imported system stores its import source, so the
+session can be reopened later.
 
-The launch wrappers default to a worker pool plus a reserved interactive thread, so the **Stop**
-button can abort a run even while the pool is saturated. Analyses that collect results concurrently
-guard their shared collectors so concurrent workers never corrupt them.
+## Threads
+
+The launch scripts start Julia with a pool of worker threads plus interactive threads (two by
+default). Analyses run on the workers, and the interactive threads stay free to answer the client,
+so **Stop** works during a long run. Results that several threads collect at once are guarded by locks.

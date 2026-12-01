@@ -23,7 +23,7 @@ Environment:
   DYNAMICS_KIT_LOCAL_PATH  Local DynamicsKit.jl checkout (default ../DynamicsKit.jl).
   DYNAMICS_KIT_WORKBENCH_LOCAL_ENV
                            Local overlay env dir (default .dev/dynamicskit-local).
-  BIFURCATION_EXPLORER_HOST / _PORT / _OPEN_BROWSER   Same as examples/workbench.jl.
+  DYNAMICSKIT_WORKBENCH_HOST / _PORT / _OPEN_BROWSER  Same as examples/workbench.jl.
 USAGE
 }
 
@@ -80,9 +80,13 @@ exec julia --threads "$threads" --project="$project_dir" -i -e '
     using Revise
     using DynamicsKitWorkbench
 
-    host = get(ENV, "BIFURCATION_EXPLORER_HOST", "127.0.0.1")
-    port = parse(Int, get(ENV, "BIFURCATION_EXPLORER_PORT", "9384"))
-    open_browser = lowercase(get(ENV, "BIFURCATION_EXPLORER_OPEN_BROWSER", "true")) in ("1", "true", "yes", "on")
+    function env(name, default)
+        value = get(ENV, "DYNAMICSKIT_WORKBENCH_" * name, "")
+        return isempty(value) ? get(ENV, "BIFURCATION_EXPLORER_" * name, default) : value
+    end
+    host = env("HOST", "127.0.0.1")
+    port = parse(Int, env("PORT", "9384"))
+    open_browser = lowercase(env("OPEN_BROWSER", "true")) in ("1", "true", "yes", "on")
 
     if Threads.nthreads(:interactive) == 0
         @warn "No interactive threads: the Stop/abort button will not interrupt an in-flight run. Relaunch with --threads auto,2."

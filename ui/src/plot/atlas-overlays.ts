@@ -1,7 +1,7 @@
-// Atlas decoration builders for the overlay plot (ported from app.ts
-// atlasOverlayShapes/atlasSeedTrace): window/gap interval rectangles pinned to
-// the full plot height, and the seed-point diamond markers. Pure — the
-// caller decides when they apply (bifurcation axes, i.e. x = param).
+// Atlas decoration builders for the overlay plot: window/gap interval
+// rectangles pinned to the full plot height, and the seed-point diamond
+// markers. Pure; the caller decides when they apply (bifurcation axes, i.e.
+// x = param).
 import type { AtlasOverlaySpec } from './types'
 import { decimateIndexedValues } from './decimation'
 

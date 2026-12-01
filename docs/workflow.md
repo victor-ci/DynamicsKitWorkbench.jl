@@ -1,88 +1,109 @@
 # Using the workbench
 
-The window has three regions: the **Configure** panel (left), the **plot** (center), and the
-**Inspect** panel (right), with a run/status header on top.
+The main page has three columns: the **Configure** panel on the left, the plot in the middle and the
+**Inspect** panel on the right. A header above them holds the system and analysis menus and the Run
+button; a status strip below the plot reports point counts, timing and the server connection. The
+navigation rail on the far left switches between the workbench, the system catalog, saved sessions
+and settings. `Ctrl/Cmd+K` opens a command palette.
 
-## A run in four steps
+## A first run
 
-1. **Pick a system** from the System dropdown (built-in or an imported one — see
-   [Importing custom systems](#importing-custom-systems)).
-2. **Pick an analysis** — only the analyses that system supports are listed. See
-   [Analyses](analyses.md).
-3. **Configure** the run. The Configure panel is fully schema-driven: fields are grouped into
-   sections named for the concern they govern (Analysis parameters, Parameter sweep, Parameter
-   plane, Continuation numerics, Solver & tolerances, …). Optional and advanced fields collapse
-   until needed, and each field carries a `?` tip.
-4. **Run** (top-right, or Ctrl/Cmd+Enter). **Stop** aborts an in-flight run — the launch wrappers
-   keep an interactive thread free so Stop stays responsive while the worker pool is saturated.
+1. Choose a **system**. The built-in catalog is on the Systems page with a description and parameter
+   notes for each; imported models appear in the same list.
+2. Choose an **analysis**. Only analyses the system supports are offered; [Analyses](analyses.md)
+   describes each one.
+3. Pick a **preset** and press **Apply**, or fill in the Configure panel yourself. Fields are grouped
+   by purpose (parameter sweep, parameter plane, continuation numerics, solver and tolerances, and
+   so on), advanced fields stay folded until opened, and every field has a `?` tooltip. Invalid
+   values are flagged before the run starts.
+4. Press **Run** or `Ctrl/Cmd+Enter`. **Stop** cancels the run, and the log shows progress while it
+   runs.
 
-Results render in the center plot; the bottom status strip reports point/cell counts, decimation
-notes, run timing, and server status.
+Applying a preset replaces the current field values.
 
-## Presets
+## Refining an atlas
 
-Every system ships a curated **preset** for each analysis it supports. A preset carries a tuned
-configuration for that system's studied regime — its sweep window, operating point, or parameter
-plane — and its description names the actual values. Pick one from the Preset dropdown and press
-**Apply**; applying a preset never destroys a dirty form silently. Presets are a good starting point
-that you then adjust.
+The branch atlas can be improved step by step without starting over:
 
-## The atlas refinement loop
+- **Select** a region on the plot with the box tool, or pick a branch or gap in the Inspect panel.
+- **Preview** a recomputation over that region. It is drawn over the current result without replacing it.
+- **Apply** the preview to merge it into the result, or **discard** it.
 
-The **Branch atlas** is the only analysis with an interactive refinement loop. After an atlas run
-you can iterate **atlas → select → preview → apply**:
+Applied steps are kept in the History tab, and any earlier state can be restored. Other analyses
+produce a single result per run.
 
-- **Select** a region of interest on the plot (or a branch/gap in the Inspect panel).
-- **Preview** a refined recomputation over that selection — it renders as a staged overlay
-  alongside the current result without replacing it.
-- **Apply** to fold the preview into the current snapshot, or **discard** it. Applied refinements
-  accumulate in the session history and can be restored.
+## Follow-up analyses
 
-Other analyses are render-only sessions (no staged refinement).
+Buttons above the plot set up a related analysis from the current result. Each one fills in the
+Configure panel with matching settings and waits for you to press Run; the new session keeps a
+link back to its source.
 
-## Cross-analysis actions
+| From | Button | Sets up |
+| --- | --- | --- |
+| Continuation | ↑ Promote to atlas | A branch atlas over the same interval and periods |
+| Continuation or atlas | ⟿ Measure basin reach | [Basin reachability](analyses.md#basin-reachability) of the branches |
+| One-parameter result | ✓ Certify this region | A [robust-chaos certificate](analyses.md#robust-chaos-certificate) over the visible interval |
+| Two-parameter map or basins | ⌖ Re-run at zoom | The same map over the zoomed window at full resolution |
+| Bifurcation map | ⧉ Refine visible region | An adaptive map over the zoomed window |
+| Bifurcation map | Slice tab | A one-parameter slice along a row or column |
+| Bifurcation map | ✓ Certify regions | [Robust-chaos regions](analyses.md#robust-chaos-regions) on the plane |
+| Bifurcation map | ⤳ Propagate tolerances | A [tolerance regime map](analyses.md#tolerance-regime-map) |
+| Bifurcation map | ⇄ Compare measured modes | A comparison with uploaded measurements |
+| Robust-chaos regions | ⇄ Accept hardware route | A check of a measured route against the certificate |
+| Phase portrait | ◎ Find periodic orbits here | A periodic-skeleton search at the same parameter point |
+| Collocation | ⤴ Continue connecting orbit | A [homoclinic locus](analyses.md#homoclinic-locus) |
+| Collocation | ⊙ Mark source cycle, then ⟿ Connect marked cycle | A cycle-to-cycle connection between two orbits |
 
-Context actions in the plot toolbar move between analyses:
-
-- **Promote to atlas** — from a continuation run, stage an atlas run over the same interval and
-  periods.
-- **Re-run at zoom** — on a two-parameter heatmap, narrow the parameter bounds to the zoomed window
-  and recompute at full resolution there.
-- **Slice** — from a bifurcation map, forward a fixed row/column to a one-dimensional slice; a back
-  action returns to the map.
-- **Stage orbits** — from a phase portrait, stage detected Poincaré crossings as continuation seeds.
+A back button (◂) on the derived session returns to its source.
 
 ## The Inspect panel
 
-Four tabs:
-
-- **View** — plot controls: axes and properties, color-by mode, layer toggles (branches, stability,
-  brute-force cloud, bifurcation points, atlas bands), styling, title/axis label overrides, and a
-  Lyapunov color-range mode.
-- **Branches** — a table of the continued branches with filters and per-branch affordances (used by
-  atlas and continuation).
-- **Refine** — the staging workflows: the atlas refinement loop and the 2-D map slice.
-- **History** — the session's snapshots and an activity log.
+- **View**: axes and plotted properties, colouring, layer switches (branches, stability, point cloud,
+  bifurcation points, atlas windows and gaps), styling, title and axis labels, and colour ranges for
+  Lyapunov plots.
+- **Branches**: a filterable table of the continued branches and their special points, including
+  normal-form coefficients and border collisions where they apply.
+- **Refine**: the atlas refinement loop.
+- **Slice**: a one-parameter slice through a bifurcation map.
+- **History**: the snapshots of the session and a log of what was run.
 
 ## Sessions
 
-Each run is a **session** you can save and reopen from the Sessions page. Saved sessions restore the
-result, the branch/plot state, and (for the atlas) the refinement history. A saved session can also
-be drawn behind the current plot as a low-opacity **reference overlay** for before/after comparison.
+Every run is a session. Save it under a name on the Sessions page (or with *Save session…* in the
+command palette) and reopen it from the same page;
+a saved session restores the result, the view settings and, for an atlas, the refinement history.
+A saved session can also be drawn faintly behind the current plot as a reference for before-and-after
+comparisons.
 
-## Exports
+## Exporting figures and data
 
-Exports are what-you-see-is-what-you-get — layers, colors, and visibility follow the current View
-and Branches state:
+Export uses the current view: the visible layers, colours and labels are what you get.
 
-- **PNG** — raster, at a chosen size and scale; keeps every cloud point.
-- **SVG** — vector; dense clouds are thinned to a vector cap.
-- **CSV** — the plotted data as columns.
+- **PNG**: raster at a chosen size and scale.
+- **SVG**: vector.
+- **CSV**: the plotted data as columns, including per-branch properties.
 
-## Importing custom systems
+Exports are computed from the full stored result, so the thinning used on screen for large point
+clouds and adaptive maps does not apply. SVG point clouds are capped at 80,000 points.
 
-Beyond the built-in catalog you can import your own system definitions through the Import dialog.
-Imported systems are loaded into isolated modules and appear in the System dropdown alongside the
-built-ins, with the same analyses, presets, and configuration surface. The import source is
-persisted with any session that uses it, so saved sessions reload. See
-[Architecture](architecture.md#imported-systems) for how imports are isolated.
+## Importing your own model
+
+The **Import** dialog accepts a model in three ways:
+
+- **Upload** a Julia file that defines a constructor returning a DynamicsKit system, optionally with
+  a `model.json` manifest that gives a display name, parameter notes, supported analyses, default
+  settings and presets. Files can be dropped onto the dialog.
+- **Path on the server**: point at a folder of such models on the machine running the workbench.
+- **Switching circuit**: start from an editable template that builds a current-mode buck converter
+  from a circuit description, then adapt it to your own converter.
+
+[`examples/border_collision_demo`](../examples/border_collision_demo) is a complete small example
+with both files. Imported models load into a separate module, appear in the system menu next to the
+built-in ones, and are reloaded automatically when a session that uses them is reopened. An imported
+model is ordinary Julia code that runs with your permissions, so import only code you trust.
+
+## Settings
+
+The Settings page holds the appearance options (theme, density, reduced motion), the default
+compute backend (CPU or an available GPU) and the result cache, where you can see its size and clear
+it.

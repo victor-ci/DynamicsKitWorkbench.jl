@@ -1,6 +1,6 @@
 /** Presentation metadata for the option schema: section titles/order per
- * descriptor `group`, static options for selects whose choices live in the
- * legacy markup rather than the schema, and the keys whose options derive
+ * descriptor `group`, static options for selects whose choices the schema
+ * does not carry, and the keys whose options derive
  * from the selected system's parameter list. */
 
 // Section titles name the CONCERN the fields govern, not the analysis that
@@ -32,7 +32,7 @@ export function sectionTitle(group: string): string {
   return SECTION_ORDER.find((s) => s.group === group)?.title ?? group
 }
 
-/** Options the legacy UI hard-codes in index.html instead of the schema. */
+/** Static options for selects whose choices the schema does not carry. */
 export const STATIC_SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
   solver: [
     { value: 'auto', label: 'Auto' },

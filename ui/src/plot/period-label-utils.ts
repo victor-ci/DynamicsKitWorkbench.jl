@@ -144,7 +144,7 @@ export function buildPeriodLabelPlacements(
     });
 }
 
-// --- New for the rewrite: anchor snapping -----------------------------------
+// --- Anchor snapping ---------------------------------------------------------
 //
 // A period label's anchor may be dragged anywhere, but on release it must land
 // on a branch of ITS period — never a wrong-period branch. The search runs in

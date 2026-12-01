@@ -203,6 +203,9 @@ export interface ScatterPlotSpec {
   connectionKind?: string
   specialPoints?: unknown[]
   testStatuses?: Record<string, unknown>
+  /** Lyapunov estimator that produced a lyapunov_diagram ("variational" is the discrete-map
+   * tangent map; continuous diagrams are always "two_trajectory"). */
+  lyapunovMethod?: LyapunovMethod
   [extra: string]: unknown
 }
 
@@ -242,8 +245,8 @@ export interface HeatmapPlotSpec {
    * provenance from the result's `computeBackend`, not the requested run-config value. Absent
    * on plot kinds without a GPU-capable implementation. */
   computeBackend?: string
-  /** Lyapunov estimator used: "variational" (flow-time-normalized, GPU-eligible) or
-   * "two_trajectory" (per-return cheap screen, CPU-only). Present on standalone lyapunov_field
+  /** Lyapunov estimator used: "variational" (flow-time-normalized transverse estimator for flows,
+   * per-iteration tangent map for discrete maps) or "two_trajectory" (cheap screen). Present on standalone lyapunov_field
    * payloads; absent on embedded lyapunovLayer inside bifurcation_map/codim2_curves. */
   lyapunovMethod?: LyapunovMethod
   /** Exponent normalization: "flow_time", "per_return", "per_iteration", or "unspecified". */

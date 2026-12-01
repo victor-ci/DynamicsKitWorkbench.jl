@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it using the metadata below. Results computed with the
+  workbench come from DynamicsKit.jl; please cite that library as well.
+title: "DynamicsKitWorkbench.jl"
+abstract: >-
+  An interactive browser workbench for bifurcation analysis of discrete maps and continuous-time
+  systems, built on DynamicsKit.jl. A Julia HTTP server with a React front end runs the library's
+  analyses from a point-and-click interface, with sessions, result caching, interactive refinement
+  and figure export.
+type: software
+authors:
+  - family-names: Iheanacho
+    given-names: Victor Chukwuma
+    affiliation: "Riga Technical University"
+    orcid: "https://orcid.org/0009-0003-3839-5052"
+license: MIT
+repository-code: "https://github.com/victor-ci/DynamicsKitWorkbench.jl"
+url: "https://github.com/victor-ci/DynamicsKitWorkbench.jl"
+keywords:
+  - bifurcation analysis
+  - dynamical systems
+  - numerical continuation
+  - chaos
+  - interactive visualization
+  - Julia
+references:
+  - type: software
+    title: "DynamicsKit.jl"
+    authors:
+      - family-names: Iheanacho
+        given-names: Victor Chukwuma
+        orcid: "https://orcid.org/0009-0003-3839-5052"
+    doi: 10.5281/zenodo.21327845
+    repository-code: "https://github.com/victor-ci/DynamicsKit.jl"

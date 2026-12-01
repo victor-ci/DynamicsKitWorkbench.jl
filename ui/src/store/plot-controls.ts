@@ -2,9 +2,8 @@ import { create } from 'zustand'
 import type { ToleranceLayerKey } from '../api/types'
 import type { PeriodLabelAnchor, PeriodLabelOffset } from '../plot/period-label-utils'
 
-/** View-tab plot controls. Defaults mirror the legacy resetPlotControlState;
- * empty x/y properties mean "the plot kind's payload default" so switching
- * analyses never strands a stale property choice. */
+/** View-tab plot controls. Empty x/y properties mean "the plot kind's payload
+ * default" so switching analyses never strands a stale property choice. */
 
 export type HeatmapViewChoice = 'auto' | 'period' | 'lyapunov' | 'lyapunov_zero_contour'
 

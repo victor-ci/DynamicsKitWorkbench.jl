@@ -88,7 +88,7 @@ function stopTimers() {
 }
 
 /** Phase text if the server tagged one, otherwise the last non-empty log
- * line, truncated — same derivation as the legacy deriveProgressLabel. */
+ * line, truncated. */
 function deriveProgressLabel(phase: string, tail: string[]): string | null {
   const trimmed = phase.trim()
   if (trimmed) return trimmed
@@ -179,7 +179,7 @@ export const useRunStore = create<RunState>((set, get) => ({
       const runtime = Number(session.analysisRuntimeMs)
       const durationMs = Number.isFinite(runtime) ? runtime : Date.now() - startedAt
       // Slice provenance: stamp the source-map pointer onto the session so
-      // the back-to-map chip can round-trip (legacy pendingDerivedFrom).
+      // the back-to-map chip can round-trip.
       const derived = get().pendingDerivedFrom
       if (derived) {
         session.uiState = { ...((session.uiState as Record<string, unknown>) ?? {}), derivedFrom: derived }

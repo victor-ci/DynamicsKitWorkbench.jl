@@ -63,9 +63,8 @@ carry an explicit vendor pick from a *different*, GPU-eligible analysis on the s
 field is seeded once per system, not reset on every analysis switch — see `systemDefaults()` in
 ui/src/store/config.ts); left unnormalized, that leftover value would otherwise reach an ineligible
 analysis's merged run config and result-cache key unchanged, fragmenting the cache and reaching
-`_workbench_compute_backend` for an analysis that never offers the field. Applied once where
-`run_config` is merged/hashed, this replaces the analysis-specific "force cpu" workaround
-`_run_codim2_analysis` used to need for exactly this leftover-value case.
+`_workbench_compute_backend` for an analysis that never offers the field. It runs once, where
+`run_config` is merged/hashed.
 """
 function _workbench_normalize_compute_backend(analysis_type::AbstractString, system_kind::AbstractString,
                                               run_config::AbstractDict{<:AbstractString, <:Any})
@@ -461,6 +460,7 @@ function _workbench_analysis_option_docs()
         "atlasCoverageThreshold" => "Minimum fraction of a detected window that must be covered before atlas marks it as recovered.",
         "atlasBranchSwitching" => "Enable limited branch-switching / child-period probe heuristics when the atlas backend supports them.",
         "atlasTimeBudget" => "Optional wall-clock budget in seconds for the atlas backend. Leave empty for no explicit time cap.",
+        "atlasMaxRecoveryAttempts" => "Optional cap on window-recovery searches, taken in a fixed order so a capped run is reproducible. Prefer it to the time budget when results will be cited. Leave empty for no cap.",
         "atlasEnrichmentMode" => "Choose when branch diagnostics, map special points, and normal forms are computed. Background displays the recovered atlas first and adds exact enrichment when ready; eager waits before display; off skips enrichment.",
         "threaded" => "When enabled, the workbench asks the Julia backend to use threaded implementations where available. This only speeds things up when the server was launched with more than one Julia thread.",
         "reuseNeighborSeeds" => "For continuous systems, reuse converged seeds from nearby parameter values to accelerate further branch discovery.",
@@ -508,7 +508,7 @@ function _workbench_analysis_option_docs()
         "lyapunovSteps" => "Number of parameter samples across the swept interval; the largest Lyapunov exponent is estimated at each one.",
         "lyapunovIterations" => "Renormalized iterations (or Poincaré returns) averaged for each finite-time Lyapunov estimate.",
         "lyapunovTransient" => "Initial iterations or returns discarded before the Lyapunov average begins.",
-        "lyapunovPerturbation" => "Initial separation between the two trajectories used to estimate the largest Lyapunov exponent.",
+        "lyapunovPerturbation" => "Initial separation between the two trajectories of the two-trajectory screen. The discrete-map tangent map uses it only as a finite-difference fallback step.",
         "lyapunovNeutralTolerance" => "Exponents within this absolute band of zero are treated as neutral/periodic rather than chaotic.",
         "lyapunovDivergenceCutoff" => "Optional state-amplitude limit that aborts a sample if the orbit blows up; leave blank to disable.",
         # Lyapunov spectrum
@@ -622,12 +622,12 @@ function _workbench_analysis_option_docs()
         "mapIterations" => "Post-transient iterations or section crossings recorded per 2D-map grid cell.",
         "mapInitialPoint" => "Comma-separated full initial state overriding the system default for fixed-seed 2D maps. Blank uses the system default.",
         "mapMultiSeedInitialPoints" => "Extra initial conditions tried per cell in addition to the base map seed to expose coexisting attractors; one state vector per line.",
-        "mapLyapunovEnabled" => "Also estimate the largest Lyapunov exponent at every cell during a 2D bifurcation map, enabling the period-map ↔ Lyapunov-field view toggle after the run.",
+        "mapLyapunovEnabled" => "Also estimate the largest Lyapunov exponent at every cell during a 2D bifurcation map, enabling the period-map ↔ Lyapunov-field view toggle after the run. Discrete maps use the tangent map where the map allows it; continuous systems use the two-trajectory screen.",
         "mapLyapunovIterations" => "Renormalized iterations averaged for each cell's Lyapunov estimate. The dedicated Lyapunov-field analysis uses the same setting directly, without first running period classification.",
         "mapLyapunovTransient" => "Initial iterations discarded before each cell's Lyapunov average. The dedicated Lyapunov-field analysis uses the same transient directly from the fixed initial condition.",
-        "mapLyapunovPerturbation" => "Initial trajectory separation used for the per-cell Lyapunov estimate.",
+        "mapLyapunovPerturbation" => "Initial trajectory separation for the per-cell two-trajectory screen. The discrete-map tangent map uses it only as a finite-difference fallback step.",
         "mapLyapunovNeutralTolerance" => "Exponents within this band of zero are shown as neutral rather than chaotic in the Lyapunov field.",
-        "mapLyapunovMethod" => "Estimator for the standalone Lyapunov field on continuous systems. \"Accurate transverse (automatic)\" and \"Variational transverse\" integrate the first variational equation and apply a flow-time normalization at each Poincaré return, yielding exponents directly comparable to the Lyapunov spectrum and eligible for GPU acceleration on built-in systems. \"Two-trajectory screen\" uses two nearby trajectories and normalizes by return count — a cheaper per-section screen that is CPU-only. Not applicable for discrete maps or the Lyapunov overlay inside a bifurcation map; those always use the two-trajectory estimator.",
+        "mapLyapunovMethod" => "Estimator for the standalone Lyapunov field. On continuous systems, \"Accurate transverse (automatic)\" and \"Variational transverse\" integrate the first variational equation and apply a flow-time normalization at each Poincaré return, yielding exponents directly comparable to the Lyapunov spectrum and eligible for GPU acceleration on built-in systems. On discrete maps, \"Tangent map\" propagates a tangent vector through the map's Jacobian; the automatic choice falls back to the two-trajectory screen when the map cannot be differentiated or the two estimates disagree. \"Two-trajectory screen\" follows two nearby trajectories — a cheaper screen that is CPU-only on continuous systems and reproduces results from before the tangent-map default.",
         # Atlas (advanced)
         "atlasAdaptiveRecon" => "Refine the reconnaissance sweep adaptively, adding samples where orbit closure is uncertain.",
         "atlasAdaptiveReconMaxDepth" => "Maximum recursive depth for adaptive reconnaissance refinement.",
@@ -836,6 +836,7 @@ function _workbench_analysis_option_schema()
         Dict("key" => "atlasCoverageThreshold", "label" => "Coverage threshold", "type" => "optional_number", "group" => "atlas", "fieldId" => "atlasCoverageThresholdField", "inputId" => "atlasCoverageThreshold", "appliesTo" => ["atlas"], "default" => 0.75),
         Dict("key" => "atlasBranchSwitching", "label" => "Branch switching", "type" => "bool", "group" => "atlas", "fieldId" => "atlasBranchSwitchingField", "inputId" => "atlasBranchSwitching", "appliesTo" => ["atlas"], "default" => true),
         Dict("key" => "atlasTimeBudget", "label" => "Time budget (s)", "type" => "optional_number", "group" => "atlas", "fieldId" => "atlasTimeBudgetField", "inputId" => "atlasTimeBudget", "appliesTo" => ["atlas"], "default" => nothing),
+        Dict("key" => "atlasMaxRecoveryAttempts", "label" => "Max recovery searches", "type" => "optional_nonnegative_int", "group" => "atlas", "fieldId" => "atlasMaxRecoveryAttemptsField", "inputId" => "atlasMaxRecoveryAttempts", "appliesTo" => ["atlas"], "default" => nothing),
         # Machine-level concern: the default lives in the client's Settings →
         # Compute defaults; this per-run override sits behind Advanced.
         Dict("key" => "threaded", "label" => "Threaded", "type" => "bool", "group" => "solver", "fieldId" => "threadedToggleField", "inputId" => "threadedToggle", "appliesTo" => ["atlas", "continuation", "skeleton", "codim2_curves", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => Threads.nthreads() > 1, "advanced" => true),
@@ -917,11 +918,11 @@ function _workbench_analysis_option_schema()
         Dict("key" => "lyapunovPerturbation", "label" => "Perturbation", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovPerturbationField", "inputId" => "lyapunovPerturbation", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 1e-8, "advanced" => true),
         Dict("key" => "lyapunovNeutralTolerance", "label" => "Neutral tolerance", "type" => "number", "group" => "lyapunov", "fieldId" => "lyapunovNeutralToleranceField", "inputId" => "lyapunovNeutralTolerance", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => 1e-3, "advanced" => true),
         Dict("key" => "lyapunovDivergenceCutoff", "label" => "Divergence cutoff", "type" => "optional_positive_number", "group" => "lyapunov", "fieldId" => "lyapunovDivergenceCutoffField", "inputId" => "lyapunovDivergenceCutoff", "appliesTo" => ["lyapunov_diagram", "robust_chaos", "robust_chaos_region", "chaos_design"], "default" => nothing, "advanced" => true),
-        # Estimator method for standalone lyapunov_field on continuous systems. :auto resolves to
-        # :variational (flow-time-normalized, GPU-eligible); :two_trajectory is the legacy cheap
-        # per-return screen (CPU-only). Not exposed for DiscreteMap or bifurcation_map Lyapunov
-        # layers (those always use :two_trajectory).
+        # Estimator for the standalone lyapunov_field. Continuous: :auto resolves to :variational
+        # (flow-time-normalized, GPU-eligible); :two_trajectory is the CPU-only per-return screen.
+        # Discrete: :auto takes the tangent map when the map accepts dual numbers, else two-trajectory.
         Dict("key" => "mapLyapunovMethod", "label" => "Estimator", "type" => "select", "group" => "map", "fieldId" => "mapLyapunovMethodField", "inputId" => "mapLyapunovMethod", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["continuous"], "default" => "auto", "options" => [Dict("value" => "auto", "label" => "Accurate transverse (automatic)"), Dict("value" => "variational", "label" => "Variational transverse"), Dict("value" => "two_trajectory", "label" => "Two-trajectory screen")], "advanced" => true),
+        Dict("key" => "mapLyapunovMethod", "label" => "Estimator", "type" => "select", "group" => "map", "fieldId" => "mapLyapunovMethodField", "inputId" => "mapLyapunovMethod", "appliesTo" => ["lyapunov_field"], "systemKinds" => ["discrete"], "default" => "auto", "options" => [Dict("value" => "auto", "label" => "Automatic (tangent map when possible)"), Dict("value" => "variational", "label" => "Tangent map"), Dict("value" => "two_trajectory", "label" => "Two-trajectory screen")], "advanced" => true),
         Dict("key" => "codim2TrackingTolerance", "label" => "Tracking tolerance", "type" => "optional_positive_number", "group" => "codim2", "fieldId" => "codim2TrackingToleranceField", "inputId" => "codim2TrackingTolerance", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorSecond", "label" => "Anchor second value", "type" => "optional_number", "group" => "codim2", "fieldId" => "codim2AnchorSecondField", "inputId" => "codim2AnchorSecond", "appliesTo" => ["codim2_curves"], "default" => nothing, "advanced" => true),
         Dict("key" => "codim2AnchorCandidateIndex", "label" => "Anchor candidate index", "type" => "int", "group" => "codim2", "fieldId" => "codim2AnchorCandidateIndexField", "inputId" => "codim2AnchorCandidateIndex", "appliesTo" => ["codim2_curves"], "default" => 1, "advanced" => true),

@@ -177,7 +177,7 @@ export function figureToCsv(traces: Record<string, unknown>[]): string {
     return lines.join('\n')
   }
   // Branch traces carry per-branch metadata; when any is present the CSV
-  // gains the legacy property columns (constant per branch trace).
+  // gains property columns (constant per branch trace).
   const withProperties = traces.some((t) => '_branchId' in t)
   lines.push(withProperties ? 'trace,x,y,period,stability,branch,generation,source,layer' : 'trace,x,y')
   for (const trace of traces) {

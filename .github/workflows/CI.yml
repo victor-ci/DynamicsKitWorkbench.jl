@@ -17,26 +17,21 @@ permissions:
 
 jobs:
   test:
-    # This is an APPLICATION with a committed Manifest.toml, so CI tests the single Julia version that
-    # Manifest targets (latest 1.x), not a multi-version matrix — a committed Manifest pins exact
-    # package versions (incl. stdlib JLLs) and cannot be instantiated on a different Julia minor.
-    # (Multi-version/compat-floor coverage is the LIBRARY's job, in DynamicsKit.jl's CI.)
-    name: Julia 1 - ubuntu-latest
+    # The committed Manifest.toml pins exact versions (including stdlib JLLs) for one Julia minor,
+    # so CI tests that minor only; DynamicsKit's own CI covers the compat range. Move this together
+    # with the Manifest's julia_version.
+    name: Julia 1.12 - ubuntu-latest
     runs-on: ubuntu-latest
-    # DynamicsKit is a registered package in the Julia General registry, so buildpkg/instantiate
-    # resolves it from the registry with no git auth or deploy key required.
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1'
+          version: '1.12'
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
-          # Reuse buildpkg's cached precompile instead of forcing a `--check-bounds=yes` full recompile
-          # of the dependency tree; coverage isn't collected. (See DynamicsKit CI for the rationale.)
-          # NOTE: the input is `check_bounds` — `julia_args` is NOT a valid julia-runtest input.
+          # Reuse the cached precompile instead of recompiling everything with --check-bounds=yes.
           coverage: false
           check_bounds: 'auto'
         env:

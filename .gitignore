@@ -4,7 +4,8 @@ node_modules/
 ui/dist/
 var/
 .dev/
-# Application policy: Manifest.toml IS committed (reproducible app environment).
-# The built bundle src/assets/app.js IS committed (served by the server; CI verifies it is fresh).
-# Stray exported plots (the real export target is var/, already ignored).
+# Manifest.toml and the built front end in src/assets are committed; CI checks the build is current.
+# Stray exported plots (exports go to var/, already ignored); documentation images are kept.
 *.png
+!docs/images/**/*.png
+!src/assets/**

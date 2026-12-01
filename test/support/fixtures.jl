@@ -86,12 +86,22 @@ function with_temp_workbench_dirs(f::Function)
         )
 
         withenv(
-            "BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR" => sandbox_var,
-            "BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR" => sandbox_log_dir,
-            "BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR" => sandbox_result_dir,
-            "BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR" => sandbox_skeleton_cache_dir,
-            "BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR" => sandbox_grid_cache_dir,
-            "BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR" => sandbox_sweep_cache_dir,
+            "DYNAMICSKIT_WORKBENCH_VAR_DIR" => sandbox_var,
+            "DYNAMICSKIT_WORKBENCH_LOG_DIR" => sandbox_log_dir,
+            "DYNAMICSKIT_WORKBENCH_RESULT_DIR" => sandbox_result_dir,
+            "DYNAMICSKIT_WORKBENCH_SKELETON_CACHE_DIR" => sandbox_skeleton_cache_dir,
+            "DYNAMICSKIT_WORKBENCH_GRID_CACHE_DIR" => sandbox_grid_cache_dir,
+            "DYNAMICSKIT_WORKBENCH_SWEEP_CACHE_DIR" => sandbox_sweep_cache_dir,
+            "DYNAMICSKIT_WORKBENCH_SESSION_DIR" => joinpath(sandbox_var, "output", "sessions"),
+            "DYNAMICSKIT_WORKBENCH_UPLOAD_DIR" => joinpath(sandbox_var, "output", "uploads"),
+            "BIFURCATIONEXPLORER_WORKBENCH_VAR_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_LOG_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_RESULT_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_SKELETON_CACHE_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_GRID_CACHE_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_SWEEP_CACHE_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR" => nothing,
+            "BIFURCATIONEXPLORER_WORKBENCH_UPLOAD_DIR" => nothing,
         ) do
             try
                 f(paths)

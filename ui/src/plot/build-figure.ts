@@ -1,9 +1,9 @@
 /** Build Plotly traces + layout from a session's plot payload, shaped by the
- * View-tab controls. The trace construction mirrors the legacy renderPlot:
- * color-by modes, layer/stability toggles, property switching against the
- * payload's availableProperties, NaN-coalesced branch groups per
- * (layer, branchId, phase, stability), and the discrete period heatmap
- * colorscale with the optional Lyapunov views. */
+ * View-tab controls. The trace construction covers color-by modes,
+ * layer/stability toggles, property switching against the payload's
+ * availableProperties, NaN-coalesced branch groups per (layer, branchId,
+ * phase, stability), and the discrete period heatmap colorscale with the
+ * optional Lyapunov views. */
 import type { SessionPayload } from '../api/types'
 import type {
   AdaptiveHeatmapPlotSpec,
@@ -40,7 +40,7 @@ import {
   type PaletteRegistry,
 } from './color-utils'
 import { resolveHeatmapView, robustSymmetricLyapunovRange, sampleHeatmapGridForContours } from './heatmap-utils'
-import { computeBackendTelemetryNote, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
+import { computeBackendTelemetryNote, humanizeLyapunovMethod, lyapunovFieldProvenanceNote } from '../schema/compute-backend'
 import {
   buildPeriodLabelPlacements,
   defaultPeriodLabelOffsetAt,
@@ -142,7 +142,7 @@ function baseLayout(
     showlegend: controls.showLegend,
     legend: { orientation: 'h', x: 0, y: 1, yanchor: 'bottom', bgcolor: 'rgba(0,0,0,0)', borderwidth: 0 },
     // Preserves zoom/pan across re-renders of the same session; resets on a
-    // new session id (the idiomatic replacement for the legacy plotViews map).
+    // new session id.
     uirevision: session.id,
   } as Record<string, unknown>
 }
@@ -330,8 +330,8 @@ function overlayTraceColor(
 }
 
 /** Coalesce snapshot branch traces per (layer, branchId, phase, stability),
- * joining gap-separated segments with NaN — the legacy trace-count guard that
- * keeps refined atlas sessions responsive. */
+ * joining gap-separated segments with NaN. Bounding the trace count keeps
+ * refined atlas sessions responsive. */
 const LAYER_SUFFIX: Record<string, string> = { current: '', preview: ' · preview', reference: ' · reference' }
 
 function overlaySnapshotTraces(
@@ -350,8 +350,8 @@ function overlaySnapshotTraces(
   // with any other color mode the fixed solid/longdashdot distinction stays.
   const stabilityStyled = controls.colorBy === 'stability'
   const stabilityColors = { stable: controls.stableLineColor, unstable: controls.unstableLineColor }
-  // Source/generation live on the branch summaries, not the traces — the
-  // filter looks them up per branch id (the legacy summary-map pattern).
+  // Source/generation live on the branch summaries; the filter looks them up
+  // per branch id.
   const branchAttrs = new Map<string, { source: string; generation: number }>()
   for (const branch of snapshot.branches ?? []) {
     branchAttrs.set(String(branch.id ?? ''), {
@@ -412,7 +412,7 @@ function overlaySnapshotTraces(
     x: group.x,
     y: group.y,
     // Per-branch metadata riding on the trace for the CSV export's
-    // property columns (legacy per-point rows fidelity).
+    // property columns.
     _period: group.period,
     _stability: group.stability,
     _branchId: group.branchId,
@@ -425,10 +425,10 @@ function overlaySnapshotTraces(
       width:
         controls.lineWidth +
         (group.stability === 'unstable' ? 0.4 : 0) +
-        // Branch-table hover highlight (legacy bumped the hovered branch).
+        // Branch-table hover highlight.
         (branchView.hoveredBranchId === group.branchId ? 1.4 : 0),
       // Thicker dash pattern keeps unstable branches legible across the wide
-      // point spacing of smooth continuations (legacy longdashdot choice).
+      // point spacing of smooth continuations.
       dash: stabilityStyled
         ? group.stability === 'unstable'
           ? controls.unstableLineStyle
@@ -582,7 +582,7 @@ function buildOverlay(
 
   const layout = baseLayout(spec, session, theme, controls)
   // Atlas decorations are (param, x1) geometry — they only line up on the
-  // default bifurcation axes (the legacy mode === 'bifurcation' gate).
+  // default bifurcation axes.
   if (spec.atlas && xProp === 'param') {
     const shapes = atlasOverlayShapes(spec.atlas, controls)
     if (shapes.length) layout.shapes = shapes
@@ -675,7 +675,7 @@ function buildScatter(
   const layout = baseLayout(spec, session, theme, controls)
 
   // The plain brute-force diagram is one dense cloud: manage it under the
-  // same viewport LOD as the atlas overlay (legacy single-group fast path).
+  // same viewport LOD as the atlas overlay.
   if (
     session.analysisType === 'brute_force' &&
     options.cloudCap === undefined &&
@@ -739,7 +739,7 @@ function buildScatter(
     }
   }
 
-  // Property overrides rebuild from pointData (the legacy scatter path);
+  // Property overrides rebuild from pointData;
   // otherwise the server's pre-shaped series render as-is.
   const xOverride = resolveProperty(controls.xProperty, available, '')
   const yOverride = resolveProperty(controls.yProperty, available, '')
@@ -804,13 +804,15 @@ function buildScatter(
   const subtitle = `${(spec.series ?? []).length} series`
   let telemetry = `${totalPoints.toLocaleString()} pts`
   if (notes.length) telemetry += ` · decimated ${notes.join(', ')}`
+  const methodLabel = session.analysisType === 'lyapunov_diagram' ? humanizeLyapunovMethod(spec.lyapunovMethod) : null
+  if (methodLabel) telemetry += ` · ${methodLabel}`
   return { traces, layout, subtitle, telemetry }
 }
 
-/** The Lyapunov color range under the View tab's range mode: robust — a p98
- * clamp of |λ| so outlier cells can't wash out the zero crossing (the new
- * default); full — nulls, which resolveHeatmapView turns into ±|λ|max (the
- * legacy default); custom — the user's explicit bounds. */
+/** The Lyapunov color range under the View tab's range mode. robust (the
+ * default): a p98 clamp of |λ| so outlier cells can't wash out the zero
+ * crossing; full: nulls, which resolveHeatmapView turns into ±|λ|max;
+ * custom: the user's explicit bounds. */
 export function lyapunovDisplayFromControls(
   spec: Pick<HeatmapPlotSpec, 'lyapunovLayer'>,
   controls: Pick<
@@ -1063,7 +1065,7 @@ function buildHeatmap(
   ]
   if (view.showZeroContour && spec.lyapunovLayer) {
     // Contour tracing over huge grids is slow, so the zero-exponent contour
-    // uses the evenly sampled grid (the legacy sampleHeatmapGridForContours cap).
+    // uses the capped, evenly sampled grid from sampleHeatmapGridForContours.
     const grid = sampleHeatmapGridForContours(spec.x ?? [], spec.y ?? [], view.zValues)
     traces.push({
       type: 'contour',

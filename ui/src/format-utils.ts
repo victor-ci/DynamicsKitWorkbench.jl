@@ -1,5 +1,5 @@
-/** Trim trailing zeros off a fixed-digit rendering (legacy formatCompactNumber),
- * so suggestion values and insight ranges read as 0.35, not 0.3500. */
+/** Trim trailing zeros off a fixed-digit rendering, so suggestion values and
+ * insight ranges read as 0.35 (from 0.3500). */
 export function formatCompactNumber(value: unknown, digits = 4): string {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return String(value ?? '')

@@ -1,9 +1,6 @@
-/** Pre-run validation. The per-descriptor and pairwise helpers are ported
- * unchanged from the legacy frontend's run-validation-utils.ts; the
- * `validateRunConfig` composition mirrors the legacy app's DOM-driven
- * `validateRunCrossFieldRules`, evaluated against store values instead of
- * input elements (a rule only fires when its fields are visible/applicable,
- * matching the legacy "visibleFiniteValue" behavior). */
+/** Pre-run validation. `validateRunConfig` composes the per-descriptor and
+ * pairwise helpers into cross-field rules evaluated against store values; a
+ * rule only fires when its fields are visible/applicable. */
 import type { AnalysisOptionDescriptor, SystemKind } from './types'
 import { formatSchemaInputValue, optionDescriptorApplies } from './schema-utils'
 

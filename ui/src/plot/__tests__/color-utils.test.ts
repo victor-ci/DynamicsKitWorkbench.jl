@@ -49,7 +49,7 @@ describe('color-utils', () => {
     expect(periodHeatmapColor(1)).toBe(periodHeatmapPalette[0]);
     expect(periodHeatmapColor(periodHeatmapPalette.length)).toBe(periodHeatmapPalette[periodHeatmapPalette.length - 1]);
     expect(periodHeatmapColor(periodHeatmapPalette.length + 1)).toBe(periodOverflowColor);
-    // The historical collision: period 0 (chaotic) and the palette length must differ.
+    // Period 0 (chaotic) and the palette length must map to different colors.
     expect(periodHeatmapColor(0)).not.toBe(periodHeatmapColor(periodHeatmapPalette.length));
   });
 

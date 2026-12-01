@@ -1,8 +1,8 @@
-// Pure point/marker decimation helpers (extracted from app.ts).
+// Pure point/marker decimation helpers.
 //
 // Rendering tens of thousands of markers is slow, so traces and point clouds are downsampled to a
-// cap before being handed to the plotting layer. These helpers are deliberately pure — no DOM, no
-// shared state — so they can be unit-tested in isolation; the DOM/render wiring stays in app.ts.
+// cap before being handed to the plotting layer. These helpers have no DOM access and no shared
+// state, so they can be unit-tested in isolation.
 
 // Default cap on rendered marker points (user-adjustable caps are passed explicitly).
 export const MAX_RENDERED_MARKER_POINTS = 12000;

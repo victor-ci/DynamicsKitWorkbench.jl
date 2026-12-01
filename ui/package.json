@@ -1,9 +1,9 @@
 {
-  "name": "dynamicskit-workbench-ui-next",
+  "name": "dynamicskit-workbench-ui",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "React rewrite of the DynamicsKitWorkbench frontend (shell phase)",
+  "description": "Front end of DynamicsKitWorkbench.jl",
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit && npm run lint",

@@ -1,89 +1,108 @@
 # Development
 
-Requires Julia 1.11+ and Node 20+.
+You need Julia 1.12, and Node.js 20.19+ or 22.12+ for front-end work.
 
-## Backend (Julia)
+## Repository layout
 
-```sh
-./test-pinned.sh                    # full suite against the committed DynamicsKit pin (incl. Aqua)
-./test-pinned.sh workbench          # a focused target
+```
+src/DynamicsKitWorkbench.jl   module entry: dependencies, includes, exports launch_workbench
+src/server/                   the Julia backend, one file per concern, included in a fixed order
+src/assets/                   the built front end (generated from ui/, committed)
+ui/                           front-end source: React, TypeScript, Vite
+test/                         Julia tests, one file per area
+examples/                     launch script and an importable example model
+docs/                         this documentation
 ```
 
-Focused test targets: `quality`, `workbench`, `workbench-catalog`, `workbench-cache`,
-`workbench-preview`, `workbench-sessions`, `workbench-runner`, `workbench-slow`. Several
-preview/atlas assertions are thread-gated — rerun with `JULIA_NUM_THREADS=4` when touching preview
-discovery or atlas concurrency. `workbench-slow` is not in the default suite.
+## Julia tests
 
-## Frontend (React + Vite + TypeScript)
+```sh
+./test-pinned.sh                    # full suite, including Aqua quality checks
+./test-pinned.sh workbench-catalog  # one target
+```
 
-The server serves the **built** frontend from `src/assets`; the source of truth is the app in
-`ui/`. After editing `ui/` code, rebuild — otherwise the served app runs stale code. The dev server
-on `:5173` proxies `/api` to a running backend and is the live-reload loop.
+The targets are `quality`, `workbench` (all workbench files), `workbench-catalog`,
+`workbench-schema`, `workbench-cache`, `workbench-preview`, `workbench-sessions`,
+`workbench-runner`, `workbench-chaos-design`, `workbench-adaptive`, `workbench-bcb`,
+`workbench-derived`, `workbench-lyapunov-field` and `workbench-slow`. The slow target runs heavier
+preset integrations and is not part of the default suite. Some preview and atlas tests only exercise
+their threaded paths with several threads; the script uses four unless `JULIA_NUM_THREADS` says
+otherwise.
+
+## Front end
+
+The server returns the built app from `src/assets`. After changing code in `ui/`, rebuild it, or the
+server keeps serving the previous build.
 
 ```sh
 npm --prefix ui install
-npm run dev:ui         # dev server on :5173 (proxies /api to :9384)
-npm run verify:ui      # typecheck + vitest + build — the gate
-npm run build:ui       # rebuild src/assets from ui/
-npm run verify:ui:ci   # verify:ui and fail if the committed src/assets build is stale
+npm run dev:ui          # dev server on :5173 with live reload, proxying /api to :9384
+npm run verify:ui       # type check, Vitest suite and build
+npm run build:ui        # rebuild src/assets only
+npm run verify:ui:ci    # verify:ui, then fail if the committed src/assets is out of date
 ```
 
-Pure plot and schema logic lives in small, tested modules under `ui/src/plot` and `ui/src/schema`
-with Vitest suites in `__tests__/`.
+Run the Julia server alongside the dev server so the app has an API to talk to. Plot construction
+and schema handling live in small modules under `ui/src/plot` and `ui/src/schema`, each with a
+Vitest file in `__tests__/`. A UI build changes `index.html` and the hashed bundle names together, so
+commit the whole `src/assets` directory.
 
-## Local DynamicsKit co-development
+`./dev-workbench.sh` starts the server under Revise, so edits to `src/` take effect without a
+restart. It uses the local DynamicsKit overlay described below; add `--pinned` to use the committed
+version instead.
 
-`DynamicsKit` is a registered package in the Julia General registry, so the committed environment
-depends on it normally — `[compat]` in `Project.toml` and an exact version in the committed
-`Manifest.toml` (the manifest is committed, application-style, for a reproducible dependency graph).
-No git auth or deploy key is needed. **Do not** replace the dependency with a local `path` entry for
-day-to-day work — a quality test guards against it.
+## The DynamicsKit dependency
 
-For live cross-repo development use the ignored overlay environment:
+DynamicsKit is registered in the Julia General registry. `Project.toml` gives the compatible range
+and the committed `Manifest.toml` fixes the exact version, so every clone and CI run uses the same
+dependency graph. To move to a newer release:
+
+```sh
+./use-pinned-dynamicskit.sh 0.5.0   # update Manifest.toml to that registered version
+./test-pinned.sh
+```
+
+If the new version falls outside the `[compat]` range, widen the range in `Project.toml` first, then
+commit both files. A quality test fails if `Manifest.toml` points DynamicsKit at a local path.
+
+### Working against a local DynamicsKit checkout
+
+When a change spans both repositories, use the overlay environment, which git ignores:
 
 ```sh
 ./use-local-dynamicskit.sh ../DynamicsKit.jl
 ./test-local-dynamicskit.sh workbench-catalog
 ./run-local-dynamicskit.sh
-./run-local-dynamicskit.sh --threads 4,1
 ```
 
-`use-local-dynamicskit.sh` writes `.dev/dynamicskit-local/` (override with
-`DYNAMICS_KIT_WORKBENCH_LOCAL_ENV`), which git ignores. It seeds the overlay from the committed
-manifest, includes the workbench's direct deps and (promoted) test extras, and points both
-`DynamicsKitWorkbench` and `DynamicsKit` at local checkout paths.
-
-Use `./test-local-dynamicskit.sh <target>`, **not** `Pkg.test("DynamicsKitWorkbench")`, for local
-library co-development: `Pkg.test` builds the package test environment from the committed project and
-can silently exercise the committed registry version instead of your checkout. The local wrapper
-verifies `pathof(DynamicsKit)` before directly including `test/runtests.jl`. Both run wrappers default
-to `--threads auto,2`; pass `--threads THREADS` to override.
-
-## Bumping the DynamicsKit dependency
-
-`DynamicsKit` is consumed from the General registry. To move the workbench to a newly released
-version, pin the committed `Manifest.toml` to it (bump `[compat]` in `Project.toml` first only if the
-new version crosses the current bound), then test against the pinned graph and commit both files:
-
-```sh
-./use-pinned-dynamicskit.sh 0.2.0        # updates Manifest.toml to the registered version
-./test-pinned.sh                         # full suite against the committed pin
-```
-
-## Releasing the workbench
-
-Cutting a workbench release is a `version` bump in `Project.toml` plus a git tag. If the workbench
-tests depend on a DynamicsKit version newer than the committed manifest, bump the dependency first
-(above) — do not rely on a local checkout to prove the committed app environment.
+`use-local-dynamicskit.sh` writes `.dev/dynamicskit-local/` (or the directory in
+`DYNAMICS_KIT_WORKBENCH_LOCAL_ENV`), seeded from the committed manifest, with both the workbench and
+DynamicsKit pointing at local checkouts. Run tests in this mode with `test-local-dynamicskit.sh`.
+`Pkg.test` would build its own environment from the committed project and could silently test the
+registered DynamicsKit release; the script instead checks `pathof(DynamicsKit)` and includes
+`test/runtests.jl` directly.
 
 ## Conventions
 
-- New backend code goes under `src/server/`; the module concatenates those files in include order,
-  so keep each definition with its docstring and insert new includes at the right point.
-- The workbench uses DynamicsKit's public API only. If a new library symbol is needed, promote it to
-  a documented DynamicsKit public symbol and bind it in the boundary file rather than reaching into
-  library internals.
-- Library-owned capabilities (analysis logic, numerics, result types and their serialization,
-  plotting trace generation, system construction) belong in DynamicsKit, not here.
-- Every behavior change should carry focused regression coverage at the right layer — Vitest for
-  frontend helpers and UI logic, Julia tests for backend, session, schema, and runtime behavior.
+- New backend code goes in `src/server/`. The files are included in definition order, so add a new
+  file's `include` at the point where its dependencies are already defined.
+- Call DynamicsKit only through its public API. If the server needs a new library function, make it
+  public in DynamicsKit first and bind it in `src/server/dynamicskit_api.jl`.
+- General analysis code belongs in DynamicsKit, where scripts can use it as well.
+- Cover each behaviour change with a test at the right level: Vitest for front-end logic, Julia
+  tests for the server, sessions, schema and runtime.
+
+## Releases
+
+Releases are cut from `main` with the manual **Release** workflow in GitHub Actions:
+
+1. Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` and merge it to `main`.
+2. Run the workflow on `main` with the version. Tick **dry run** to stop after the test gate.
+
+The workflow refuses a run started on another branch, a malformed version, an existing tag, a
+version not above the latest release or below the one in `Project.toml`, and a version without a
+changelog section. It then runs the full CI suite, including the check that the committed front-end
+build is current. Finally, it sets the version in `Project.toml` (committing it to `main` if it
+changed), pushes the tag `vX.Y.Z` and creates a GitHub Release with the changelog section as its
+notes. The commit is pushed with the workflow token, so a branch protection rule on
+`main` has to allow GitHub Actions to push.

@@ -1,24 +1,20 @@
 @testset "Lyapunov field: method schema, coercion, payload, and cache normalization" begin
 
-    @testset "Schema: mapLyapunovMethod applies only to continuous lyapunov_field" begin
+    @testset "Schema: mapLyapunovMethod applies to lyapunov_field on both system kinds" begin
         schema = DynamicsKitWorkbench._workbench_analysis_option_schema()
         @test DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "continuous")
-        @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "discrete")
+        @test DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_field", "discrete")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("bifurcation_map", "continuous")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("bifurcation_map", "discrete")
         @test !DynamicsKitWorkbench._workbench_lyapunov_method_applies("lyapunov_diagram", "continuous")
-        # Schema descriptor has correct appliesTo and systemKinds.
         method_descriptors = filter(d -> get(d, "key", "") == "mapLyapunovMethod", schema)
-        d = only(method_descriptors)
-        @test "lyapunov_field" in get(d, "appliesTo", String[])
-        @test get(d, "systemKinds", String[]) == ["continuous"]
-        @test get(d, "default", nothing) == "auto"
-        options = get(d, "options", nothing)
-        @test !isnothing(options)
-        option_values = [o["value"] for o in options]
-        @test "auto" in option_values
-        @test "variational" in option_values
-        @test "two_trajectory" in option_values
+        @test length(method_descriptors) == 2
+        @test sort([only(get(d, "systemKinds", String[])) for d in method_descriptors]) == ["continuous", "discrete"]
+        for d in method_descriptors
+            @test get(d, "appliesTo", String[]) == ["lyapunov_field"]
+            @test get(d, "default", nothing) == "auto"
+            @test [o["value"] for o in get(d, "options", Dict[])] == ["auto", "variational", "two_trajectory"]
+        end
     end
 
     @testset "Schema: computeBackend applies to lyapunov_field on both system kinds" begin
@@ -29,7 +25,7 @@
     @testset "Normalize lyapunov method: non-applicable analyses get reset to auto" begin
         rc = Dict{String, Any}("mapLyapunovMethod" => "variational")
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "continuous", rc)["mapLyapunovMethod"] == "variational"
-        @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "discrete", rc)["mapLyapunovMethod"] == "auto"
+        @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("lyapunov_field", "discrete", rc)["mapLyapunovMethod"] == "variational"
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("bifurcation_map", "continuous", rc)["mapLyapunovMethod"] == "auto"
         @test DynamicsKitWorkbench._workbench_normalize_lyapunov_method("bifurcation_map", "discrete", rc)["mapLyapunovMethod"] == "auto"
         # Original dict is not mutated.
@@ -128,9 +124,43 @@
             )
             result = data["lyapunov_field"]
             @test result isa LyapunovFieldResult
-            @test DynamicsKitWorkbench._lyapunov_field_method(result) == :two_trajectory
+            @test DynamicsKitWorkbench._lyapunov_field_method(result) == :variational
             @test DynamicsKitWorkbench._lyapunov_field_normalization(result) in (:per_iteration, :unspecified)
+
+            for method in ("variational", "two_trajectory")
+                explicit = merge(base_run_config, Dict{String, Any}("mapLyapunovMethod" => method))
+                data, _ = DynamicsKitWorkbench._run_lyapunov_field_analysis(
+                    discrete_sys, "test_logistic",
+                    Dict{String, Any}(), Dict{String, Any}(),
+                    [0.2, 0.2], explicit
+                )
+                @test DynamicsKitWorkbench._lyapunov_field_method(data["lyapunov_field"]) == Symbol(method)
+            end
         end
+    end
+
+    @testset "Grid cache keys on the requested Lyapunov method" begin
+        sys = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - x[1])), 1, [:a, :b], "Test Logistic")
+        specs = map(("auto", "two_trajectory")) do method
+            cfg = BifurcationMapConfig(a_min=0.1, a_max=0.3, a_steps=2, b_min=0.1, b_max=0.3, b_steps=2,
+                                       a_index=1, b_index=2, base_params=[0.2, 0.2],
+                                       lyapunov_enabled=true, lyapunov_method=Symbol(method))
+            DynamicsKitWorkbench._lyapunov_field_grid_cache_spec(
+                sys, "test_logistic", Dict{String, Any}(), Dict{String, Any}(), [0.2, 0.2], cfg)
+        end
+        @test specs[1]["familyMetadata"]["lyapunovMethod"] == "auto"
+        @test specs[2]["familyMetadata"]["lyapunovMethod"] == "two_trajectory"
+        @test specs[1]["familyMetadata"] != specs[2]["familyMetadata"]
+    end
+
+    @testset "LyapunovDiagramResult serialization round-trip carries the method" begin
+        result = LyapunovDiagramResult([0.1, 0.2], [-0.1, 0.3], [:periodic, :chaotic], [:ok, :ok], [10, 10],
+                                       1e-3, "Test", :a, DynamicsKitWorkbench.now(), :variational)
+        data = DynamicsKitWorkbench._serialize_lyapunov_diagram_result(result)
+        @test data["lyapunovMethod"] == "variational"
+        @test DynamicsKitWorkbench._deserialize_lyapunov_diagram_result(data).lyapunov_method == :variational
+        delete!(data, "lyapunovMethod")
+        @test DynamicsKitWorkbench._deserialize_lyapunov_diagram_result(data).lyapunov_method == :two_trajectory
     end
 
     @testset "Runner: lyapunov_field rejects unknown mapLyapunovMethod" begin

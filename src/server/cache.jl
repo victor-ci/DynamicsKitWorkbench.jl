@@ -848,6 +848,7 @@ function _bifurcation_map_grid_cache_spec(sys::DynamicalSystem,
         metadata["requestedLyapunovTransient"] = isnothing(cfg.lyapunov_transient) ? nothing : Int(cfg.lyapunov_transient)
         metadata["lyapunovPerturbation"] = cfg.lyapunov_perturbation
         metadata["lyapunovNeutralTolerance"] = cfg.lyapunov_neutral_tolerance
+        metadata["lyapunovMethod"] = String(cfg.lyapunov_method)
     end
     requested_grid = _grid_cache_grid(
         x_min=cfg.a_min,
@@ -912,7 +913,8 @@ function _lyapunov_field_grid_cache_spec(sys::DynamicalSystem,
         "lyapunovTransient" => _map_lyapunov_transient(cfg),
         "requestedLyapunovTransient" => isnothing(cfg.lyapunov_transient) ? nothing : Int(cfg.lyapunov_transient),
         "lyapunovPerturbation" => cfg.lyapunov_perturbation,
-        "lyapunovNeutralTolerance" => cfg.lyapunov_neutral_tolerance
+        "lyapunovNeutralTolerance" => cfg.lyapunov_neutral_tolerance,
+        "lyapunovMethod" => String(cfg.lyapunov_method)
     )
     requested_grid = _grid_cache_grid(
         x_min=cfg.a_min,
@@ -1057,7 +1059,7 @@ function _grid_cached_bifurcation_map(sys::DiscreteMap,
         return result, diagnostics
     end
 
-    # Contract D: drive caching through the public sweep. Build a (pre-seeded) cell grid,
+    # Drive caching through the public sweep. Build a (pre-seeded) cell grid,
     # let `_bifurcation_map` compute only the not-known cells in place, then read it back to store.
     cells = MapCellGrid(na, nb; lyapunov=_map_lyapunov_enabled(cfg))
     reused_cells = 0
@@ -1159,7 +1161,7 @@ function _grid_cached_bifurcation_map(sys::ContinuousODE,
         return result, diagnostics
     end
 
-    # Contract D: drive caching through the public sweep. Build a (pre-seeded) cell grid,
+    # Drive caching through the public sweep. Build a (pre-seeded) cell grid,
     # let `_bifurcation_map` compute only the not-known cells in place, then read it back to store.
     cells = MapCellGrid(na, nb; lyapunov=_map_lyapunov_enabled(cfg))
     reused_cells = 0
@@ -1246,7 +1248,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
     na, nb = length(a_vals), length(b_vals)
-    # Contract D: drive caching through the public `lyapunov_field` sweep. The lyapunov cache has
+    # Drive caching through the public `lyapunov_field` sweep. The lyapunov cache has
     # no periodicity layer, so a zero placeholder satisfies the cache store/apply positional arg.
     dummy_periodicity = zeros(Int, na, nb)
     cells = LyapunovCellGrid(na, nb)
@@ -1295,7 +1297,7 @@ function _grid_cached_lyapunov_field(sys::DiscreteMap,
     end
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
-    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, :two_trajectory_direct_map)
+    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, Symbol(result.lyapunov_method, :_direct_map))
     _log_grid_cache_summary("Lyapunov field", diagnostics; log=log)
     return result, diagnostics
 end
@@ -1312,7 +1314,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
     requested_grid = cache_spec["requestedGrid"]
     a_vals, b_vals = _grid_cache_values(requested_grid)
     na, nb = length(a_vals), length(b_vals)
-    # Contract D: drive caching through the public `lyapunov_field` sweep. The lyapunov cache has
+    # Drive caching through the public `lyapunov_field` sweep. The lyapunov cache has
     # no periodicity layer, so a zero placeholder satisfies the cache store/apply positional arg.
     dummy_periodicity = zeros(Int, na, nb)
     cells = LyapunovCellGrid(na, nb)
@@ -1361,7 +1363,7 @@ function _grid_cached_lyapunov_field(sys::ContinuousODE,
     end
 
     diagnostics = _grid_cache_diagnostics(cache_spec; source_file=source_file, stored_file=stored_file, reused_cells=reused_cells, computed_cells=computed_cells)
-    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, :two_trajectory_direct_poincare)
+    diagnostics["lyapunov"] = _map_lyapunov_diagnostics(cells, cfg, Symbol(result.lyapunov_method, :_direct_poincare))
     _log_grid_cache_summary("Lyapunov field", diagnostics; log=log)
     return result, diagnostics
 end
@@ -1374,7 +1376,7 @@ function _grid_cached_basins(sys::DiscreteMap,
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
     nx, ny = length(x_vals), length(y_vals)
-    # Contract D: drive caching through the public `basins_of_attraction` sweep.
+    # Drive caching through the public `basins_of_attraction` sweep.
     cells = BasinsCellGrid(nx, ny)
     reused_cells = 0
     source_file = nothing
@@ -1415,9 +1417,8 @@ function _grid_cached_basins(sys::ContinuousODE,
     requested_grid = cache_spec["requestedGrid"]
     x_vals, y_vals = _grid_cache_values(requested_grid)
     nx, ny = length(x_vals), length(y_vals)
-    # Contract D: drive caching through the public `basins_of_attraction` sweep. The basins cache
-    # carries only periodicity, so the per-cell Poincaré crossing diagnostics (previously summarised
-    # into an unused `crossing` payload) are not collected on this path.
+    # Drive caching through the public `basins_of_attraction` sweep. The basins cache carries only
+    # periodicity, so the per-cell Poincaré crossing diagnostics are not collected on this path.
     cells = BasinsCellGrid(nx, ny)
     reused_cells = 0
     source_file = nothing

@@ -127,10 +127,9 @@ explicit Runge-Kutta) and monitors the Jacobian eigenvalues; when stiffness is
 detected, it switches to Rosenbrock23 (a stiff-aware implicit solver), and back
 when stiffness relaxes.
 
-This replaces an earlier ε-only heuristic that silently fell through to Tsit5 for
-systems without an `ε` parameter — the Colpitts variants (exponential and
-dynamic-β) have an exponential BJT collector current that becomes stiff during
-conduction, which made Tsit5 grind to a halt against the maxiters ceiling.
+Stiffness detection matters for systems such as the Colpitts variants (exponential
+and dynamic-β): their exponential BJT collector current becomes stiff during
+conduction, and plain Tsit5 grinds to a halt against the maxiters ceiling.
 The auto-switching wrapper costs about 5–15 % on truly non-stiff problems but
 avoids order-of-magnitude slowdowns on the stiff ones, which is the right
 trade-off for a "load any system and just run" UI.
@@ -327,9 +326,8 @@ end
 """
 Get-or-create the cached `Module` for an imported system source file. Compiling
 the user file plus the `using DynamicsKit, StaticArrays, DifferentialEquations,
-ForwardDiff` line is expensive (100–500 ms on first import). Re-running an
-analysis on the same imported system used to pay this cost every time; now it
-hits the cache.
+ForwardDiff` line is expensive (100–500 ms on first import), so re-running an
+analysis on the same imported system hits the cache.
 """
 function _get_or_load_imported_module(file_path::AbstractString)
     cache_key = _imported_module_cache_key(file_path)

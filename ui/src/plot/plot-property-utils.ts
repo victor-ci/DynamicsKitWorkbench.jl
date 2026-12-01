@@ -1,6 +1,6 @@
 type Dictionary = Record<string, unknown>;
 
-/** Human-readable label for a plot point property (legacy plotPropertyLabel). */
+/** Human-readable label for a plot point property. */
 export function plotPropertyLabel(name: string): string {
   const labels: Record<string, string> = {
     param: 'Bifurcation parameter',

@@ -225,8 +225,8 @@ with_temp_workbench_dirs() do _paths
         deser = DynamicsKit._deserialize_point_matrix
 
         # Matrix payloads (the session serializer's format) preserve dimension,
-        # including EMPTY clouds for 1-D / 2-D / 3-D state projections — the case
-        # that previously crashed via reduce(hcat, []).
+        # including EMPTY clouds for 1-D / 2-D / 3-D state projections (where a
+        # plain reduce(hcat, []) would throw).
         for dim in (1, 2, 3)
             empty_m = deser(Matrix{Float64}(undef, 0, dim))
             @test size(empty_m) == (0, dim)
@@ -659,4 +659,25 @@ with_temp_workbench_dirs() do _paths
         @test get(loaded.run_config, "rcSourceSessionId", nothing) == "some-source-session-id"
     end
 end
+end
+
+@testset "Runtime directories honour new and older env var names" begin
+    W = DynamicsKitWorkbench
+    mktempdir() do dir
+        new_dir = joinpath(dir, "new")
+        old_dir = joinpath(dir, "old")
+        withenv("DYNAMICSKIT_WORKBENCH_SESSION_DIR" => nothing,
+                "BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR" => old_dir) do
+            @test W._workbench_session_dir() == normpath(old_dir)
+        end
+        withenv("DYNAMICSKIT_WORKBENCH_SESSION_DIR" => new_dir,
+                "BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR" => old_dir) do
+            @test W._workbench_session_dir() == normpath(new_dir)
+        end
+        withenv("DYNAMICSKIT_WORKBENCH_VAR_DIR" => dir,
+                "DYNAMICSKIT_WORKBENCH_SESSION_DIR" => nothing,
+                "BIFURCATIONEXPLORER_WORKBENCH_SESSION_DIR" => nothing) do
+            @test W._workbench_session_dir() == normpath(joinpath(dir, "output", "sessions"))
+        end
+    end
 end
