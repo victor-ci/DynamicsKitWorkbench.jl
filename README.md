@@ -38,20 +38,21 @@ presets over its studied parameter ranges.
 
 You need [Julia](https://julialang.org/downloads/) 1.12, the version the committed `Manifest.toml`
 was resolved with. Node.js is only needed to work on the front end; the built app is committed.
-Clone the latest [release](https://github.com/victor-ci/DynamicsKitWorkbench.jl/releases), which
-CI has tested with exactly the dependency versions in its `Manifest.toml`:
+Clone the repository and check out the latest
+[release](https://github.com/victor-ci/DynamicsKitWorkbench.jl/releases), which CI has tested with
+exactly the dependency versions in its `Manifest.toml`:
 
 ```sh
 git clone https://github.com/victor-ci/DynamicsKitWorkbench.jl
 cd DynamicsKitWorkbench.jl
-git checkout -q v0.1.0
+git checkout -q "$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main)"
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run-pinned.sh
 ```
 
-The first start precompiles the dependency stack and takes several minutes. The workbench then
-opens in your browser at <http://127.0.0.1:9384>. Without a POSIX shell (on Windows, for example),
-launch it directly:
+The tag lookup needs the full history, so do not clone with `--depth`. The first start precompiles
+the dependency stack and takes several minutes. The workbench then opens in your browser at
+<http://127.0.0.1:9384>. Without a POSIX shell (on Windows, for example), launch it directly:
 
 ```sh
 julia --threads auto,2 --project=. examples/workbench.jl
@@ -60,11 +61,11 @@ julia --threads auto,2 --project=. examples/workbench.jl
 The `auto,2` thread setting keeps an interactive thread free, so the **Stop** button can cancel a run
 while every worker thread is busy. Pass a different spec with `./run-pinned.sh --threads 8,1`.
 
-To move to a newer release later, check out its tag and instantiate again:
+To move to a newer release later, fetch it, check out the latest tag again and instantiate:
 
 ```sh
 git fetch --tags
-git checkout -q vX.Y.Z
+git checkout -q "$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main)"
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 

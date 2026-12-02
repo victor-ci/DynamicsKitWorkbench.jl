@@ -6,7 +6,8 @@ The release workflow publishes each section below as the notes of the matching G
 ## [Unreleased]
 
 - The quick start checks out the latest release; `main` is the development branch.
-- The release workflow keeps the version in the README's checkout command current.
+- The release workflow no longer pushes to `main`: the version in `Project.toml` is set in the
+  release pull request, and the workflow only tags and publishes.
 
 ## [0.1.0] - 2026-12-02
 
