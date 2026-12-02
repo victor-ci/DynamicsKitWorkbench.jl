@@ -1,9 +1,9 @@
 name: Release
 
-# Run from the Actions tab on main. Validates the requested version, runs the CI suite as a gate,
-# then sets the version in Project.toml and in the README's checkout command, tags vX.Y.Z and creates
-# a GitHub Release whose notes come from the matching CHANGELOG.md section. A dry run stops after
-# the test gate.
+# Run from the Actions tab on main after the release pull request (Project.toml version and
+# CHANGELOG.md section) is merged. Validates the requested version, runs the CI suite as a gate, then
+# tags the tested commit vX.Y.Z and creates a GitHub Release whose notes come from the matching
+# CHANGELOG.md section. It never pushes to main. A dry run stops after the test gate.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: "Validate and test only; do not commit, tag or release"
+        description: "Validate and test only; do not tag or release"
         required: false
         type: boolean
         default: false
@@ -67,26 +67,20 @@ jobs:
             fi
           fi
 
-          # X.Y.Z of Project.toml's version, without a pre-release suffix such as -DEV.
-          proj="$(sed -nE 's/^version *= *"([0-9]+\.[0-9]+\.[0-9]+).*"/\1/p' Project.toml | head -n1)"
-          if [[ -n "$proj" && "$proj" != "$ver" ]]; then
-            highestp="$(printf '%s\n%s\n' "$proj" "$ver" | sort -V | tail -n1)"
-            if [[ "$highestp" != "$ver" ]]; then
-              echo "::error::Project.toml version ($proj) is newer than requested ($ver)."
-              exit 1
-            fi
+          proj="$(sed -nE 's/^version *= *"([^"]*)".*/\1/p' Project.toml | head -n1)"
+          if [[ -z "$proj" ]]; then
+            echo "::error::Project.toml has no version line. Set version = \"$ver\" in the release pull request first."
+            exit 1
+          elif [[ "$proj" != "$ver" ]]; then
+            echo "::error::Project.toml has version '${proj}', not $ver. Set it in the release pull request first."
+            exit 1
           fi
 
           VERSION="$ver" bash .github/release-notes.sh > "$RUNNER_TEMP/notes.md"
 
-          if ! grep -qE '^git checkout -q v[0-9]+\.[0-9]+\.[0-9]+$' README.md; then
-            echo "::error::README.md has no 'git checkout -q vX.Y.Z' line for the release workflow to update."
-            exit 1
-          fi
-
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=$tag"     >> "$GITHUB_OUTPUT"
-          echo "Validated $tag (latest release: ${latest:-none}, Project.toml: ${proj:-none})."
+          echo "Validated $tag (latest release: ${latest:-none})."
 
   test:
     name: Test gate
@@ -102,7 +96,7 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # push the version commit and tag, create the Release
+      contents: write   # push the tag and create the Release
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       TAG: ${{ needs.validate.outputs.tag }}
@@ -119,27 +113,6 @@ jobs:
         run: |
           git config user.name "Victor Iheanacho"
           git config user.email "victor.iheanacho@outlook.com"
-
-      - name: Set the version in Project.toml and the README
-        run: |
-          set -euo pipefail
-          perl -i -pe 's/^version\s*=\s*"[^"]*"/version = "$ENV{VERSION}"/' Project.toml
-          perl -i -pe 's/^git checkout -q v\d+\.\d+\.\d+$/git checkout -q $ENV{TAG}/' README.md
-          grep -E '^version = ' Project.toml
-          grep -Fx "git checkout -q $TAG" README.md
-
-      - name: Commit the version (if it changed)
-        run: |
-          set -euo pipefail
-          if git diff --quiet -- Project.toml README.md; then
-            echo "Project.toml and README.md already at $VERSION; tagging the tested commit."
-          else
-            git add Project.toml README.md
-            # The test gate already ran on this tree; only the version in Project.toml and the README changed.
-            git commit -m "Release $TAG [skip ci]"
-            # Fails, and so stops the release, if main moved after the run started.
-            git push origin HEAD:main
-          fi
 
       - name: Create and push the tag
         run: |
