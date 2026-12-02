@@ -94,7 +94,7 @@ registered DynamicsKit release; the script instead checks `pathof(DynamicsKit)` 
 
 ## Releases
 
-`main` is the development branch. Users install a release: the README's quick start clones the
+`main` is the development branch. Users install a release: the README's quick start checks out the
 latest tag, and every tag is a commit that passed the CI suite with its committed `Manifest.toml`.
 
 Releases are cut from `main` with the manual **Release** workflow in GitHub Actions:
@@ -105,9 +105,9 @@ Releases are cut from `main` with the manual **Release** workflow in GitHub Acti
 
 The workflow refuses a run started on another branch, a malformed version, an existing tag, a
 version not above the latest release or below the one in `Project.toml`, a version without a
-changelog section, and a README without the `git clone --branch vX.Y.Z` line. It then runs the full
-CI suite, including the check that the committed front-end build is current. Finally, it sets the
-version in `Project.toml` and in the README's clone command (committing both to `main` if they
+changelog section, and a README without the `git checkout -q vX.Y.Z` line. It then runs the full CI
+suite, including the check that the committed front-end build is current. Finally, it sets the
+version in `Project.toml` and in the README's checkout command (committing both to `main` if they
 changed), pushes the tag `vX.Y.Z` and creates a GitHub Release with the changelog section as its
 notes. The commit is pushed with the workflow token, so a branch protection rule on `main` has to
 allow GitHub Actions to push.

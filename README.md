@@ -42,8 +42,9 @@ Clone the latest [release](https://github.com/victor-ci/DynamicsKitWorkbench.jl/
 CI has tested with exactly the dependency versions in its `Manifest.toml`:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/victor-ci/DynamicsKitWorkbench.jl
+git clone https://github.com/victor-ci/DynamicsKitWorkbench.jl
 cd DynamicsKitWorkbench.jl
+git checkout -q v0.1.0
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run-pinned.sh
 ```
@@ -63,7 +64,7 @@ To move to a newer release later, check out its tag and instantiate again:
 
 ```sh
 git fetch --tags
-git checkout vX.Y.Z
+git checkout -q vX.Y.Z
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
@@ -105,8 +106,8 @@ with [DynamicsKit](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs).
 
 ## Development
 
-Development happens on `main`, which can be ahead of the latest release. Clone without `--branch`
-to work on it.
+Development happens on `main`, which can be ahead of the latest release. Skip the `git checkout`
+step of the quick start to work on it.
 
 ```sh
 ./test-pinned.sh              # Julia test suite against the committed dependency versions
