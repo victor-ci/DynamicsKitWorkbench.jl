@@ -3,6 +3,11 @@
 Notable changes to DynamicsKitWorkbench.jl. Versions follow [Semantic Versioning](https://semver.org).
 The release workflow publishes each section below as the notes of the matching GitHub Release.
 
+## [Unreleased]
+
+- The quick start clones the latest release; `main` is the development branch.
+- The release workflow keeps the version in the README's clone command current.
+
 ## [0.1.0] - 2026-12-02
 
 First public release, built on DynamicsKit 0.5.
