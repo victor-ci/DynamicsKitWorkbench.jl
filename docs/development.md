@@ -94,15 +94,20 @@ registered DynamicsKit release; the script instead checks `pathof(DynamicsKit)` 
 
 ## Releases
 
+`main` is the development branch. Users install a release: the README's quick start checks out the
+latest tag, and every tag is a commit that passed the CI suite with its committed `Manifest.toml`.
+
 Releases are cut from `main` with the manual **Release** workflow in GitHub Actions:
 
-1. Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` and merge it to `main`.
+1. Rename the `## [Unreleased]` section of `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`, add a new
+   empty `## [Unreleased]` above it, and merge both to `main`.
 2. Run the workflow on `main` with the version. Tick **dry run** to stop after the test gate.
 
 The workflow refuses a run started on another branch, a malformed version, an existing tag, a
-version not above the latest release or below the one in `Project.toml`, and a version without a
-changelog section. It then runs the full CI suite, including the check that the committed front-end
-build is current. Finally, it sets the version in `Project.toml` (committing it to `main` if it
+version not above the latest release or below the one in `Project.toml`, a version without a
+changelog section, and a README without the `git checkout -q vX.Y.Z` line. It then runs the full CI
+suite, including the check that the committed front-end build is current. Finally, it sets the
+version in `Project.toml` and in the README's checkout command (committing both to `main` if they
 changed), pushes the tag `vX.Y.Z` and creates a GitHub Release with the changelog section as its
-notes. The commit is pushed with the workflow token, so a branch protection rule on
-`main` has to allow GitHub Actions to push.
+notes. The commit is pushed with the workflow token, so a branch protection rule on `main` has to
+allow GitHub Actions to push.

@@ -1,8 +1,9 @@
 name: Release
 
 # Run from the Actions tab on main. Validates the requested version, runs the CI suite as a gate,
-# then sets the version in Project.toml, tags vX.Y.Z and creates a GitHub Release whose notes come
-# from the matching CHANGELOG.md section. A dry run stops after the test gate.
+# then sets the version in Project.toml and in the README's checkout command, tags vX.Y.Z and creates
+# a GitHub Release whose notes come from the matching CHANGELOG.md section. A dry run stops after
+# the test gate.
 on:
   workflow_dispatch:
     inputs:
@@ -78,6 +79,11 @@ jobs:
 
           VERSION="$ver" bash .github/release-notes.sh > "$RUNNER_TEMP/notes.md"
 
+          if ! grep -qE '^git checkout -q v[0-9]+\.[0-9]+\.[0-9]+$' README.md; then
+            echo "::error::README.md has no 'git checkout -q vX.Y.Z' line for the release workflow to update."
+            exit 1
+          fi
+
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=$tag"     >> "$GITHUB_OUTPUT"
           echo "Validated $tag (latest release: ${latest:-none}, Project.toml: ${proj:-none})."
@@ -114,20 +120,22 @@ jobs:
           git config user.name "Victor Iheanacho"
           git config user.email "victor.iheanacho@outlook.com"
 
-      - name: Set the Project.toml version
+      - name: Set the version in Project.toml and the README
         run: |
           set -euo pipefail
           perl -i -pe 's/^version\s*=\s*"[^"]*"/version = "$ENV{VERSION}"/' Project.toml
+          perl -i -pe 's/^git checkout -q v\d+\.\d+\.\d+$/git checkout -q $ENV{TAG}/' README.md
           grep -E '^version = ' Project.toml
+          grep -Fx "git checkout -q $TAG" README.md
 
       - name: Commit the version (if it changed)
         run: |
           set -euo pipefail
-          if git diff --quiet -- Project.toml; then
-            echo "Project.toml already at $VERSION; tagging the tested commit."
+          if git diff --quiet -- Project.toml README.md; then
+            echo "Project.toml and README.md already at $VERSION; tagging the tested commit."
           else
-            git add Project.toml
-            # The test gate already ran on this tree; only the version string changed.
+            git add Project.toml README.md
+            # The test gate already ran on this tree; only the version in Project.toml and the README changed.
             git commit -m "Release $TAG [skip ci]"
             # Fails, and so stops the release, if main moved after the run started.
             git push origin HEAD:main

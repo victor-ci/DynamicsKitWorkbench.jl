@@ -37,12 +37,14 @@ presets over its studied parameter ranges.
 ## Quick start
 
 You need [Julia](https://julialang.org/downloads/) 1.12, the version the committed `Manifest.toml`
-was resolved with. Node.js is only needed to work on
-the front end; the built app is committed.
+was resolved with. Node.js is only needed to work on the front end; the built app is committed.
+Clone the latest [release](https://github.com/victor-ci/DynamicsKitWorkbench.jl/releases), which
+CI has tested with exactly the dependency versions in its `Manifest.toml`:
 
 ```sh
 git clone https://github.com/victor-ci/DynamicsKitWorkbench.jl
 cd DynamicsKitWorkbench.jl
+git checkout -q v0.1.0
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run-pinned.sh
 ```
@@ -57,6 +59,14 @@ julia --threads auto,2 --project=. examples/workbench.jl
 
 The `auto,2` thread setting keeps an interactive thread free, so the **Stop** button can cancel a run
 while every worker thread is busy. Pass a different spec with `./run-pinned.sh --threads 8,1`.
+
+To move to a newer release later, check out its tag and instantiate again:
+
+```sh
+git fetch --tags
+git checkout -q vX.Y.Z
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```
 
 ### Configuration
 
@@ -95,6 +105,9 @@ The methods themselves (continuation settings, classification rules, certificate
 with [DynamicsKit](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs).
 
 ## Development
+
+Development happens on `main`, which can be ahead of the latest release. Skip the `git checkout`
+step of the quick start to work on it.
 
 ```sh
 ./test-pinned.sh              # Julia test suite against the committed dependency versions
