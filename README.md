@@ -84,7 +84,7 @@ Results are cached by content, so repeating a run with the same settings loads t
 
 GPU acceleration for eligible sweeps comes from DynamicsKit. Load `CUDA.jl` or `AMDGPU.jl` in the
 Julia session before launching and the device is offered as a compute backend; see the
-[DynamicsKit GPU notes](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/julia-package.md#optional-gpu-acceleration).
+[DynamicsKit GPU notes](https://victor-ci.github.io/DynamicsKit.jl/stable/performance/#Use-a-GPU).
 
 ### Security
 

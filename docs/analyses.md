@@ -9,8 +9,8 @@ Some analyses start from a finished run. They are set up from a button in the pl
 source session and keep a link back to it; [Using the workbench](workflow.md#follow-up-analyses)
 lists those buttons.
 
-The numerical methods behind every entry are documented in DynamicsKit's
-[analysis guide](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/analysis-methods.md).
+The numerical methods behind every entry are described in the
+[DynamicsKit documentation](https://victor-ci.github.io/DynamicsKit.jl/stable/#Find-a-function).
 
 ## Branch structure
 
