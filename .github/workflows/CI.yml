@@ -21,6 +21,7 @@ on:
   workflow_call:   # lets the release workflow reuse this as a pre-tag gate
 
 concurrency:
+  # The prefix keeps the two checks of a release from cancelling each other.
   group: julia-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -38,7 +39,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Read the Julia version of the manifest
         id: manifest
-        run: sed -n 's/^julia_version = "\(.*\)"$/julia=\1/p' Manifest.toml >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(sed -n 's/^julia_version = "\(.*\)"$/\1/p' Manifest.toml)
+          echo "julia=${version:?not found in Manifest.toml}" >> "$GITHUB_OUTPUT"
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ steps.manifest.outputs.julia }}
