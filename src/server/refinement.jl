@@ -152,6 +152,8 @@ end
 function _applied_workbench_result_path(session::WorkbenchSession)
     isnothing(session.result_file) && return nothing
     base, _ = splitext(session.result_file)
+    # A result next to a saved session would be listed as another session.
+    _path_inside_session_dir(base) && (base = joinpath(_workbench_result_dir(), basename(base)))
     suffix = ".refined.$(session.id)"
     refined_base = endswith(base, suffix) ? base : "$(base)$(suffix)"
     return "$(refined_base).jld2"

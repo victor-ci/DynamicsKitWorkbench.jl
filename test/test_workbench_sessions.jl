@@ -313,6 +313,54 @@ with_temp_workbench_dirs() do _paths
         @test isempty(DynamicsKitWorkbench._list_workbench_sessions())
     end
 
+    @testset "Sessions with history can be moved, listed and deleted" begin
+        session = DynamicsKitWorkbench._run_workbench_analysis(henon_atlas_payload())
+        older = deepcopy(session.current_snapshot)
+        older.id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        push!(session.history, older)
+        session.log_file = "/home/other-user/logs/run.log"
+        session.result_file = "/home/other-user/results/run.jld2"
+        elsewhere = mkpath(joinpath(_paths.root, "other-computer"))
+        DynamicsKitWorkbench._save_workbench_session(session, joinpath(elsewhere, "moved.jld2"))
+
+        sessions = mkpath(DynamicsKitWorkbench._workbench_session_dir())
+        for file in readdir(elsewhere)
+            mv(joinpath(elsewhere, file), joinpath(sessions, file))
+        end
+        DynamicsKitWorkbench._save_workbench_session(session, joinpath(sessions, "moved too.jld2"))
+        @test sort([item["name"] for item in DynamicsKitWorkbench._list_workbench_sessions()]) == ["moved", "moved too"]
+
+        loaded = DynamicsKitWorkbench._load_workbench_session(joinpath(sessions, "moved.jld2"))
+        @test dirname(loaded.log_file) == DynamicsKitWorkbench._workbench_log_dir()
+        @test isfile(loaded.log_file)
+        @test loaded.result_file == joinpath(sessions, "moved.jld2")
+
+        DynamicsKitWorkbench._WORKBENCH_SESSIONS[loaded.id] = loaded
+        try
+            DynamicsKitWorkbench._delete_workbench_session(joinpath(sessions, "moved.jld2"))
+        finally
+            delete!(DynamicsKitWorkbench._WORKBENCH_SESSIONS, loaded.id)
+        end
+        DynamicsKitWorkbench._restore_snapshot!(loaded, older.id)
+        @test length(loaded.current_snapshot.branches) == length(older.branches)
+        loaded.preview_snapshot = deepcopy(older)
+        DynamicsKitWorkbench._apply_preview_snapshot!(loaded)
+        applied = DynamicsKitWorkbench._persist_applied_preview_result!(loaded)
+        @test isfile(applied) && dirname(applied) == DynamicsKitWorkbench._workbench_result_dir()
+        @test sort(readdir(sessions)) == ["moved too.history.$(older.id).jld2", "moved too.jld2"]
+        reopened = DynamicsKitWorkbench._load_workbench_session(joinpath(sessions, "moved too.jld2"))
+        write(joinpath(sessions, "moved too.history.$(older.id).jld2"), "damaged")
+        DynamicsKitWorkbench._WORKBENCH_SESSIONS[reopened.id] = reopened
+        try
+            @test_logs (:warn, r"Cannot read the history file") match_mode=:any (
+                DynamicsKitWorkbench._delete_workbench_session(joinpath(sessions, "moved too.jld2")))
+        finally
+            delete!(DynamicsKitWorkbench._WORKBENCH_SESSIONS, reopened.id)
+        end
+        @test isempty(readdir(sessions))
+        @test_throws "reserved" DynamicsKitWorkbench._workbench_session_path_for_name("a.history.$(older.id)")
+    end
+
     @testset "Robust-chaos certificate session serialization roundtrip" begin
         @test_throws ArgumentError DynamicsKitWorkbench._run_robust_chaos_analysis(
             henon_map(),
