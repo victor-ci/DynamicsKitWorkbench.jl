@@ -1124,7 +1124,7 @@ end
 
 # Named sessions live in the workbench session directory so the UI can list
 # them without asking for file paths. Names are constrained to a filesystem-
-# safe subset; arbitrary-path saves/loads remain supported.
+# safe subset.
 const _WORKBENCH_SESSION_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$"
 
 function _workbench_session_path_for_name(name::AbstractString)
@@ -1141,7 +1141,7 @@ _path_inside_session_dir(file_path::AbstractString) =
 
 """Write the cheap-listing metadata next to a saved session so `GET
 /api/sessions` never has to open JLD2 files. Only written for files inside the
-session directory — arbitrary-path saves stay a single file."""
+session directory."""
 function _write_workbench_session_sidecar(session::WorkbenchSession, file_path::AbstractString)
     _path_inside_session_dir(file_path) || return nothing
     sidecar = Dict{String, Any}(
