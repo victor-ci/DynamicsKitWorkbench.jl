@@ -42,6 +42,7 @@ function _session_payload(session::WorkbenchSession; omit_current_snapshot::Bool
         "analysisType" => session.analysis_type,
         "systemKey" => session.system_key,
         "systemLabel" => session.system_label,
+        "systemOptions" => _plain(session.system_options),
         "paramNames" => [String(name) for name in session.system.param_names],
         "parameterDocs" => get(_workbench_system_spec(session.system_key), "parameterDocs", Dict{String, Any}()),
         "plot" => plot_payload,
