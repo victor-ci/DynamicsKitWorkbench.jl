@@ -14,13 +14,12 @@ with_temp_workbench_dirs() do _paths
             @test status("GET", "/api/health", "Host" => host) == 200
             @test status("POST", "/api/runs/abort", "Host" => host, "Origin" => "http://$host", json) == 200
         end
-        for host in ("example.com", "example.com:9384", "localhost.example.com", "127.0.0.1.example.com", "127.0.0.1@example.com", "")
+        for host in ("example.com", "example.com:9384", "localhost.example.com", "127.0.0.1.example.com", "127.0.0.1@example.com", "lab-pc:9384", "")
             @test status("GET", "/api/health", "Host" => host) == 403
             @test status("GET", "/", "Host" => host) == 403
             @test status("POST", "/api/runs/abort", "Host" => host, "Origin" => "http://$host", json) == 403
         end
         @test status("GET", "/api/health") == 403
-        @test status("GET", "/api/health", "Host" => "lab-pc:9384") == 403
 
         own = "Host" => "localhost:9384"
         for origin in ("http://example.com", "null", "", "http://localhost:3000", "https://localhost:9384", "http://127.0.0.1:9384")

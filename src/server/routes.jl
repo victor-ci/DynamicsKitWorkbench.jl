@@ -40,7 +40,7 @@ end
 
 const _IP_ADDRESS_RE = r"^(\[[0-9a-f:.]+\]|\d{1,3}(\.\d{1,3}){3})$"
 
-function _is_local_authority(authority::AbstractString)
+function _is_allowed_authority(authority::AbstractString)
     hostname = replace(lowercase(authority), r":\d+$" => "")
     return hostname == "localhost" || occursin(_IP_ADDRESS_RE, hostname)
 end
@@ -52,7 +52,7 @@ end
 
 function _request_refusal(req::HTTP.Request)
     authority = HTTP.header(req, "Host", "")
-    if !_is_local_authority(authority)
+    if !_is_allowed_authority(authority)
         return "Open the workbench at localhost or an IP address."
     end
     own_origin = "http://" * lowercase(authority)
@@ -406,7 +406,7 @@ end
     launch_workbench(; host="127.0.0.1", port=9384, open_browser=true, async=true)
 
 Launch the local browser workbench for interactive brute-force/continuation runs and
-manual branch refinement previews.
+manual branch refinement previews. `host` is the IP address to bind to.
 """
 function launch_workbench(; host::AbstractString="127.0.0.1",
                           port::Integer=9384,
