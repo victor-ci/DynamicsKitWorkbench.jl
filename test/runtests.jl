@@ -10,8 +10,7 @@ using LinearAlgebra
 include("support/fixtures.jl")
 using .TestFixtures
 
-const ALL_TEST_FILES = [
-    "test_quality.jl",
+const WORKBENCH_TEST_FILES = [
     "test_workbench_catalog.jl",
     "test_workbench_cache.jl",
     "test_workbench_preview.jl",
@@ -19,26 +18,17 @@ const ALL_TEST_FILES = [
     "test_workbench_requests.jl",
     "test_workbench_runner.jl",
     "test_workbench_chaos_design.jl",
+    "test_workbench_adaptive.jl",
     "test_workbench_bcb.jl",
     "test_workbench_derived.jl",
     "test_workbench_lyapunov_field.jl",
 ]
 
+const ALL_TEST_FILES = ["test_quality.jl"; WORKBENCH_TEST_FILES]
+
 const TEST_TARGETS = Dict(
     "quality" => ["test_quality.jl"],
-    "workbench" => [
-        "test_workbench_catalog.jl",
-        "test_workbench_cache.jl",
-        "test_workbench_preview.jl",
-        "test_workbench_sessions.jl",
-        "test_workbench_requests.jl",
-        "test_workbench_runner.jl",
-        "test_workbench_chaos_design.jl",
-        "test_workbench_adaptive.jl",
-        "test_workbench_bcb.jl",
-        "test_workbench_derived.jl",
-        "test_workbench_lyapunov_field.jl",
-    ],
+    "workbench" => WORKBENCH_TEST_FILES,
     "workbench-catalog" => ["test_workbench_catalog.jl"],
     "workbench_catalog" => ["test_workbench_catalog.jl"],
     "workbench-schema" => ["test_workbench_catalog.jl"],
@@ -85,8 +75,8 @@ function _selected_test_files(args)
 end
 
 try
-    @testset "DynamicsKitWorkbench" begin
-        for file in _selected_test_files(ARGS)
+    @testset verbose=true "DynamicsKitWorkbench" begin
+        @testset "$file" for file in _selected_test_files(ARGS)
             include(file)
         end
     end
