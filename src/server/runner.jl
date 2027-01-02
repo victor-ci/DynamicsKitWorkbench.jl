@@ -1347,6 +1347,7 @@ function _run_lyapunov_analysis(sys::DynamicalSystem,
                                 log::Union{Nothing, Function}=nothing)
     param_index = _resolve_param_index(sys, run_config)
     linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
     divergence_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
     raw_cutoff = get(run_config, "mapAmplitudeCutoff", nothing)
     parsed_cutoff = try
@@ -1378,14 +1379,13 @@ function _run_lyapunov_analysis(sys::DynamicalSystem,
         lyapunov_diagram(
             sys,
             cfg;
-            initial_point=copy(sys.default_initial_state),
+            initial_point=initial_point,
             solver=solver,
             reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
             abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8)
         )
     else
-        initial_point = hasproperty(sys, :default_initial_state) ? getproperty(sys, :default_initial_state) : zeros(Float64, sys.dim)
-        lyapunov_diagram(sys, cfg; initial_point=collect(Float64, initial_point))
+        lyapunov_diagram(sys, cfg; initial_point=initial_point)
     end
     !isnothing(log) && log("Lyapunov analysis complete: $(length(result.params)) samples in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("lyapunov_diagram" => result), nothing

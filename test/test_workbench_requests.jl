@@ -47,5 +47,29 @@ with_temp_workbench_dirs() do _paths
         @test open_files() < before + 20
         @test endswith(read(joinpath(_paths.logs, "run-40.log"), String), "line\n")
     end
+
+    @testset "Lyapunov diagrams start from the configured initial point" begin
+        for system_key in ("cuk_converter", "sepic_converter")
+            session = DynamicsKitWorkbench._run_workbench_analysis(Dict{String, Any}(
+                "analysisType" => "lyapunov_diagram",
+                "systemKey" => system_key,
+                "runConfig" => Dict{String, Any}("lyapunovSteps" => 12, "fileCache" => false),
+            ))
+            run_config = session.run_config
+            config = LyapunovConfig(
+                param_min=run_config["paramMin"],
+                param_max=run_config["paramMax"],
+                param_steps=12,
+                param_index=findfirst(==(:Iref), session.system.param_names),
+                fixed_params=session.base_params,
+                transient=run_config["lyapunovTransient"],
+                iterations=run_config["lyapunovIterations"],
+            )
+            exponents(start) = lyapunov_diagram(session.system, config; initial_point=start).exponents
+            computed = session.data["lyapunov_diagram"].exponents
+            @test isequal(computed, exponents(Float64.(run_config["initialPoint"])))
+            @test !isequal(computed, exponents(zeros(4)))
+        end
+    end
 end
 end
