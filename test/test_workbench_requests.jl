@@ -163,6 +163,24 @@ with_temp_workbench_dirs() do _paths
         @test start(Dict{String, Any}()) == spec["analysisDefaults"]["initialPoint"]
     end
 
+    Sys.isunix() && @testset "An export opens no window and leaves plotting usable" begin
+        plots = DynamicsKitWorkbench.Plots
+        opened = joinpath(_paths.root, "opened")
+        fake_window = joinpath(_paths.root, "fake-window")
+        write(fake_window, "#!/bin/sh\necho x >> '$opened'\n")
+        chmod(fake_window, 0o700)
+        plots.closeall()
+        withenv("GKS_QT" => fake_window, "GKSwstype" => "gksqt") do
+            p = plots.heatmap([1 2; 3 4])
+            @test DynamicsKitWorkbench._backend_export_png_bytes(p)[2:4] == b"PNG"
+            sleep(1)
+            @test !isfile(opened)
+            sprint(show, MIME("image/png"), p)
+            @test timedwait(() -> isfile(opened), 15) == :ok
+        end
+        plots.closeall()
+    end
+
     @testset "Progress of the active run can be read" begin
         log_file = joinpath(_paths.logs, "active.log")
         DynamicsKitWorkbench._append_workbench_log(log_file, "[PHASE] Computing")
