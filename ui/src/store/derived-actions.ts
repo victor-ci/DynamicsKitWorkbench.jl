@@ -512,7 +512,7 @@ export function certifyRegions() {
     mapIterations: rc.mapIterations,
     mapDivergenceBailout: rc.mapDivergenceBailout,
     mapAmplitudeCutoff: rc.mapAmplitudeCutoff,
-    mapInitialPoint: rc.mapInitialPoint,
+    initialPoint: rc.mapInitialPoint,
     mapLyapunovIterations: rc.mapLyapunovIterations,
     mapLyapunovTransient: rc.mapLyapunovTransient,
     mapLyapunovPerturbation: rc.mapLyapunovPerturbation,
@@ -599,7 +599,7 @@ export async function goBackToDerivedSource(provenance: DerivedProvenance): Prom
     const { getRun } = await import('../api/client')
     const data = await getRun(provenance.sourceSessionId)
     const { adoptSession } = await import('./session-actions')
-    adoptSession(data.session, provenance.sourceLabel)
+    await adoptSession(data.session, provenance.sourceLabel)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     run.addLog(`Could not return to ${provenance.sourceLabel}: ${detail}`, 'error')
