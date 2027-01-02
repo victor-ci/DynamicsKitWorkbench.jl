@@ -3,52 +3,62 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: &not-julia
+      - '**.md'
+      - 'docs/**'
+      - 'ui/**'
+      - 'src/assets/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.node-version'
+      - 'CITATION.cff'
+      - 'LICENSE'
+      - '.github/dependabot.yml'
+      - '.github/workflows/Frontend.yml'
   pull_request:
+    paths-ignore: *not-julia
+  workflow_dispatch:
   workflow_call:   # lets the release workflow reuse this as a pre-tag gate
 
-# Cancel superseded runs on the same ref (e.g. new push to a PR branch).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: julia-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  actions: write   # let julia-actions/cache prune its own stale caches (avoids 403 + cache bloat)
+
+env:
+  JULIA_CPU_TARGET: haswell   # runner processors differ, and compiled packages are cached
 
 jobs:
   test:
-    # The committed Manifest.toml pins exact versions (including stdlib JLLs) for one Julia minor,
-    # so CI tests that minor only; DynamicsKit's own CI covers the compat range. Move this together
-    # with the Manifest's julia_version.
-    name: Julia 1.12 - ubuntu-latest
+    name: Julia tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Read the Julia version of the manifest
+        id: manifest
+        run: sed -n 's/^julia_version = "\(.*\)"$/julia=\1/p' Manifest.toml >> "$GITHUB_OUTPUT"
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1.12'
-      - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
+          version: ${{ steps.manifest.outputs.julia }}
+      - uses: actions/cache/restore@v6
+        id: packages
+        with:
+          path: ~/.julia
+          key: packages-${{ steps.manifest.outputs.julia }}-${{ hashFiles('Manifest.toml') }}
+          restore-keys: packages-${{ steps.manifest.outputs.julia }}-
+      - name: Install and compile the packages
+        if: steps.packages.outputs.cache-hit != 'true'
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
+      - uses: actions/cache/save@v6
+        if: steps.packages.outputs.cache-hit != 'true'
+        with:
+          path: ~/.julia
+          key: ${{ steps.packages.outputs.cache-primary-key }}
       - uses: julia-actions/julia-runtest@v1
         with:
-          # Reuse the cached precompile instead of recompiling everything with --check-bounds=yes.
           coverage: false
-          check_bounds: 'auto'
+          check_bounds: auto   # reuses the compiled packages
         env:
-          # Several preview/atlas assertions are thread-gated; exercise the threaded paths in CI.
-          JULIA_NUM_THREADS: '4'
-
-  frontend:
-    name: Frontend (verify:ui)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - run: npm --prefix ui ci
-      # Type-check, unit-test, rebuild the app, and fail if the committed
-      # src/assets build is stale relative to ui/.
-      - run: npm run verify:ui:ci
+          JULIA_NUM_THREADS: '4'   # some preview and atlas tests need several threads

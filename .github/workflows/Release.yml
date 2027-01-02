@@ -1,9 +1,9 @@
 name: Release
 
 # Run from the Actions tab on main after the release pull request (Project.toml version and
-# CHANGELOG.md section) is merged. Validates the requested version, runs the CI suite as a gate, then
+# CHANGELOG.md section) is merged. Validates the requested version, runs the Julia and front-end checks, then
 # tags the tested commit vX.Y.Z and creates a GitHub Release whose notes come from the matching
-# CHANGELOG.md section. It never pushes to main. A dry run stops after the test gate.
+# CHANGELOG.md section. It never pushes to main. A dry run stops after the checks.
 on:
   workflow_dispatch:
     inputs:
@@ -88,11 +88,15 @@ jobs:
     uses: ./.github/workflows/CI.yml
     permissions:
       contents: read
-      actions: write   # CI.yml lets julia-actions/cache prune its own caches
+
+  frontend:
+    name: Front-end gate
+    needs: validate
+    uses: ./.github/workflows/Frontend.yml
 
   release:
     name: Tag and release
-    needs: [validate, test]
+    needs: [validate, test, frontend]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:

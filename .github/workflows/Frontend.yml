@@ -1,0 +1,36 @@
+name: Front end
+
+on:
+  push:
+    branches: [main]
+    paths: &front-end
+      - 'ui/**'
+      - 'src/assets/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.node-version'
+      - '.github/workflows/Frontend.yml'
+  pull_request:
+    paths: *front-end
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: front-end-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Checks, tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run verify:ui:ci
