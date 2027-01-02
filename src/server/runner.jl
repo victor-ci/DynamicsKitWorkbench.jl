@@ -1347,6 +1347,7 @@ function _run_lyapunov_analysis(sys::DynamicalSystem,
                                 log::Union{Nothing, Function}=nothing)
     param_index = _resolve_param_index(sys, run_config)
     linked_param_indices = _resolve_linked_param_indices(sys, run_config, param_index)
+    initial_point = _workbench_initial_point_override(sys, run_config)
     divergence_enabled = _as_bool(get(run_config, "mapDivergenceBailout", false), false)
     raw_cutoff = get(run_config, "mapAmplitudeCutoff", nothing)
     parsed_cutoff = try
@@ -1378,14 +1379,13 @@ function _run_lyapunov_analysis(sys::DynamicalSystem,
         lyapunov_diagram(
             sys,
             cfg;
-            initial_point=copy(sys.default_initial_state),
+            initial_point=initial_point,
             solver=solver,
             reltol=_as_float(get(run_config, "reltol", 1e-8), 1e-8),
             abstol=_as_float(get(run_config, "abstol", 1e-8), 1e-8)
         )
     else
-        initial_point = hasproperty(sys, :default_initial_state) ? getproperty(sys, :default_initial_state) : zeros(Float64, sys.dim)
-        lyapunov_diagram(sys, cfg; initial_point=collect(Float64, initial_point))
+        lyapunov_diagram(sys, cfg; initial_point=initial_point)
     end
     !isnothing(log) && log("Lyapunov analysis complete: $(length(result.params)) samples in $(((time_ns() - started_ns) / 1.0e6 |> x -> round(x, digits=1))) ms")
     return Dict("lyapunov_diagram" => result), nothing
@@ -3901,11 +3901,11 @@ function _run_workbench_analysis(payload::Dict{String, Any})
     log_file = _workbench_log_path(session_id, analysis_type, system_key)
     log = _workbench_logger(log_file)
     _begin_workbench_active_log(log_file) || throw(WorkbenchBusyError("Another run or preview is already running. Wait for it to finish before starting a new run."))
-    log("[PHASE] Starting $(analysis_type)")
-    log("Starting workbench analysis type='$(analysis_type)' for system='$(system_key)' with Threads.nthreads()=$(Threads.nthreads())")
-    system_options = _plain(get(payload, "systemOptions", Dict{String, Any}()))
-    run_config = _plain(get(payload, "runConfig", Dict{String, Any}()))
     try
+        log("[PHASE] Starting $(analysis_type)")
+        log("Starting workbench analysis type='$(analysis_type)' for system='$(system_key)' with Threads.nthreads()=$(Threads.nthreads())")
+        system_options = _plain(get(payload, "systemOptions", Dict{String, Any}()))
+        run_config = _plain(get(payload, "runConfig", Dict{String, Any}()))
         spec = _workbench_system_spec(system_key)
         _supports_analysis(spec, analysis_type) || error("Analysis '$analysis_type' is not supported for system '$(spec["label"])'.")
         run_config = _sanitize_workbench_run_config(spec, run_config)

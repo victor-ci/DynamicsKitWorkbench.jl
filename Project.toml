@@ -1,6 +1,6 @@
 name = "DynamicsKitWorkbench"
 uuid = "88ab1d8d-3b03-44dc-9857-874ad8dc5aef"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Victor Iheanacho <victor.iheanacho@outlook.com>"]
 
 [deps]

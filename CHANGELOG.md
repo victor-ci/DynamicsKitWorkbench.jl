@@ -5,9 +5,18 @@ The release workflow publishes each section below as the notes of the matching G
 
 ## [Unreleased]
 
+## [0.1.1] - 2027-01-02
+
 - The quick start checks out the latest release; `main` is the development branch.
 - The release workflow no longer pushes to `main`: the version in `Project.toml` is set in the
   release pull request, and the workflow only tags and publishes.
+- Lyapunov diagrams start from the configured initial point, as brute-force diagrams do.
+  This changes the diagrams of the Ćuk and SEPIC converters, which used to start from zero.
+- A loaded session keeps its system options. Running it again used to fall back to the default
+  options.
+- A run whose log file cannot be written no longer blocks later runs.
+- Log files are closed after each entry. Previously, a long session could reach the system limit on
+  open files.
 
 ## [0.1.0] - 2026-12-02
 

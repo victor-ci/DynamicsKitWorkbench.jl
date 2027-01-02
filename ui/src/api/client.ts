@@ -203,7 +203,7 @@ export const postModeAssimilation = (
 export const getSessions = () => api<{ items: import('./types').SessionListItem[] }>('/api/sessions')
 export const postSaveSession = (
   sessionId: string,
-  body: { name?: string; filePath?: string; uiState?: Record<string, unknown> },
+  body: { name: string; uiState?: Record<string, unknown> },
 ) =>
   api<{ session: import('./types').SessionPayload }>(`/api/runs/${sessionId}/save`, {
     method: 'POST',

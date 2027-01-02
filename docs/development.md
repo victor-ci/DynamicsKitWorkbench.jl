@@ -23,11 +23,11 @@ docs/                         this documentation
 
 The targets are `quality`, `workbench` (all workbench files), `workbench-catalog`,
 `workbench-schema`, `workbench-cache`, `workbench-preview`, `workbench-sessions`,
-`workbench-runner`, `workbench-chaos-design`, `workbench-adaptive`, `workbench-bcb`,
-`workbench-derived`, `workbench-lyapunov-field` and `workbench-slow`. The slow target runs heavier
-preset integrations and is not part of the default suite. Some preview and atlas tests only exercise
-their threaded paths with several threads; the script uses four unless `JULIA_NUM_THREADS` says
-otherwise.
+`workbench-requests`, `workbench-runner`, `workbench-chaos-design`, `workbench-adaptive`,
+`workbench-bcb`, `workbench-derived`, `workbench-lyapunov-field` and `workbench-slow`. The slow target
+runs heavier preset integrations and is not part of the default suite. Some preview and atlas tests
+only exercise their threaded paths with several threads; the script uses four unless
+`JULIA_NUM_THREADS` says otherwise.
 
 ## Front end
 

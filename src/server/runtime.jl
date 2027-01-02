@@ -8,42 +8,13 @@ function _remove_files(paths::AbstractVector{<:AbstractString})
     return removed
 end
 
-function _workbench_log_file_lock(file_path::AbstractString)
-    normalized_path = normpath(String(file_path))
-    return lock(_WORKBENCH_LOG_LOCKS_GUARD) do
-        get!(_WORKBENCH_LOG_LOCKS, normalized_path) do
-            ReentrantLock()
-        end
-    end
-end
-
-"""
-Resolve the long-lived `IOStream` for a log file, creating it on first request.
-Holding the handle open removes the open/close syscall pair from every log line
-— atlas runs can emit hundreds of messages per session, so the savings add up.
-Per-process handle lifetime: closed implicitly at exit; we don't have a session
-end-of-life signal that would let us close handles deterministically, and on
-the platforms this server targets (macOS, Linux, Docker) an open append handle
-neither leaks file system resources visibly nor blocks file moves.
-"""
-function _workbench_log_handle(file_path::AbstractString)
-    normalized_path = normpath(String(file_path))
-    return lock(_WORKBENCH_LOG_HANDLES_GUARD) do
-        get!(_WORKBENCH_LOG_HANDLES, normalized_path) do
-            mkpath(dirname(normalized_path))
-            open(normalized_path, "a")
-        end
-    end
-end
-
 function _append_workbench_log(file_path::AbstractString, message::AbstractString)
     isempty(file_path) && return nothing
-    io = _workbench_log_handle(file_path)
-    # The per-file lock prevents interleaved writes. Flushing keeps progress
-    # visible while the run is active.
-    lock(_workbench_log_file_lock(file_path)) do
-        println(io, "[$(Dates.format(now(), dateformat"HH:MM:SS"))] $(message)")
-        flush(io)
+    lock(_WORKBENCH_LOG_LOCK) do
+        mkpath(dirname(file_path))
+        open(file_path, "a") do io
+            println(io, "[$(Dates.format(now(), dateformat"HH:MM:SS"))] $(message)")
+        end
     end
     return nothing
 end

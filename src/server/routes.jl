@@ -33,8 +33,36 @@ function _static_asset_response(path::AbstractString)
     headers = [
         "Content-Type" => _asset_mime_type(candidate),
         "Cache-Control" => _asset_cache_control(candidate),
+        "Content-Security-Policy" => "frame-ancestors 'none'",
     ]
     HTTP.Response(200, headers, read(candidate))
+end
+
+const _IP_ADDRESS_RE = r"^(\[[0-9a-f:.]+\]|\d{1,3}(\.\d{1,3}){3})$"
+
+function _is_workbench_authority(authority::AbstractString, configured_host::AbstractString)
+    hostname = replace(lowercase(authority), r":\d+$" => "")
+    return hostname in ("localhost", lowercase(configured_host)) || occursin(_IP_ADDRESS_RE, hostname)
+end
+
+function _is_json_request(req::HTTP.Request)
+    media_type = first(split(HTTP.header(req, "Content-Type", ""), ';'))
+    return lowercase(strip(media_type)) == "application/json"
+end
+
+function _request_refusal(req::HTTP.Request, configured_host::AbstractString)
+    authority = HTTP.header(req, "Host", "")
+    if !_is_workbench_authority(authority, configured_host)
+        return "Open the workbench at localhost, an IP address or the host name it was started with."
+    end
+    own_origin = "http://" * lowercase(authority)
+    if any(origin -> lowercase(origin) != own_origin, HTTP.headers(req, "Origin"))
+        return "Requests from other web pages are not accepted."
+    end
+    if !(req.method in ("GET", "HEAD")) && !_is_json_request(req)
+        return "Send the request with Content-Type: application/json."
+    end
+    return nothing
 end
 
 function _session_from_path(parts)
@@ -257,12 +285,9 @@ function _api_handler(req::HTTP.Request)
             return _api_response(Dict("session" => _session_payload(session)))
         elseif req.method == "POST" && length(parts) == 4 && parts[1] == "api" && parts[2] == "runs" && parts[4] == "save"
             payload = isempty(req.body) ? Dict{String, Any}() : _plain(JSON3.read(String(req.body)))
-            file_path = _as_string(get(payload, "filePath", ""), "")
-            if isempty(file_path)
-                name = _as_string(get(payload, "name", ""), "")
-                isempty(name) && error("Provide a session name or file path for the save operation.")
-                file_path = _workbench_session_path_for_name(name)
-            end
+            name = _as_string(get(payload, "name", ""), "")
+            isempty(name) && error("Provide a session name for the save operation.")
+            file_path = _workbench_session_path_for_name(name)
             session = _session_from_path(parts)
             session.ui_state = _jsonish_dict(get(payload, "uiState", session.ui_state))
             _save_workbench_session(session, file_path)
@@ -352,7 +377,9 @@ function _api_handler(req::HTTP.Request)
     end
 end
 
-function _workbench_handler(req::HTTP.Request)
+function _workbench_handler(req::HTTP.Request; configured_host::AbstractString="127.0.0.1")
+    refusal = _request_refusal(req, configured_host)
+    isnothing(refusal) || return _api_error(refusal; status=403)
     path = HTTP.URIs.URI(req.target).path
     if startswith(path, "/api/")
         return _api_handler(req)
@@ -388,8 +415,9 @@ function launch_workbench(; host::AbstractString="127.0.0.1",
                           verbose::Bool=false)
     url = "http://$(host):$(port)"
     open_browser && @async _open_browser(url)
+    handler = req -> _workbench_handler(req; configured_host=host)
     if async
-        return HTTP.serve!(_workbench_handler, host, port; verbose=verbose)
+        return HTTP.serve!(handler, host, port; verbose=verbose)
     end
-    return HTTP.serve(_workbench_handler, host, port; verbose=verbose)
+    return HTTP.serve(handler, host, port; verbose=verbose)
 end

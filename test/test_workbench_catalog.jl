@@ -1147,17 +1147,6 @@ end
         @test DynamicsKitWorkbench._nearest_sorted_param_index(sorted_params, sorted_order, 0.75) == 2
     end
 
-
-    @testset "Workbench log locks are scoped per file" begin
-        with_temp_workbench_dirs() do _paths
-            log_a = DynamicsKitWorkbench._workbench_log_file_lock(joinpath(_paths.root, "a.log"))
-            log_a_again = DynamicsKitWorkbench._workbench_log_file_lock(joinpath(_paths.root, ".", "a.log"))
-            log_b = DynamicsKitWorkbench._workbench_log_file_lock(joinpath(_paths.root, "b.log"))
-            @test log_a === log_a_again
-            @test log_a !== log_b
-        end
-    end
-
     @testset "Compact branch serialization and decimated overlay traces" begin
         points = Any[
             (param=0.0, x1=0.0, x2=1.0, stable=true),
