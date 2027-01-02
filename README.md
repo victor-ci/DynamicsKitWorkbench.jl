@@ -112,7 +112,7 @@ step of the quick start to work on it.
 
 ```sh
 ./test-pinned.sh              # Julia test suite against the committed dependency versions
-npm --prefix ui install
+npm install
 npm run verify:ui             # front-end type check, unit tests and build
 npm run dev:ui                # live-reload front end on :5173, proxying /api to the server
 ```
