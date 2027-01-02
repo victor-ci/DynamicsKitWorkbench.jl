@@ -73,7 +73,7 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DYNAMICSKIT_WORKBENCH_HOST` | `127.0.0.1` | Address the server binds to |
+| `DYNAMICSKIT_WORKBENCH_HOST` | `127.0.0.1` | IP address the server binds to |
 | `DYNAMICSKIT_WORKBENCH_PORT` | `9384` | Port |
 | `DYNAMICSKIT_WORKBENCH_OPEN_BROWSER` | `true` | Open a browser tab on start |
 | `DYNAMICSKIT_WORKBENCH_VAR_DIR` | `var/` in the repository | Root for logs, results, caches, saved sessions and uploads |
@@ -91,6 +91,10 @@ Julia session before launching and the device is offered as a compute backend; s
 The workbench is a single-user desktop tool. Imported models are ordinary Julia code and run with
 your user's permissions, and the session endpoints read and write files on the server's disk. Keep
 the default `127.0.0.1` binding and do not expose the port on a shared network.
+
+Other web pages cannot start actions in the workbench or read its data. Open it at localhost or an IP
+address; other host names are refused. Scripts that send POST requests need the header
+`Content-Type: application/json`.
 
 ## Documentation
 

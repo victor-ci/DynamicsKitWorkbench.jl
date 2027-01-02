@@ -40,9 +40,9 @@ end
 
 const _IP_ADDRESS_RE = r"^(\[[0-9a-f:.]+\]|\d{1,3}(\.\d{1,3}){3})$"
 
-function _is_workbench_authority(authority::AbstractString, configured_host::AbstractString)
+function _is_allowed_authority(authority::AbstractString)
     hostname = replace(lowercase(authority), r":\d+$" => "")
-    return hostname in ("localhost", lowercase(configured_host)) || occursin(_IP_ADDRESS_RE, hostname)
+    return hostname == "localhost" || occursin(_IP_ADDRESS_RE, hostname)
 end
 
 function _is_json_request(req::HTTP.Request)
@@ -50,10 +50,10 @@ function _is_json_request(req::HTTP.Request)
     return lowercase(strip(media_type)) == "application/json"
 end
 
-function _request_refusal(req::HTTP.Request, configured_host::AbstractString)
+function _request_refusal(req::HTTP.Request)
     authority = HTTP.header(req, "Host", "")
-    if !_is_workbench_authority(authority, configured_host)
-        return "Open the workbench at localhost, an IP address or the host name it was started with."
+    if !_is_allowed_authority(authority)
+        return "Open the workbench at localhost or an IP address."
     end
     own_origin = "http://" * lowercase(authority)
     if any(origin -> lowercase(origin) != own_origin, HTTP.headers(req, "Origin"))
@@ -377,8 +377,8 @@ function _api_handler(req::HTTP.Request)
     end
 end
 
-function _workbench_handler(req::HTTP.Request; configured_host::AbstractString="127.0.0.1")
-    refusal = _request_refusal(req, configured_host)
+function _workbench_handler(req::HTTP.Request)
+    refusal = _request_refusal(req)
     isnothing(refusal) || return _api_error(refusal; status=403)
     path = HTTP.URIs.URI(req.target).path
     if startswith(path, "/api/")
@@ -406,7 +406,7 @@ end
     launch_workbench(; host="127.0.0.1", port=9384, open_browser=true, async=true)
 
 Launch the local browser workbench for interactive brute-force/continuation runs and
-manual branch refinement previews.
+manual branch refinement previews. `host` is the IP address to bind to.
 """
 function launch_workbench(; host::AbstractString="127.0.0.1",
                           port::Integer=9384,
@@ -415,9 +415,8 @@ function launch_workbench(; host::AbstractString="127.0.0.1",
                           verbose::Bool=false)
     url = "http://$(host):$(port)"
     open_browser && @async _open_browser(url)
-    handler = req -> _workbench_handler(req; configured_host=host)
     if async
-        return HTTP.serve!(handler, host, port; verbose=verbose)
+        return HTTP.serve!(_workbench_handler, host, port; verbose=verbose)
     end
-    return HTTP.serve(handler, host, port; verbose=verbose)
+    return HTTP.serve(_workbench_handler, host, port; verbose=verbose)
 end

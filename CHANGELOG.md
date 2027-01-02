@@ -7,6 +7,13 @@ The release workflow publishes each section below as the notes of the matching G
 
 ## [0.1.1] - 2027-01-02
 
+- **Security:** the server answers only requests addressed to localhost or an IP address, and other web
+  pages can no longer start actions in the workbench or read its data. In 0.1.0, a web page open in a
+  browser on the same computer could send requests to a running workbench. One of these requests
+  imports a model, which runs Julia code. Please update.
+- Other web pages cannot embed the workbench.
+- API requests other than GET and HEAD need `Content-Type: application/json`.
+- Sessions are saved by name in the session folder. The save request no longer accepts a file path.
 - The quick start checks out the latest release; `main` is the development branch.
 - The release workflow no longer pushes to `main`: the version in `Project.toml` is set in the
   release pull request, and the workflow only tags and publishes.

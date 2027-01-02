@@ -5,22 +5,21 @@ with_temp_workbench_dirs() do _paths
     json = "Content-Type" => "application/json"
 
     @testset "Requests from other hosts and origins are refused" begin
-        function status(method, path, headers...; configured_host="127.0.0.1")
+        function status(method, path, headers...)
             request = HTTP.Request(method, path, collect(Pair{String, String}, headers), "{}")
-            return DynamicsKitWorkbench._workbench_handler(request; configured_host).status
+            return DynamicsKitWorkbench._workbench_handler(request).status
         end
 
         for host in ("localhost:9384", "127.0.0.1:9384", "192.168.1.20:9384", "[::1]:9384", "LOCALHOST", "127.0.0.1")
             @test status("GET", "/api/health", "Host" => host) == 200
             @test status("POST", "/api/runs/abort", "Host" => host, "Origin" => "http://$host", json) == 200
         end
-        for host in ("example.com", "example.com:9384", "localhost.example.com", "127.0.0.1.example.com", "127.0.0.1@example.com", "")
+        for host in ("example.com", "example.com:9384", "localhost.example.com", "127.0.0.1.example.com", "127.0.0.1@example.com", "lab-pc:9384", "")
             @test status("GET", "/api/health", "Host" => host) == 403
             @test status("GET", "/", "Host" => host) == 403
             @test status("POST", "/api/runs/abort", "Host" => host, "Origin" => "http://$host", json) == 403
         end
         @test status("GET", "/api/health") == 403
-        @test status("GET", "/api/health", "Host" => "Lab-PC:9384"; configured_host="lab-pc") == 200
 
         own = "Host" => "localhost:9384"
         for origin in ("http://example.com", "null", "", "http://localhost:3000", "https://localhost:9384", "http://127.0.0.1:9384")
