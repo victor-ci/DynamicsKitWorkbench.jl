@@ -1,6 +1,6 @@
 # Development
 
-You need Julia 1.12, and Node.js 20.19+ or 22.12+ for front-end work.
+You need Julia 1.12. Front-end work also needs Node.js, in the version given in `.node-version`.
 
 ## Repository layout
 
@@ -35,7 +35,7 @@ The server returns the built app from `src/assets`. After changing code in `ui/`
 server keeps serving the previous build.
 
 ```sh
-npm --prefix ui install
+npm install
 npm run dev:ui          # dev server on :5173 with live reload, proxying /api to :9384
 npm run verify:ui       # type check, Vitest suite and build
 npm run build:ui        # rebuild src/assets only
@@ -103,7 +103,7 @@ Releases are cut from `main` with the manual **Release** workflow in GitHub Acti
 1. In a pull request, set `version` in `Project.toml` to the new version, rename the
    `## [Unreleased]` section of `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty
    `## [Unreleased]` above it. Merge it to `main`.
-2. Run the workflow on `main` with the same version. Tick **dry run** to stop after the test gate.
+2. Run the workflow on `main` with the same version. Tick **dry run** to stop after the checks.
 
 The workflow refuses a run started on another branch, a malformed version, an existing tag, a
 version not above the latest release, a version that differs from the one in `Project.toml`, and a
