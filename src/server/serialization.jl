@@ -1131,13 +1131,19 @@ function _workbench_session_path_for_name(name::AbstractString)
     trimmed = strip(name)
     occursin(_WORKBENCH_SESSION_NAME_RE, trimmed) ||
         error("Session names may use letters, digits, spaces, dots, underscores, and dashes (max 80 characters).")
-    return joinpath(_workbench_session_dir(), string(trimmed, ".jld2"))
+    file = string(trimmed, ".jld2")
+    occursin(_HISTORY_SIDECAR_RE, file) && error("This session name is reserved for history files.")
+    return joinpath(_workbench_session_dir(), file)
 end
 
 _workbench_session_sidecar_path(file_path::AbstractString) = string(file_path, ".meta.json")
 
-_path_inside_session_dir(file_path::AbstractString) =
-    startswith(normpath(abspath(file_path)), string(normpath(abspath(_workbench_session_dir())), '/'))
+_path_inside(file_path::AbstractString, dir::AbstractString) =
+    startswith(abspath(file_path), joinpath(abspath(dir), ""))
+
+_path_inside_session_dir(file_path::AbstractString) = _path_inside(file_path, _workbench_session_dir())
+
+const _HISTORY_SIDECAR_RE = r"\.history\.[0-9a-f-]{36}\.jld2$"
 
 """Write the cheap-listing metadata next to a saved session so `GET
 /api/sessions` never has to open JLD2 files. Only written for files inside the
@@ -1162,7 +1168,7 @@ function _list_workbench_sessions()
     isdir(dir) || return Any[]
     items = Any[]
     for file in readdir(dir)
-        endswith(file, ".jld2") || continue
+        endswith(file, ".jld2") && !occursin(_HISTORY_SIDECAR_RE, file) || continue
         path = joinpath(dir, file)
         info = stat(path)
         entry = Dict{String, Any}(
@@ -1191,9 +1197,35 @@ function _delete_workbench_session(file_path::AbstractString)
     _path_inside_session_dir(file_path) ||
         error("Only sessions inside the workbench session directory can be deleted.")
     isfile(file_path) || error("No session file at '$(file_path)'.")
+    name = first(splitext(basename(file_path)))
+    history_files = filter(readdir(dirname(abspath(file_path)); join=true)) do path
+        file = basename(path)
+        occursin(_HISTORY_SIDECAR_RE, file) && replace(file, _HISTORY_SIDECAR_RE => "") == name
+    end
+    _keep_open_history!(history_files)
+    # The session file goes last, so that a delete that fails can be repeated.
+    foreach(path -> rm(path; force=true), history_files)
+    rm(_workbench_session_sidecar_path(file_path); force=true)
+    rm(_workbench_display_cache_path(file_path); force=true)
     rm(file_path)
-    sidecar = _workbench_session_sidecar_path(file_path)
-    isfile(sidecar) && rm(sidecar)
+    return nothing
+end
+
+"""Read history that open sessions still need from `files` into memory."""
+function _keep_open_history!(files::Vector{String})
+    lock(_WORKBENCH_LOCK) do
+        for session in values(_WORKBENCH_SESSIONS), snapshot in session.history
+            lazy_meta = _lazy_history_metadata(snapshot)
+            isnothing(lazy_meta) && continue
+            file = abspath(lazy_meta["sidecarFile"])
+            file in files || continue
+            try
+                _hydrate_history_snapshot!(snapshot)
+            catch err
+                @warn "Cannot read the history file '$file' of an open session." exception=err
+            end
+        end
+    end
     return nothing
 end
 
@@ -1202,32 +1234,27 @@ function _load_workbench_session(file_path::String)
     session = _deserialize_workbench_session(raw)
     session.id = string(uuid4())
     session.saved_file = file_path
-    isnothing(session.result_file) && (session.result_file = file_path)
+    # Stored paths are not valid after a move or on another computer.
+    result_file = session.result_file
+    if isnothing(result_file) || !(_path_inside(result_file, _workbench_result_dir()) || _path_inside_session_dir(result_file))
+        session.result_file = file_path
+    end
+    for snapshot in session.history
+        lazy_meta = _lazy_history_metadata(snapshot)
+        own_file = _history_sidecar_path(file_path, snapshot.id)
+        !isnothing(lazy_meta) && isfile(own_file) && (lazy_meta["sidecarFile"] = own_file)
+    end
     _ensure_session_log_file!(session, "Loaded session from $(file_path).")
     return session
 end
 
 """
-Make sure the session has a writable `log_file` after load. Without the
-per-session progress/failure trail, refinements, applies, discards, and
-route-level errors all happen silently.
-Three cases:
-
-  - `session.log_file` is already a valid path → reuse it (the next append will
-    re-create the file if it had been deleted). This is the desired behaviour
-    for user-saved sessions: refinement activity is appended to the original log.
-  - `session.log_file` is `nothing` (result-cache files blank it on write) or
-    empty → assign a freshly-stamped path so this session has somewhere to
-    write. The path uses the session's new id, so reloads don't collide.
-  - The original path is on a filesystem we can't write to (e.g. a session
-    moved between machines) → leave the path as-is; `open(path, "a")` will
-    error on first use, surfacing the problem instead of silently swallowing.
-
-`provenance` is appended as the first log line of the (possibly new) file so
-the trail self-describes where the session came from.
+Give a loaded session a log file: the stored one if it is in the log folder, otherwise a new one
+(result caches store none, and a session from another computer has a path that is not valid here).
+`provenance` is added as the next log line.
 """
 function _ensure_session_log_file!(session::WorkbenchSession, provenance::AbstractString)
-    if isnothing(session.log_file) || isempty(session.log_file)
+    if isnothing(session.log_file) || !_path_inside(session.log_file, _workbench_log_dir())
         session.log_file = _workbench_log_path(session.id, session.analysis_type, session.system_key)
     end
     _append_workbench_log(session.log_file, provenance)

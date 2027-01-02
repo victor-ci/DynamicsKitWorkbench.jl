@@ -74,9 +74,12 @@ function restorePlotControls(uiState: unknown) {
 /** Make a loaded session the active one: sync catalog selection, rebuild the
  * Configure panel from the session's stored run config, restore persisted
  * plot controls, and swap the run-store session (which resets branch view). */
-export function adoptSession(session: SessionPayload, sourceLabel: string) {
+export async function adoptSession(session: SessionPayload, sourceLabel: string) {
+  const findSystem = () => useCatalogStore.getState().systems.find((s) => s.id === session.systemKey)
+  // Loading a session can register its imported model on the server.
+  if (!findSystem()) await useCatalogStore.getState().refresh()
   const catalog = useCatalogStore.getState()
-  const system = catalog.systems.find((s) => s.id === session.systemKey)
+  const system = findSystem()
   if (system) {
     catalog.selectSystem(system.id)
     if (catalog.analyses.some((a) => a.id === session.analysisType)) {
@@ -104,7 +107,8 @@ export function adoptSession(session: SessionPayload, sourceLabel: string) {
   if (!keepCycleSource) run.setPendingDerivedFrom(null)
   run.setSession(session)
   run.addLog(`Loaded session from ${sourceLabel}.`, 'success')
-  useUiStore.getState().toast(`Loaded “${sourceLabel}”`)
+  if (system) useUiStore.getState().toast(`Loaded “${sourceLabel}”`)
+  else useUiStore.getState().toast(`Loaded “${sourceLabel}”, but its model is not available for new runs`, 'warn')
 }
 
 

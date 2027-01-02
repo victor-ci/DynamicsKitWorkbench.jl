@@ -12,7 +12,7 @@ export async function goBackToCertSource(provenance: CertProvenance): Promise<vo
   try {
     const data = await getRun(provenance.sourceSessionId)
     const { adoptSession } = await import('./session-actions')
-    adoptSession(data.session, provenance.sourceLabel)
+    await adoptSession(data.session, provenance.sourceLabel)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     run.addLog(`Could not return to ${provenance.sourceLabel}: ${detail}`, 'error')

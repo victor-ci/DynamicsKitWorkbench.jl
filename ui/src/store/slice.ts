@@ -85,7 +85,7 @@ async function adoptFetchedSession(sessionId: string, label: string): Promise<bo
     const data = await getRun(sessionId)
     // Sessions fetched for navigation keep their own uiState (incl. derivedFrom).
     const { adoptSession } = await import('./session-actions')
-    adoptSession(data.session, label)
+    await adoptSession(data.session, label)
     return true
   } catch (error) {
     run.addLog(error instanceof Error ? error.message : String(error), 'error')
@@ -158,9 +158,12 @@ export const useSliceStore = create<SliceState>((set, get) => ({
     config.initFromSystem(system, catalog.optionSchema)
     const targetDefaults = useConfigStore.getState().runConfig
     const runConfig = buildSliceRunConfig(ctx, spec, targetDefaults, { periodInfo, target: state.target })
+    if (session.runConfig?.mapInitialPoint != null) runConfig.initialPoint = session.runConfig.mapInitialPoint
 
+    catalog.selectSystem(system.id)
     catalog.selectAnalysis(state.target)
     config.adoptRunConfig(system, runConfig, catalog.optionSchema)
+    config.adoptSystemOptions((session.systemOptions as Record<string, unknown> | undefined) ?? {})
 
     useRunStore.getState().setPendingDerivedFrom({
       sourceMapSessionId: session.id,

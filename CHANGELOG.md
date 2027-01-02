@@ -5,6 +5,30 @@ The release workflow publishes each section below as the notes of the matching G
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-02
+
+- Lyapunov diagrams saved with 0.1.0 were computed from the default state of the model (zero for maps),
+  even if the session shows another initial point. Please run those again.
+- An initial point with the wrong number of values is refused. Continuous systems used to return a
+  plausible but wrong diagram or map.
+- A slice of a 2D map keeps the system, the system options and the initial point of the map. It used to
+  run with the default options and the default initial point.
+- A region certificate for the Ćuk and SEPIC converters starts from the initial point that was entered. It
+  used the preset point instead.
+- After a restart, loading a session of an imported model selects that model for the next run.
+- Sessions saved on another computer or by another user can be loaded. Copy the `.history` files of
+  a session along with it. A session of an imported model also needs the model file at its original path.
+- A run no longer stops when its log file cannot be written. If the run fails for another reason,
+  the message names that reason.
+- The session list no longer shows the history files of atlas sessions, and deleting a session
+  deletes them too. A session that is still open keeps its history.
+- Exporting a PNG of a map, a basin or a Lyapunov field no longer starts a plot window program in the
+  background. On Julia 1.13 the next calculation could hang after it. Plot windows that are open in the
+  same Julia session are closed.
+- Deleting a session works on Windows. It used to be refused.
+- The initial point can be set for Lyapunov spectra, and the descriptions of both initial-point fields
+  name the preset point that a blank field uses.
+
 ## [0.1.1] - 2027-01-02
 
 - **Security:** the server answers only requests addressed to localhost or an IP address, and other web

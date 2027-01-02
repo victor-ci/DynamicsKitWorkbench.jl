@@ -175,6 +175,21 @@ describe('slice store', () => {
     } as SessionPayload)).toEqual({ x: [], y: [], z: [] })
   })
 
+  it('keeps the system, its options and the initial point of the map', () => {
+    const withOption = { ...system, constructorOptions: [{ name: 'b', default: 0.3 }] } as SystemSpec
+    useCatalogStore.setState({ systems: [withOption] })
+    useRunStore.setState({ session: { ...heatmapSession(), systemOptions: { b: 0.2 } } as SessionPayload })
+    useRunStore.getState().session!.runConfig!.mapInitialPoint = [0.3, 0.4]
+    useCatalogStore.setState({ selectedSystemId: 'another' })
+    useSliceStore.getState().setFromClick(0.5, 0.2)
+
+    useSliceStore.getState().runSlice(false)
+
+    expect(useCatalogStore.getState().selectedSystemId).toBe(system.id)
+    expect(useConfigStore.getState().systemOptions).toEqual({ b: 0.2 })
+    expect(useConfigStore.getState().runConfig.initialPoint).toEqual([0.3, 0.4])
+  })
+
   it('stages an atlas slice from adaptive-map raster data', () => {
     useRunStore.setState({ session: adaptiveSession() })
     useSliceStore.setState({ target: 'atlas' })

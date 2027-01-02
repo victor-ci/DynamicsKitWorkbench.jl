@@ -309,7 +309,6 @@ _short_hash(key::AbstractString) = first(String(key), _WORKBENCH_FILENAME_HASH_L
 
 function _workbench_log_path(session_id::AbstractString, analysis_type::AbstractString, system_key::AbstractString)
     log_dir = _workbench_log_dir()
-    mkpath(log_dir)
     stamp = Dates.format(now(), dateformat"yyyymmdd_HHMMSS")
     safe_system = _workbench_cache_path_component(system_key; fallback="system")
     safe_analysis = _workbench_cache_path_component(analysis_type; fallback="analysis")
@@ -409,6 +408,16 @@ function _workbench_initial_point_override(sys::DynamicalSystem,
                                            key::AbstractString="initialPoint")
     override = _workbench_optional_initial_point_override(run_config; key=key)
     return _grid_cache_initial_point(sys, override)
+end
+
+# DynamicsKit does not check the length of an initial point on continuous systems.
+function _check_initial_point_lengths(sys::DynamicalSystem, run_config::AbstractDict{<:AbstractString, <:Any})
+    for key in ("initialPoint", "mapInitialPoint")
+        point = _workbench_optional_initial_point_override(run_config; key)
+        isnothing(point) || length(point) == sys.dim ||
+            error("Initial-point override: $(sys.name) has $(sys.dim) state variables, but $(length(point)) values were given.")
+    end
+    return nothing
 end
 
 function _workbench_solver_name(solver)

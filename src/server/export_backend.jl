@@ -374,7 +374,19 @@ function _backend_export_file_stem(session::WorkbenchSession, controls::Abstract
     return "$(safe_label)_$(session.analysis_type)_$(suffix)"
 end
 
+# GR would otherwise fork a window process, and the next matrix factorization can then hang (OpenBLAS 0.3.30
+# in Julia 1.13). GR is closed afterwards so that plots in the same Julia session open their window again.
 function _backend_export_png_bytes(p)
+    return withenv("GKSwstype" => "100") do
+        try
+            _png_bytes(p)
+        finally
+            closeall()
+        end
+    end
+end
+
+function _png_bytes(p)
     io = IOBuffer()
     try
         png(p, io)

@@ -3000,16 +3000,20 @@ function _build_robust_chaos_region_config(
     )
 end
 
+function _robust_chaos_region_initial_point(sys::DynamicalSystem, run_config::AbstractDict{<:AbstractString, <:Any})
+    for key in ("initialPoint", "mapInitialPoint")
+        point = _workbench_optional_initial_point_override(run_config; key)
+        isnothing(point) || return point
+    end
+    return sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing
+end
+
 function _run_robust_chaos_region_analysis(sys::DynamicalSystem,
                                            base_params::Vector{Float64},
                                            run_config::Dict{String, Any};
                                            log::Union{Nothing, Function}=nothing)
     config = _build_robust_chaos_region_config(sys, base_params, run_config)
-    raw_initial = get(run_config, "mapInitialPoint", get(run_config, "initialPoint", nothing))
-    initial_point = isnothing(raw_initial) ?
-        (sys isa ContinuousODE ? copy(sys.default_initial_state) : nothing) :
-        _as_float_vector(raw_initial, Float64[])
-    !isnothing(initial_point) && isempty(initial_point) && (initial_point = nothing)
+    initial_point = _robust_chaos_region_initial_point(sys, run_config)
     !isnothing(log) && log("Robust-chaos region certificate started: grid=$(config.map.a_steps + 1)x$(config.map.b_steps + 1), budget=$(config.adaptive.total_budget), max_depth=$(config.adaptive.max_depth), slice_axis=$(config.slice_axis)")
     started_ns = time_ns()
     result = if sys isa ContinuousODE
@@ -3916,6 +3920,7 @@ function _run_workbench_analysis(payload::Dict{String, Any})
         system_kind_str = sys isa ContinuousODE ? "continuous" : "discrete"
         merged_run_config = _workbench_normalize_compute_backend(analysis_type, system_kind_str, merged_run_config)
         merged_run_config = _workbench_normalize_lyapunov_method(analysis_type, system_kind_str, merged_run_config)
+        _check_initial_point_lengths(sys, merged_run_config)
         base_params = _resolve_base_params(sys, get(merged_run_config, "analysisParams", Dict{String, Any}()), default_params)
         _apply_workbench_runtime_overrides!(sys, base_params, analysis_type, merged_run_config; log=log)
         log("Resolved run configuration: threaded=$(_as_bool(get(merged_run_config, "threaded", false), false)), paramMin=$(get(merged_run_config, "paramMin", "n/a")), paramMax=$(get(merged_run_config, "paramMax", "n/a"))")

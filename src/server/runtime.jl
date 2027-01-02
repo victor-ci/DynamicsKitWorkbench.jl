@@ -10,11 +10,16 @@ end
 
 function _append_workbench_log(file_path::AbstractString, message::AbstractString)
     isempty(file_path) && return nothing
-    lock(_WORKBENCH_LOG_LOCK) do
-        mkpath(dirname(file_path))
-        open(file_path, "a") do io
-            println(io, "[$(Dates.format(now(), dateformat"HH:MM:SS"))] $(message)")
+    try
+        lock(_WORKBENCH_LOG_LOCK) do
+            mkpath(dirname(file_path))
+            open(file_path, "a") do io
+                println(io, "[$(Dates.format(now(), dateformat"HH:MM:SS"))] $(message)")
+            end
         end
+    catch err
+        err isa Union{SystemError, Base.IOError} || rethrow()
+        @warn "Cannot write the log file $(file_path)" exception=err maxlog=1 _id=Symbol(file_path)
     end
     return nothing
 end

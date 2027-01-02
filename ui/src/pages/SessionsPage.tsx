@@ -77,7 +77,7 @@ export function SessionsPage() {
     setBusy(filePath)
     try {
       const data = await postLoadSession(filePath)
-      adoptSession(data.session, label)
+      await adoptSession(data.session, label)
       navigate('/')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
