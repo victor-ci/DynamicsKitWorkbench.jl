@@ -5,6 +5,8 @@ The release workflow publishes each section below as the notes of the matching G
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-02
+
 - Lyapunov diagrams saved with 0.1.0 were computed from the default state of the model (zero for maps),
   even if the session shows another initial point. Please run those again.
 - An initial point with the wrong number of values is refused. Continuous systems used to return a
