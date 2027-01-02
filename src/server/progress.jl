@@ -1,7 +1,7 @@
 function _read_log_tail(file_path::AbstractString; max_lines::Int=12, chunk_bytes::Int=4096)
     (isempty(file_path) || max_lines <= 0 || chunk_bytes <= 0) && return String[]
     isfile(file_path) || return String[]
-    lock(_workbench_log_file_lock(file_path)) do
+    lock(_WORKBENCH_LOG_LOCK) do
         try
             open(file_path, "r") do io
                 file_size = stat(file_path).size
